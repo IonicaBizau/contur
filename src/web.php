@@ -1,0 +1,708 @@
+<?php
+declare(strict_types=1);
+
+// Web application. Loaded by public_html/index.php after environment checks.
+if (!defined('PUBLIC_DIR')) {
+    http_response_code(404);
+    exit;
+}
+
+require __DIR__ . '/bootstrap.php';
+require ROOT . '/src/catalog.php';
+require ROOT . '/src/service.php';
+require ROOT . '/src/efactura.php';
+
+$local = PHP_SAPI === 'cli-server' && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+$secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+if (!$secure && !$local) {
+    http_response_code(403);
+    exit('Deschide aplicația prin HTTPS.');
+}
+session_set_cookie_params(['secure' => $secure, 'httponly' => true, 'samesite' => 'Lax']);
+ini_set('session.use_strict_mode', '1');
+session_start();
+$_SESSION['csrf'] ??= bin2hex(random_bytes(32));
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: no-referrer');
+header("Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+header('Cache-Control: no-store');
+
+function respond(array $value, int $status = 200): never
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json($value);
+    exit;
+}
+
+function shellPage(string $state): never
+{
+    $csrf = h($_SESSION['csrf']);
+    $local = PHP_SAPI === 'cli-server' ? 'true' : 'false';
+    $version = (string) max((int) @filemtime(PUBLIC_DIR . '/assets/app.js'), (int) @filemtime(PUBLIC_DIR . '/assets/app.css'));
+    echo <<<HTML
+    <!doctype html><html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="csrf" content="$csrf"><title>Contur · Evidență PFA</title>
+    <link rel="stylesheet" href="assets/app.css?v=$version"><script defer src="assets/app.js?v=$version"></script></head>
+    <body data-state="$state" data-local="$local"><div id="app"></div><noscript>Activează JavaScript pentru a folosi Contur.</noscript></body></html>
+    HTML;
+    exit;
+}
+
+function setupKey(): string
+{
+    $key = getenv('PFA_SETUP_KEY') ?: trim((string) @file_get_contents(ROOT . '/setup.key'));
+    if ($key === '') {
+        $key = trim((string) @file_get_contents(DATA . '/setup.key'));
+    }
+    if ($key === '' && (is_dir(DATA) || @mkdir(DATA, 0700, true))) {
+        $file = @fopen(DATA . '/setup.key', 'x');
+        if ($file) {
+            $key = bin2hex(random_bytes(16));
+            fwrite($file, $key . "\n");
+            fclose($file);
+            @chmod(DATA . '/setup.key', 0600);
+        } else {
+            $key = trim((string) @file_get_contents(DATA . '/setup.key'));
+        }
+    }
+    return $key;
+}
+
+function setupChecks(bool $local): array
+{
+    $display = static fn(string $path): string => str_starts_with($path, ROOT . '/') ? substr($path, strlen(ROOT) + 1) : $path;
+    $writable = (is_dir(DATA) || @mkdir(DATA, 0700, true)) && is_writable(DATA);
+    $key = $local ? '' : setupKey();
+    $source = getenv('PFA_SETUP_KEY') ? 'env' : (is_file(ROOT . '/setup.key') ? ROOT . '/setup.key' : DATA . '/setup.key');
+    $docroot = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? '')) ?: '';
+    $srcInside = $docroot !== '' && str_starts_with(realpath(ROOT . '/src') ?: '', $docroot . '/');
+    $ext = static fn(string $name): bool => extension_loaded($name);
+    $checks = [
+        ['PHP 8.1 sau mai nou (recomandat 8.3+)', version_compare(PHP_VERSION, '8.1.0', '>='), 'Versiune actuală: ' . PHP_VERSION . '. Schimb-o din hPanel → Avansat → Configurație PHP.', true],
+        ['Conexiune HTTPS', $local || (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'), 'Activează SSL din hPanel → Securitate → SSL.', true],
+        ['Director privat cu drept de scriere', $writable, 'Creează directorul ' . $display(DATA) . ' (lângă public_html) și dă-i permisiuni 700 sau 755.', true],
+        ['Codul privat în afara public_html', !$srcInside, 'Mută directorul src lângă public_html, nu în interiorul lui.', true],
+        ['PDO MySQL', $ext('pdo_mysql'), 'Necesar pentru baza MySQL.', false],
+        ['PDO SQLite', $ext('pdo_sqlite'), 'Necesar doar dacă alegi baza SQLite.', false],
+        ['BCMath', $ext('bcmath'), 'Calcule exacte pentru sume.', true],
+        ['mbstring', $ext('mbstring'), 'Texte cu diacritice.', true],
+        ['cURL', $ext('curl'), 'Curs BNR și e-Factura.', true],
+        ['SimpleXML', $ext('simplexml'), 'Curs BNR și e-Factura.', true],
+        ['Fileinfo', $ext('fileinfo'), 'Verificarea documentelor încărcate.', true],
+        ['Zip', $ext('zip'), 'Deschiderea arhivelor e-Factura.', false],
+        ['Sodium', $ext('sodium'), 'Backup criptat.', false],
+    ];
+    $checks = array_map(static fn(array $c): array => ['label' => $c[0], 'ok' => $c[1], 'help' => $c[2], 'required' => $c[3]], $checks);
+    $checks[4]['required'] = !$ext('pdo_sqlite');
+    return ['checks' => $checks, 'local' => $local, 'root' => ROOT, 'keyPath' => $local ? '' : ($source === 'env' ? 'variabila PFA_SETUP_KEY' : $display($source)),
+        'keyReady' => $local || $key !== '', 'php' => PHP_VERSION];
+}
+
+$action = $_GET['api'] ?? '';
+try {
+    $config = connectionConfig();
+    $state = $config === null ? 'setup' : (empty($_SESSION['authenticated']) ? 'login' : 'app');
+    if (!$action) {
+        shellPage($state);
+    }
+    $method = $_SERVER['REQUEST_METHOD'];
+    $input = [];
+    if ($method === 'POST') {
+        if (!hash_equals($_SESSION['csrf'], $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) {
+            respond(['error' => 'Sesiunea a expirat. Reîncarcă pagina.'], 403);
+        }
+        if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 12 * 1024 * 1024) {
+            respond(['error' => 'Fișierul depășește limita permisă.'], 413);
+        }
+        $input = isset($_FILES['file']) ? $_POST : json_decode(file_get_contents('php://input'), true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($input)) {
+            throw new DomainException('Datele trimise sunt invalide.');
+        }
+    }
+    if ($state === 'setup' && in_array($action, ['setup-check', 'setup-db', 'setup'], true)) {
+        $localSetup = $local;
+        if ($action === 'setup-check' && $method === 'GET') {
+            respond(setupChecks($local));
+        }
+        if ($method !== 'POST') {
+            respond(['error' => 'Acțiunea nu există.'], 404);
+        }
+        if (!$localSetup) {
+            $setupKey = setupKey();
+            if (strlen($setupKey) < 16 || !hash_equals($setupKey, trim((string) ($input['setup_key'] ?? '')))) {
+                throw new DomainException('Cheia de instalare este incorectă. Copiaz-o din fișierul indicat la pasul 1.');
+            }
+        }
+        $driver = ($input['driver'] ?? '') === 'sqlite' ? 'sqlite' : 'mysql';
+        if ($driver === 'mysql') {
+            foreach (['dbhost', 'dbname'] as $key) {
+                if (!preg_match('/^[a-zA-Z0-9_.-]{1,100}$/D', (string) ($input[$key] ?? ''))) {
+                    throw new DomainException('Verifică serverul și numele bazei de date.');
+                }
+            }
+        }
+        if ($driver === 'sqlite' && !extension_loaded('pdo_sqlite')) {
+            throw new DomainException('Extensia PDO SQLite nu este activă. Alege MySQL.');
+        }
+        if (!is_dir(DATA) && !mkdir(DATA, 0700, true)) {
+            throw new DomainException('Directorul privat nu poate fi creat.');
+        }
+        $config = $driver === 'sqlite' ? ['dsn' => 'sqlite:' . DATA . '/pfa.sqlite'] : [
+            'dsn' => "mysql:host={$input['dbhost']};dbname={$input['dbname']};charset=utf8mb4",
+            'user' => (string) ($input['dbuser'] ?? ''), 'password' => (string) ($input['dbpassword'] ?? ''),
+        ];
+        try {
+            $db = db($config);
+            $db->query('SELECT 1');
+        } catch (PDOException $failure) {
+            $code = (string) ($failure->errorInfo[1] ?? $failure->getCode());
+            throw new DomainException(match ($code) {
+                '1045' => 'Utilizatorul sau parola MySQL sunt greșite.',
+                '1044', '1049' => 'Baza de date nu există sau utilizatorul nu are acces la ea. Verifică în hPanel → Baze de date MySQL.',
+                '2002', '2005' => 'Serverul MySQL nu răspunde. Pe Hostinger folosește de obicei „localhost”.',
+                default => 'Conexiunea la baza de date a eșuat (cod ' . $code . ').',
+            });
+        }
+        if ($action === 'setup-db') {
+            $tables = $driver === 'mysql' ? (int) query($db, 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?', ['records'])->fetchColumn() : 0;
+            respond(['ok' => true, 'existing' => $tables > 0]);
+        }
+        $name = trim((string) ($input['name'] ?? ''));
+        $password = (string) ($input['password'] ?? '');
+        if (!$name || strlen($password) < 12 || strlen($password) > 72) {
+            throw new DomainException('Completează numele PFA și o parolă între 12 și 72 de caractere.');
+        }
+        $profile = ['name' => $name, 'title' => $name];
+        foreach (['taxid', 'registration', 'address', 'city', 'county', 'iban', 'notification_email'] as $key) {
+            $value = trim((string) ($input[$key] ?? ''));
+            if (mb_strlen($value) > 300) {
+                throw new DomainException('Un câmp depășește dimensiunea permisă.');
+            }
+            $profile[$key] = $value;
+        }
+        $profile['taxid'] = preg_replace('/^RO/i', '', str_replace(' ', '', $profile['taxid']));
+        $profile['iban'] = strtoupper(str_replace(' ', '', $profile['iban']));
+        if ($profile['county'] !== '' && !in_array($profile['county'], EF_COUNTIES, true)) {
+            throw new DomainException('Alege județul din listă.');
+        }
+        if ($profile['notification_email'] !== '' && !filter_var($profile['notification_email'], FILTER_VALIDATE_EMAIL)) {
+            throw new DomainException('Introdu o adresă de e-mail validă.');
+        }
+        $profile += ['vat_payer' => (string) ($input['vat_payer'] ?? '') === 'Da' ? 'Da' : 'Nu', 'vat' => '', 'vat_since' => '', 'bank_accounts' => '', 'due_days' => '0'];
+        $lock = fopen(DATA . '/setup.lock', 'c');
+        if (!$lock || !flock($lock, LOCK_EX)) {
+            throw new DomainException('Instalarea nu poate obține acces exclusiv.');
+        }
+        if (connectionConfig() !== null) {
+            respond(['error' => 'Aplicația este deja instalată.'], 409);
+        }
+        schema($db);
+        efSchema($db);
+        $db->beginTransaction();
+        query($db, 'DELETE FROM settings WHERE name IN (?, ?)', ['admin', 'profile']);
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['admin', password_hash($password, PASSWORD_DEFAULT)]);
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['profile', json($profile)]);
+        $db->commit();
+        $temp = tempnam(DATA, 'connection-');
+        chmod($temp, 0600);
+        if (file_put_contents($temp, json($config)) === false || !rename($temp, DATA . '/connection.json')) {
+            throw new DomainException('Configurația nu poate fi salvată.');
+        }
+        if (is_file(DATA . '/setup.key')) {
+            @unlink(DATA . '/setup.key');
+        }
+        session_regenerate_id(true);
+        $_SESSION['authenticated'] = true;
+        respond(['ok' => true, 'cron' => ROOT . '/src/cron.php', 'rootKey' => is_file(ROOT . '/setup.key')]);
+    }
+    if ($config === null) {
+        respond(['error' => 'Instalează aplicația mai întâi.'], 403);
+    }
+    $db = db($config);
+    if ($action === 'login' && $method === 'POST') {
+        $lock = fopen(DATA . '/login-limit.json', 'c+');
+        if (!$lock || !flock($lock, LOCK_EX)) {
+            respond(['error' => 'Autentificarea este temporar indisponibilă.'], 503);
+        }
+        $attempts = json_decode(stream_get_contents($lock) ?: '[]', true) ?: [];
+        $attempts = array_filter($attempts, static fn(array $value): bool => $value['until'] > time());
+        $key = hash('sha256', $_SERVER['REMOTE_ADDR'] ?? '');
+        $entry = $attempts[$key] ?? ['until' => time() + 300, 'count' => 0];
+        if ($entry['count'] >= 8) {
+            respond(['error' => 'Prea multe încercări. Încearcă peste cinci minute.'], 429);
+        }
+        $valid = password_verify((string) ($input['password'] ?? ''), setting($db, 'admin') ?: '');
+        $secret = setting($db, 'totp');
+        if ($valid && $secret) {
+            $counter = totpInterval($secret, (string) ($input['code'] ?? ''));
+            $valid = $counter !== null && query($db,
+                'UPDATE settings SET value = ? WHERE name = ? AND value < ?',
+                [sprintf('%012d', $counter), 'totp_counter', sprintf('%012d', $counter)])->rowCount() === 1;
+        }
+        if (!$valid) {
+            $entry['count']++;
+            $attempts[$key] = $entry;
+        } else {
+            unset($attempts[$key]);
+        }
+        rewind($lock);
+        ftruncate($lock, 0);
+        fwrite($lock, json($attempts));
+        fclose($lock);
+        if (!$valid) {
+            respond(['error' => 'Parola sau codul de autentificare este incorect.'], 403);
+        }
+        session_regenerate_id(true);
+        $_SESSION['authenticated'] = true;
+        respond(['ok' => true]);
+    }
+    if ($state !== 'app') {
+        respond(['error' => 'Autentificarea este necesară.'], 401);
+    }
+    if ($action === 'logout' && $method === 'POST') {
+        $_SESSION = [];
+        session_destroy();
+        respond(['ok' => true]);
+    }
+    if ($action === 'lookup' && $method === 'GET') {
+        $kind = $_GET['kind'] ?? '';
+        $search = $_GET['q'] ?? '';
+        if (!is_string($kind) || !is_string($search) || mb_strlen($search) > 150) {
+            throw new DomainException('Introdu un termen de căutare valid.');
+        }
+        respond(['options' => lookupOptions($db, $kind, $search)]);
+    }
+    if ($action === 'data' && $method === 'GET') {
+        // Recurring drafts are created here too, so they appear even when the cron job is not set up.
+        try { runRecurring($db); } catch (Throwable) {}
+        $rows = records($db);
+        respond(['rows' => $rows, 'modules' => MODULES, 'hiring' => HIRING, 'guides' => GUIDES,
+            'profile' => json_decode(setting($db, 'profile') ?: '{}', true), 'summary' => summary($rows, date('Y')),
+            'today' => date('Y-m-d'), 'calendar' => calendarItems($rows), 'twoFactor' => setting($db, 'totp') !== null, 'lastCron' => setting($db, 'last_cron'),
+            'todoDone' => (object) (json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
+            'efactura' => efPublic($db), 'efacturaMessages' => efMessages($db), 'logo' => logoSettings($db), 'recurring' => (object) recurringSettings($db)]);
+    }
+    if ($action === 'efactura-settings' && $method === 'POST') {
+        $config = efConfig($db);
+        $env = (string) ($input['env'] ?? '');
+        $clientId = trim((string) ($input['client_id'] ?? ''));
+        $secret = trim((string) ($input['client_secret'] ?? ''));
+        if (!in_array($env, ['test', 'prod'], true) || !preg_match('/^[A-Za-z0-9._-]{8,200}$/D', $clientId)
+            || ($secret !== '' && !preg_match('/^[\x21-\x7E]{8,300}$/D', $secret)) || ($secret === '' && $config['client_secret'] === '')) {
+            throw new DomainException('Completează mediul, Client ID și Client Secret din profilul OAuth ANAF.');
+        }
+        if ($clientId !== $config['client_id']) {
+            $config = ['env' => $env, 'client_id' => $clientId, 'client_secret' => $secret ?: $config['client_secret']];
+        } else {
+            $config['env'] = $env;
+            $config['client_secret'] = $secret ?: $config['client_secret'];
+        }
+        efStore($db, $config);
+        respond(['efactura' => efPublic($db)]);
+    }
+    if ($action === 'efactura-disconnect' && $method === 'POST') {
+        $config = efConfig($db);
+        foreach (['access_token', 'refresh_token', 'connected_at'] as $key) {
+            $config[$key] = '';
+        }
+        $config['expires_at'] = $config['refresh_expires_at'] = 0;
+        efStore($db, $config);
+        respond(['efactura' => efPublic($db)]);
+    }
+    if ($action === 'efactura-connect' && $method === 'GET') {
+        $config = efConfig($db);
+        if ($config['client_id'] === '' || $config['client_secret'] === '') {
+            throw new DomainException('Salvează mai întâi Client ID și Client Secret.');
+        }
+        $_SESSION['ef_state'] = bin2hex(random_bytes(16));
+        $_SESSION['ef_started'] = time();
+        header('Location: ' . EF_AUTHORIZE . '?' . http_build_query(['response_type' => 'code', 'client_id' => $config['client_id'],
+            'redirect_uri' => efRedirectUri(), 'token_content_type' => 'jwt', 'state' => $_SESSION['ef_state']]), true, 302);
+        exit;
+    }
+    if ($action === 'efactura-callback' && $method === 'GET') {
+        $started = (int) ($_SESSION['ef_started'] ?? 0);
+        $expected = (string) ($_SESSION['ef_state'] ?? '');
+        unset($_SESSION['ef_state'], $_SESSION['ef_started']);
+        $result = 'connected';
+        try {
+            if ($started < time() - 900 || (isset($_GET['state']) && !hash_equals($expected, (string) $_GET['state']))) {
+                throw new DomainException('Cererea de conectare a expirat. Încearcă din nou.');
+            }
+            $code = (string) ($_GET['code'] ?? '');
+            if (!preg_match('/^[A-Za-z0-9._~+\/=-]{4,2000}$/D', $code)) {
+                throw new DomainException('ANAF nu a trimis codul de autorizare' . (isset($_GET['error']) ? ': ' . mb_substr((string) $_GET['error'], 0, 100) : '.'));
+            }
+            efExchange($db, $code, efRedirectUri());
+        } catch (DomainException $failure) {
+            $config = efConfig($db);
+            $config['last_error'] = $failure->getMessage();
+            efStore($db, $config);
+            $result = 'error';
+        }
+        header('Location: ./?' . http_build_query(['page' => 'efactura', 'oauth' => $result]), true, 302);
+        exit;
+    }
+    if ($action === 'efactura-sync' && $method === 'POST') {
+        try {
+            $result = efSync($db);
+        } catch (DomainException $failure) {
+            $config = efConfig($db);
+            $config['last_error'] = $failure->getMessage();
+            efStore($db, $config);
+            throw $failure;
+        }
+        respond($result);
+    }
+    if (in_array($action, ['efactura-upload', 'efactura-status'], true) && $method === 'POST') {
+        $id = (string) ($input['id'] ?? '');
+        respond(['record' => $action === 'efactura-upload' ? efUpload($db, $id) : efCheck($db, $id)]);
+    }
+    if ($action === 'efactura-xml' && $method === 'GET') {
+        $invoice = record($db, (string) ($_GET['id'] ?? ''));
+        if ($invoice['kind'] !== 'invoices') {
+            throw new DomainException('Alege o factură.');
+        }
+        $xml = efUbl($db, $invoice);
+        header('Content-Type: application/xml; charset=utf-8');
+        header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode('efactura-' . $invoice['title'] . '.xml'));
+        echo $xml;
+        exit;
+    }
+    if (in_array($action, ['efactura-download', 'efactura-pdf'], true) && $method === 'GET') {
+        $id = (string) ($_GET['message'] ?? '');
+        if ($action === 'efactura-pdf') {
+            $pdf = efPdf($db, $id);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: inline; filename="efactura-' . $id . '.pdf"');
+            echo $pdf;
+            exit;
+        }
+        $path = efDownload($db, $id);
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="efactura-' . $id . '.zip"');
+        readfile($path);
+        exit;
+    }
+    if ($action === 'todo' && $method === 'POST') {
+        $key = (string) ($input['key'] ?? '');
+        if (!preg_match('/^[a-z0-9]{1,20}(?::[A-Za-z0-9_-]{1,40}){0,3}$/D', $key)) {
+            throw new DomainException('Sarcina este invalidă.');
+        }
+        $db->beginTransaction();
+        query($db, 'UPDATE settings SET value = value WHERE name = ?', ['profile']);
+        $done = json_decode(setting($db, 'todo_done') ?: '{}', true) ?: [];
+        $limit = (new DateTimeImmutable('-500 days'))->format('Y-m-d');
+        $done = array_filter($done, static fn($date): bool => is_string($date) && $date >= $limit);
+        if (!empty($input['done'])) {
+            $done[$key] = date('Y-m-d');
+        } else {
+            unset($done[$key]);
+        }
+        query($db, 'DELETE FROM settings WHERE name = ?', ['todo_done']);
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['todo_done', json($done)]);
+        $db->commit();
+        respond(['todoDone' => (object) $done]);
+    }
+    if ($action === 'delete' && $method === 'POST') {
+        $db->beginTransaction();
+        $existing = record($db, (string) ($input['id'] ?? ''));
+        if ($existing['kind'] !== 'invoices' || ($existing['status'] ?? '') !== 'Ciornă') {
+            throw new DomainException('Doar ciornele de factură pot fi șterse.');
+        }
+        if ($existing['revision'] !== (int) ($input['revision'] ?? 0)) {
+            throw new DomainException('Ciorna s-a modificat. Deschide-o din nou.');
+        }
+        if (!empty($existing['attachments'])) {
+            throw new DomainException('Ciorna are documente atașate și nu poate fi ștearsă.');
+        }
+        query($db, 'DELETE FROM records WHERE id = ? AND revision = ?', [$existing['id'], $existing['revision']]);
+        audit($db, $existing['id'], 'deleted', json(array_diff_key($existing, ['id' => 1, 'kind' => 1, 'revision' => 1])));
+        $db->commit();
+        respond(['ok' => true]);
+    }
+    if ($action === 'totp-start' && $method === 'POST') {
+        if (setting($db, 'totp')) {
+            throw new DomainException('Autentificarea în doi pași este deja activă.');
+        }
+        $_SESSION['totp_pending'] = totpSecret();
+        respond(['secret' => $_SESSION['totp_pending']]);
+    }
+    if ($action === 'totp-confirm' && $method === 'POST') {
+        $secret = $_SESSION['totp_pending'] ?? '';
+        $counter = totpInterval($secret, (string) ($input['code'] ?? ''));
+        if ($counter === null || !password_verify((string) ($input['password'] ?? ''), setting($db, 'admin') ?: '')) {
+            throw new DomainException('Verifică parola și codul din autentificator.');
+        }
+        $db->beginTransaction();
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['totp', $secret]);
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['totp_counter', sprintf('%012d', $counter)]);
+        $db->commit();
+        unset($_SESSION['totp_pending']);
+        respond(['ok' => true]);
+    }
+    if ($action === 'rate' && $method === 'GET') {
+        respond(fx((string) ($_GET['date'] ?? ''), (string) ($_GET['currency'] ?? '')));
+    }
+    if ($action === 'payroll-estimate' && $method === 'POST') {
+        respond(estimatePayroll($input));
+    }
+    if ($action === 'estimate' && $method === 'POST') {
+        respond(estimate2026(records($db), $input));
+    }
+    if ($action === 'company' && $method === 'GET') {
+        // Fills client details from ANAF (Romanian CUI) or VIES (EU VAT number).
+        $code = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) ($_GET['code'] ?? '')));
+        $country = strtoupper((string) ($_GET['country'] ?? ''));
+        if (preg_match('/^([A-Z]{2})(.+)$/', $code, $prefixed)) {
+            $country = $prefixed[1] === 'EL' ? 'GR' : $prefixed[1];
+            $code = $prefixed[2];
+        }
+        $country = $country ?: 'RO';
+        if ($country === 'RO') {
+            if (!preg_match('/^\d{2,10}$/', $code)) {
+                throw new DomainException('Introdu un CUI românesc valid (doar cifre, cu sau fără RO).');
+            }
+            [$status, $body] = efHttp('POST', 'https://webservicesp.anaf.ro/api/PlatitorTvaRest/v9/tva', ['Content-Type: application/json'],
+                json_encode([['cui' => (int) $code, 'data' => date('Y-m-d')]]), 15);
+            $company = $status === 200 ? parseAnafCompany(json_decode($body, true) ?: []) : null;
+            if (!$company) {
+                throw new DomainException($status === 200 ? 'ANAF nu are o firmă cu CUI-ul ' . $code . '.' : 'Serviciul ANAF nu răspunde acum. Încearcă din nou sau completează manual.');
+            }
+            respond(['company' => $company]);
+        }
+        if (!in_array($country, EF_EU, true) || !preg_match('/^[A-Z0-9]{2,14}$/', $code)) {
+            throw new DomainException('Verificarea automată funcționează pentru CUI-uri românești și coduri de TVA din UE.');
+        }
+        [$status, $body] = efHttp('GET', 'https://ec.europa.eu/taxation_customs/vies/rest-api/ms/' . ($country === 'GR' ? 'EL' : $country) . '/vat/' . rawurlencode($code), [], null, 15);
+        $company = $status === 200 ? parseVies(json_decode($body, true) ?: [], $country) : null;
+        if (!$company) {
+            throw new DomainException('VIES nu răspunde acum (serviciul statului membru poate fi indisponibil). Încearcă mai târziu.');
+        }
+        respond(['company' => $company]);
+    }
+    if ($action === 'invoice-email' && $method === 'POST') {
+        $invoice = record($db, (string) ($input['id'] ?? ''));
+        if (($invoice['kind'] ?? '') !== 'invoices' || ($invoice['status'] ?? '') !== 'Emisă') {
+            throw new DomainException('Se pot trimite doar facturile emise.');
+        }
+        $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
+        $pdf = null;
+        if (!empty($input['pdf'])) {
+            try {
+                [$status, $body] = efHttp('POST', EF_TRANSFORM, ['Content-Type: text/plain'], efUbl($db, $invoice), 25);
+                $pdf = $status === 200 && str_starts_with($body, '%PDF') ? $body : null;
+            } catch (Throwable) {
+                $pdf = null;    // the HTML copy is always attached; the ANAF PDF is a bonus
+            }
+        }
+        // At most 20 e-mails per hour: protects the domain's reputation if something goes wrong.
+        $recent = array_values(array_filter(json_decode(setting($db, 'mail_sent') ?: '[]', true) ?: [], static fn($time): bool => is_int($time) && $time > time() - 3600));
+        if (count($recent) >= 20) {
+            throw new DomainException('Ai trimis deja 20 de e-mailuri în ultima oră. Încearcă din nou mai târziu.');
+        }
+        $mail = invoiceEmail($invoice, $profile, $input, (string) file_get_contents(PUBLIC_DIR . '/assets/app.css'), $pdf);
+        if (!mail($mail['to'], $mail['subject'], $mail['body'], $mail['headers'], '-f' . $mail['from'])) {
+            throw new DomainException('Serverul nu a acceptat e-mailul. Verifică în hPanel că adresa expeditorului există (E-mailuri → Conturi).');
+        }
+        $recent[] = time();
+        query($db, 'DELETE FROM settings WHERE name = ?', ['mail_sent']);
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['mail_sent', json_encode($recent)]);
+        $invoice = record($db, $invoice['id']);   // may have changed while the PDF and the e-mail were being sent
+        $log = $invoice['emails'] ?? [];
+        $log[] = ['date' => date(DATE_ATOM), 'to' => $mail['to'], 'kind' => ($input['kind'] ?? '') === 'reminder' ? 'reminder' : 'invoice', 'pdf' => $mail['pdf']];
+        $saved = writeRecord($db, 'invoices', ['emails' => array_slice($log, -20)] + array_diff_key($invoice, array_flip(['id', 'kind', 'revision'])), $invoice);
+        respond(['record' => $saved, 'pdf' => $mail['pdf']]);
+    }
+    if ($action === 'recurring' && $method === 'POST') {
+        respond(['recurring' => (object) saveRecurring($db, $input)]);
+    }
+    if ($action === 'logo' && $method === 'POST') {
+        respond(['logo' => saveLogo($db, $input)]);
+    }
+    if ($action === 'profile' && $method === 'POST') {
+        $profile = json_decode(setting($db, 'profile') ?: '{}', true, 512, JSON_THROW_ON_ERROR);
+        $values = fieldValues(['title' => $input['name'] ?? ''] + $input, [
+            'title' => '', 'taxid' => '', 'address' => '', 'city' => '', 'county' => '', 'iban' => '', 'vat' => '', 'vat_since' => '', 'registration' => '', 'notification_email' => '',
+            'bank_accounts' => '', 'vat_payer' => ['Regim TVA', 'Da', 'Nu'], 'due_days' => '', 'mail_from' => '',
+        ]);
+        if (!array_key_exists('due_days', $input)) {
+            $values['due_days'] = $profile['due_days'] ?? '0';
+        }
+        if (!preg_match('/^\d{1,4}$/D', $values['due_days']) || (int) $values['due_days'] > 3650) {
+            throw new DomainException('Introdu un număr întreg de zile între 0 și 3650 pentru scadență.');
+        }
+        $values['due_days'] = (string) (int) $values['due_days'];
+        if ($values['county'] !== '' && !in_array($values['county'], EF_COUNTIES, true)) {
+            throw new DomainException('Alege județul din listă.');
+        }
+        if ($values['mail_from'] && !filter_var($values['mail_from'], FILTER_VALIDATE_EMAIL)) {
+            throw new DomainException('Adresa expeditorului nu este validă.');
+        }
+        if ($values['notification_email'] && !filter_var($values['notification_email'], FILTER_VALIDATE_EMAIL)) {
+            throw new DomainException('Introdu o adresă de e-mail validă.');
+        }
+        $values['name'] = $values['title'];
+        query($db, 'UPDATE settings SET value = ? WHERE name = ?', [json($values), 'profile']);
+        respond(['ok' => true]);
+    }
+    if (in_array($action, ['save', 'issue', 'amend', 'check', 'storno', 'attach'], true) && $method === 'POST') {
+        $db->beginTransaction();
+        if ($action === 'issue' || ($input['kind'] ?? '') === 'series') {
+            // Serialize series edits and assignments before reading existing invoice numbers.
+            query($db, 'UPDATE settings SET value = value WHERE name = ?', ['profile']);
+        }
+        $existing = empty($input['id']) ? null : record($db, (string) $input['id']);
+        if ($existing && $existing['revision'] !== (int) ($input['revision'] ?? 0)) {
+            throw new DomainException('Înregistrarea s-a modificat. Deschide din nou formularul.');
+        }
+        $kind = $existing['kind'] ?? ($input['kind'] ?? '');
+        if (!isset(MODULES[$kind])) {
+            throw new DomainException('Secțiunea este invalidă.');
+        }
+        if ($action === 'check') {
+            $step = (string) ($input['step'] ?? '');
+            $status = (string) ($input['status'] ?? '');
+            if ($kind !== 'employees' || !$existing || !isset(HIRING[$step])) {
+                throw new DomainException('Pasul selectat este invalid.');
+            }
+            $allowed = ['Finalizat', 'Deschis'];
+            if (HIRING[$step][1] === 'După caz') {
+                $allowed = array_merge($allowed, ['Nu se aplică', 'Obligatoriu']);
+            } elseif (HIRING[$step][1] === 'Opțional') {
+                $allowed[] = 'Sărit';
+            }
+            if (!in_array($status, $allowed, true)) {
+                throw new DomainException('Această stare nu se aplică pasului.');
+            }
+            $values = array_diff_key($existing, array_flip(['id', 'kind', 'revision']));
+            $when = (string) ($input['date'] ?? '');
+            if ($step === 'reges' && $status === 'Finalizat' && (!dateValue($when) || $when > date('Y-m-d'))) {
+                throw new DomainException('Introdu data transmiterii în REGES-ONLINE.');
+            }
+            $values['checks'][$step] = ['status' => $status, 'date' => $when ?: date('Y-m-d')];
+            $saved = writeRecord($db, $kind, $values, $existing);
+        } elseif ($action === 'attach') {
+            $file = $_FILES['file'] ?? null;
+            if (!$existing || !$file || $file['error'] !== UPLOAD_ERR_OK || $file['size'] > 10 * 1024 * 1024 || $file['size'] < 1) {
+                throw new DomainException('Alege un document de maximum 10 MB.');
+            }
+            $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+            if (!in_array($mime, ['application/pdf', 'image/jpeg', 'image/png', 'application/zip', 'application/xml', 'text/xml'], true)) {
+                throw new DomainException('Alege un PDF, JPEG, PNG, XML sau ZIP.');
+            }
+            $fileId = bin2hex(random_bytes(16));
+            $dir = DATA . '/attachments';
+            if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
+                throw new DomainException('Spațiul pentru documente nu este disponibil.');
+            }
+            if (!move_uploaded_file($file['tmp_name'], $dir . '/' . $fileId)) {
+                throw new DomainException('Documentul nu a putut fi încărcat.');
+            }
+            chmod($dir . '/' . $fileId, 0600);
+            $values = array_diff_key($existing, array_flip(['id', 'kind', 'revision']));
+            $values['attachments'][] = ['id' => $fileId, 'name' => mb_substr(basename($file['name']), 0, 240), 'mime' => $mime];
+            $saved = writeRecord($db, $kind, $values, $existing);
+        } elseif ($action === 'storno') {
+            if (($existing['status'] ?? '') !== 'Emisă') {
+                throw new DomainException('Alege o factură emisă.');
+            }
+            $values = array_diff_key($existing, array_flip(['id','kind','revision','number','ron','issuer','client_snapshot','attachments','efactura','amended_at','amendments']));
+            $values['status'] = 'Ciornă';
+            $values['title'] = 'Storno ' . $existing['title'];
+            $values['correction'] = $existing['title'];
+            $values['date'] = $values['due'] = date('Y-m-d');
+            $values['rate'] = $values['rate_date'] = $values['rate_source'] = '';
+            foreach ($values['lines'] as &$line) {
+                $line['price'] = bcsub('0', $line['price'], 4);
+            }
+            unset($line);
+            $saved = writeRecord($db, $kind, $values);
+        } else {
+            if ($kind === 'transactions' && !$existing && isset($input['fingerprint'])) {
+                $fingerprint = (string) $input['fingerprint'];
+                if (!preg_match('/^[a-f0-9]{64}$/D', $fingerprint)) {
+                    throw new DomainException('Identificator de extras invalid.');
+                }
+                try {
+                    query($db, 'INSERT INTO imported_lines VALUES (?)', [$fingerprint]);
+                } catch (PDOException $error) {
+                    if ($error->getCode() === '23000') {
+                        throw new DomainException('Rândul a fost deja importat din acest extras.');
+                    }
+                    throw $error;
+                }
+            }
+            if (in_array($action, ['issue', 'amend'], true) && $kind !== 'invoices') {
+                throw new DomainException('Alege o factură.');
+            }
+            $saved = $kind === 'invoices' ? saveInvoice($db, $input, $existing, $action === 'issue', $action === 'amend') : saveStandard($db, $kind, $input, $existing);
+        }
+        $db->commit();
+        respond(['record' => $saved]);
+    }
+    if ($action === 'file' && $method === 'GET') {
+        $item = record($db, (string) ($_GET['record'] ?? ''));
+        foreach ($item['attachments'] ?? [] as $file) {
+            if ($file['id'] === ($_GET['id'] ?? '')) {
+                audit($db, $item['id'], 'download', json(['file' => $file['id']]));
+                header('Content-Type: ' . $file['mime']);
+                header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode($file['name']));
+                readfile(DATA . '/attachments/' . $file['id']);
+                exit;
+            }
+        }
+        respond(['error' => 'Documentul nu există.'], 404);
+    }
+    if ($action === 'export' && $method === 'GET') {
+        $period = (string) ($_GET['period'] ?? '');
+        $file = tempnam(sys_get_temp_dir(), 'contur-export-');
+        try {
+            accountantExport($db, $period, $file);
+            header('Content-Type: application/zip');
+            header('Content-Disposition: attachment; filename="contur-' . $period . '.zip"');
+            header('Content-Length: ' . filesize($file));
+            readfile($file);
+        } finally {
+            @unlink($file);
+        }
+        exit;
+    }
+    if ($action === 'register' && $method === 'GET') {
+        $year = (string) ($_GET['year'] ?? date('Y'));
+        if (!preg_match('/^\d{4}$/D', $year)) {
+            throw new DomainException('Alege anul.');
+        }
+        $items = array_filter(records($db, 'transactions'), static fn(array $row): bool => str_starts_with($row['date'], $year . '-'));
+        usort($items, static fn(array $a, array $b): int => [$a['date'], $a['id']] <=> [$b['date'], $b['id']]);
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="registru-incasari-plati-' . $year . '.csv"');
+        $out = fopen('php://output', 'w');
+        fwrite($out, "\xEF\xBB\xBF");
+        fputcsv($out, ['Nr.', 'Data', 'Document', 'Explicații', 'Încasări numerar', 'Încasări bancă', 'Plăți numerar', 'Plăți bancă'], ';', '"', '');
+        $index = 0;
+        foreach ($items as $item) {
+            $deposit = $item['type'] === 'Încasare';
+            $cash = $item['method'] === 'Numerar';
+            $safe = static fn(string $value): string => preg_match('/^\s*[=+\-@\t\r]/u', $value) ? "'" . $value : $value;
+            fputcsv($out, [++$index, $item['date'], $safe($item['reference']), $safe($item['title']),
+                $deposit && $cash ? $item['ron'] : '', $deposit && !$cash ? $item['ron'] : '',
+                !$deposit && $cash ? $item['ron'] : '', !$deposit && !$cash ? $item['ron'] : ''], ';', '"', '');
+        }
+        exit;
+    }
+    respond(['error' => 'Acțiunea nu există.'], 404);
+} catch (DomainException | JsonException $error) {
+    if (isset($db) && $db->inTransaction()) {
+        $db->rollBack();
+    }
+    respond(['error' => $error instanceof DomainException ? $error->getMessage() : 'Datele trimise sunt invalide.'], 422);
+} catch (Throwable $error) {
+    if (isset($db) && $db->inTransaction()) {
+        $db->rollBack();
+    }
+    error_log($error::class . ' in ' . basename($error->getFile()) . ':' . $error->getLine());
+    respond(['error' => 'Operațiunea nu a putut fi finalizată. Verifică datele și încearcă din nou.'], 500);
+}

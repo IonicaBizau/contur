@@ -1,0 +1,972 @@
+<?php
+declare(strict_types=1);
+
+function fieldValues(array $input, array $fields): array
+{
+    $values = [];
+    foreach ($fields as $key => $label) {
+        $value = $input[$key] ?? '';
+        if (!is_string($value) || mb_strlen($value) > 12000) {
+            throw new DomainException('Un câmp depășește dimensiunea permisă.');
+        }
+        $value = trim($value);
+        if ($value !== '' && is_array($label) && !in_array($value, array_slice($label, 1), true)) {
+            throw new DomainException('Selectează o valoare din listă.');
+        }
+        if ($value !== '' && in_array($key, ['date', 'expires'], true) && !dateValue($value)) {
+            throw new DomainException('Data este invalidă.');
+        }
+        $values[$key] = $value;
+    }
+    if (($values['title'] ?? '') === '') {
+        throw new DomainException('Completează denumirea.');
+    }
+    return $values;
+}
+
+function saveStandard(PDO $db, string $kind, array $input, ?array $existing): array
+{
+    $values = fieldValues($input, MODULES[$kind][2]);
+    if ($kind === 'assets') {
+        if (!dateValue($values['date']) || !preg_match('/^\d{1,12}(\.\d{1,2})?$/D', $values['amount']) || (float) $values['amount'] <= 0) {
+            throw new DomainException('Completează data punerii în funcțiune și valoarea de intrare (de exemplu 6000.00).');
+        }
+        if (!preg_match('/^\d{1,3}$/D', $values['life']) || (int) $values['life'] < 12 || (int) $values['life'] > 600) {
+            throw new DomainException('Durata de amortizare se dă în luni, între 12 și 600 (de exemplu 36 pentru un laptop).');
+        }
+        $values['amount'] = money($values['amount']);
+    }
+    if ($kind === 'series') {
+        $values['title'] = strtoupper($values['title']);
+        $values['start'] = $values['start'] ?: '1';
+        if (!preg_match('/^[A-Z0-9-]{1,20}$/D', $values['title'])
+            || !preg_match('/^[1-9][0-9]{0,8}$/D', $values['start'])) {
+            throw new DomainException('Folosește până la 20 de litere, cifre sau cratime și un număr de început pozitiv.');
+        }
+        if ($existing && $values['title'] !== $existing['title']) {
+            throw new DomainException('Codul unei serii existente este fix. Creează o serie nouă.');
+        }
+        foreach (records($db, 'series') as $series) {
+            if ($series['title'] === $values['title'] && $series['id'] !== ($existing['id'] ?? null)) {
+                throw new DomainException('Această serie există deja.');
+            }
+        }
+        $used = query($db, 'SELECT MAX(number) FROM invoice_numbers WHERE series = ?', [$values['title']])->fetchColumn();
+        if ($used !== null && (!$existing || $existing['start'] !== $values['start'])) {
+            throw new DomainException('Seria are deja facturi emise. Următorul număr continuă de la ultima factură.');
+        }
+    }
+    if ($kind === 'clients') {
+        $values['county'] = strtoupper(preg_replace('/^RO-/i', '', $values['county']));
+        if ($values['county'] !== '' && !in_array($values['county'], EF_COUNTIES, true)) {
+            throw new DomainException('Alege județul din listă.');
+        }
+    }
+    if (in_array($kind, ['transactions', 'purchases'], true)) {
+        if ($values['date'] === '' || ($kind === 'transactions' && ($values['type'] === '' || $values['method'] === ''))) {
+            throw new DomainException('Completează data, tipul și mijlocul tranzacției.');
+        }
+        $values['currency'] = strtoupper($values['currency'] ?: 'RON');
+        $values['amount'] = money($values['amount']);
+        $values['rate'] = $values['currency'] === 'RON' ? '1.0000' : money($values['rate'], 4);
+        if (!preg_match('/^[A-Z]{3}$/D', $values['currency']) || $values['amount'] <= 0 || $values['rate'] <= 0) {
+            throw new DomainException('Verifică suma, moneda și cursul.');
+        }
+        $values['ron'] = money(bcmul($values['amount'], $values['rate'], 6));
+        if ($kind === 'transactions') {
+            $values['deductible'] = money($values['deductible'] ?: '0');
+            if ($values['deductible'] < 0 || $values['deductible'] > 100) {
+                throw new DomainException('Procentul deductibil trebuie să fie între 0 și 100.');
+            }
+        }
+    }
+    if ($kind === 'employees') {
+        $values['checks'] = $existing['checks'] ?? [];
+        if ($existing && $existing['date'] !== $values['date'] && isset($values['checks']['reges'])) {
+            unset($values['checks']['reges']);
+        }
+    }
+    if ($kind === 'payroll') {
+        if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D', $values['period'])) {
+            throw new DomainException('Alege luna statului de plată.');
+        }
+        foreach (['gross','cas','cass','tax','cam','extra'] as $key) {
+            $values[$key] = money($values[$key] ?: '0');
+            if ($values[$key] < 0) {
+                throw new DomainException('Sumele salariale trebuie să fie pozitive sau zero.');
+            }
+        }
+        $values['net'] = bcsub($values['gross'], bcadd(bcadd($values['cas'], $values['cass'], 2), $values['tax'], 2), 2);
+        if ($values['net'] < 0) {
+            throw new DomainException('Reținerile depășesc brutul.');
+        }
+        $values['budget'] = bcadd(bcsub($values['gross'], $values['net'], 2), bcadd($values['cam'], $values['extra'], 2), 2);
+        $values['total'] = bcadd($values['net'], $values['budget'], 2);
+    }
+    return writeRecord($db, $kind, $values + ['attachments' => $existing['attachments'] ?? []], $existing);
+}
+
+// Optional, translatable invoice line fields: stored only when filled in.
+const LINE_OPTIONAL = ['title_en', 'unit_en', 'description', 'description_en'];
+
+// Why an issued invoice can no longer be edited in place, or null when it still can.
+function invoiceLock(PDO $db, array $invoice): ?string
+{
+    if (($invoice['status'] ?? '') !== 'Emisă') {
+        return 'Doar facturile emise se modifică astfel; ciornele se editează direct.';
+    }
+    $ef = $invoice['efactura'] ?? [];
+    $state = (string) ($ef['status'] ?? '');
+    if (in_array($state, ['Validată', 'În prelucrare'], true) || (($ef['index'] ?? '') !== '' && !in_array($state, ['Respinsă', 'Eroare'], true))) {
+        return 'Factura a fost transmisă în e-Factura' . ($state !== '' ? ' (' . $state . ')' : '') . ' și nu mai poate fi modificată. Corecteaz-o prin storno și o factură nouă.';
+    }
+    foreach (records($db, 'invoices') as $other) {
+        if (($other['correction'] ?? '') === $invoice['title']) {
+            return 'Există deja o factură storno pentru ' . $invoice['title'] . '. Corecturile se fac prin storno.';
+        }
+    }
+    return null;
+}
+
+function saveInvoice(PDO $db, array $input, ?array $existing, bool $issue, bool $amend = false): array
+{
+    if ($amend) {
+        if ($existing === null || ($reason = invoiceLock($db, $existing)) !== null) {
+            throw new DomainException($reason ?? 'Alege o factură emisă.');
+        }
+        $issue = true;
+        $input['series'] = $existing['series'];
+    } elseif (($existing['status'] ?? '') === 'Emisă') {
+        throw new DomainException('Factura a fost deja emisă. Folosește „Modifică factura” sau storno.');
+    }
+    $values = fieldValues(['title' => 'Factură'] + $input, [
+        'title' => '', 'client' => '', 'date' => '', 'due' => '', 'currency' => '',
+        'rate' => '', 'rate_date' => '', 'rate_source' => '', 'iban' => '', 'series' => '',
+        'language' => ['Limbă','Română','Engleză'], 'notes' => '', 'no_reverse' => ['Fără taxare inversă','Da'],
+    ]);
+    $values['currency'] = strtoupper($values['currency'] ?: 'RON');
+    $values['series'] = strtoupper($values['series'] ?: 'PFA');
+    if (!preg_match('/^[A-Z]{3}$/D', $values['currency']) || !preg_match('/^[A-Z0-9-]{1,20}$/D', $values['series'])) {
+        throw new DomainException('Verifică moneda și seria.');
+    }
+    if ($issue) {
+        $values['rate'] = $values['currency'] === 'RON' ? '1.0000' : ($values['rate'] === '' ? '' : money($values['rate'], 6));
+    }
+    $values['total'] = '0.00';
+    $values['lines'] = [];
+    $lines = $input['lines'] ?? [];
+    if (!is_array($lines) || count($lines) > 100) {
+        throw new DomainException('Factura poate avea cel mult 100 de poziții.');
+    }
+    foreach ($lines as $line) {
+        if (!is_array($line)) {
+            throw new DomainException('Poziția facturii este invalidă.');
+        }
+        if (!$issue) {
+            $item = [];
+            foreach (['title', 'title_en', 'description', 'description_en', 'unit', 'unit_en', 'quantity', 'price', 'vat'] as $key) {
+                if (in_array($key, LINE_OPTIONAL, true) && ($line[$key] ?? '') === '') {
+                    continue;
+                }
+                $value = $line[$key] ?? '';
+                if (!is_string($value) || mb_strlen($value) > 12000) {
+                    throw new DomainException('Un câmp depășește dimensiunea permisă.');
+                }
+                $item[$key] = $value;
+            }
+            $numeric = '/^-?\d{1,12}(?:\.\d{1,8})?$/D';
+            if (trim($item['title']) !== '' && preg_match($numeric, $item['quantity'])
+                && preg_match($numeric, $item['price']) && preg_match($numeric, $item['vat'] ?: '0')
+                && (float) $item['quantity'] > 0 && (float) ($item['vat'] ?: '0') >= 0
+                && (float) ($item['vat'] ?: '0') <= 100) {
+                $quantity = money($item['quantity'], 4);
+                $price = money($item['price'], 4);
+                $vat = money($item['vat'] ?: '0');
+                $base = money(bcmul($price, $quantity, 8));
+                $tax = money(bcdiv(bcmul($base, $vat, 6), '100', 6));
+                $values['total'] = bcadd($values['total'], bcadd($base, $tax, 2), 2);
+            }
+            $values['lines'][] = $item;
+            continue;
+        }
+        $item = array_filter(fieldValues($line, ['title' => '', 'title_en' => '', 'description' => '', 'description_en' => '', 'unit' => '', 'unit_en' => '', 'quantity' => '', 'price' => '', 'vat' => '']),
+            static fn($value, string $key): bool => $value !== '' || !in_array($key, LINE_OPTIONAL, true), ARRAY_FILTER_USE_BOTH);
+        $item['quantity'] = money($item['quantity'], 4);
+        $item['price'] = money($item['price'], 4);
+        $item['vat'] = money($item['vat'] ?: '0');
+        if ($item['quantity'] <= 0 || $item['vat'] < 0 || $item['vat'] > 100) {
+            throw new DomainException('Verifică valoarea cantității și cota TVA.');
+        }
+        $item['base'] = money(bcmul($item['price'], $item['quantity'], 8));
+        $item['tax'] = money(bcdiv(bcmul($item['base'], $item['vat'], 6), '100', 6));
+        $item['total'] = bcadd($item['base'], $item['tax'], 2);
+        $values['total'] = bcadd($values['total'], $item['total'], 2);
+        $values['lines'][] = $item;
+    }
+    $values['status'] = 'Ciornă';
+    $values['attachments'] = $existing['attachments'] ?? [];
+    $values['correction'] = $existing['correction'] ?? '';
+    if ($issue) {
+        if (!dateValue($values['date']) || !dateValue($values['due']) || $values['due'] < $values['date']
+            || $values['lines'] === [] || $values['rate'] <= 0) {
+            throw new DomainException('Completează datele, pozițiile și cursul înainte de emitere.');
+        }
+        if ($values['currency'] !== 'RON' && (!dateValue($values['rate_date']) || $values['rate_source'] === '')) {
+            throw new DomainException('Completează sursa și data cursului valutar.');
+        }
+        $client = record($db, $values['client']);
+        if ($client['kind'] !== 'clients') {
+            throw new DomainException('Alege un client.');
+        }
+        $values['client_name'] = $client['title'];
+        $values['client_snapshot'] = $client;
+        $values['issuer'] = json_decode(setting($db, 'profile') ?: '{}', true);
+        if (empty($values['issuer']['taxid']) || empty($values['issuer']['address'])) {
+            throw new DomainException('Completează CUI-ul și adresa emitentului în Setări.');
+        }
+        if ($amend) {
+            // Same number; the date must keep the series in chronological order.
+            $neighbour = static function (string $sql) use ($db, $existing): ?array {
+                $id = query($db, $sql, [$existing['series'], $existing['number']])->fetchColumn();
+                return $id === false ? null : record($db, (string) $id);
+            };
+            $previous = $neighbour('SELECT record_id FROM invoice_numbers WHERE series = ? AND number < ? ORDER BY number DESC LIMIT 1');
+            $next = $neighbour('SELECT record_id FROM invoice_numbers WHERE series = ? AND number > ? ORDER BY number ASC LIMIT 1');
+            if (($previous && $values['date'] < $previous['date']) || ($next && $values['date'] > $next['date'])) {
+                throw new DomainException('Data emiterii trebuie să rămână între ' . ($previous ? $previous['date'] . ' (' . $previous['title'] . ')' : 'început')
+                    . ' și ' . ($next ? $next['date'] . ' (' . $next['title'] . ')' : 'azi') . ', ca numerotarea să rămână cronologică.');
+            }
+            $values['number'] = $existing['number'];
+            $values['title'] = $existing['title'];
+            $values['status'] = 'Emisă';
+            $values['ron'] = money(bcmul($values['total'], $values['rate'], 6));
+            $values['amended_at'] = date(DATE_ATOM);
+            $values['amendments'] = (int) ($existing['amendments'] ?? 0) + 1;
+            if (!empty($existing['emails'])) {
+                $values['emails'] = $existing['emails'];
+            }
+            // A rejected or failed e-Factura upload is sent again after the correction.
+            if (!empty($existing['efactura']) && !in_array($existing['efactura']['status'] ?? '', ['Respinsă', 'Eroare'], true)) {
+                $values['efactura'] = $existing['efactura'];
+            }
+            return writeRecord($db, 'invoices', $values, $existing);
+        }
+        $lastNumber = query($db, 'SELECT MAX(number) FROM invoice_numbers WHERE series = ?', [$values['series']])->fetchColumn();
+        $number = $lastNumber === null ? 1 : (int) $lastNumber + 1;
+        if ($lastNumber !== null) {
+            // Numbers must follow the dates: a new invoice cannot be dated before the last one in its series.
+            $last = record($db, (string) query($db, 'SELECT record_id FROM invoice_numbers WHERE series = ? AND number = ?', [$values['series'], $lastNumber])->fetchColumn());
+            if ($values['date'] < ($last['date'] ?? '')) {
+                throw new DomainException('Data emiterii nu poate fi înaintea ultimei facturi din seria ' . $values['series'] . ' (' . $last['title'] . ', ' . $last['date']
+                    . '). Folosește data de azi sau o serie separată.');
+            }
+        }
+        if ($lastNumber === null) {
+            foreach (records($db, 'series') as $series) {
+                if ($series['title'] === $values['series']) {
+                    $number = (int) $series['start'];
+                    break;
+                }
+            }
+        }
+        $values['number'] = $number;
+        $values['title'] = $values['series'] . '-' . $number;
+        $values['status'] = 'Emisă';
+        $values['ron'] = money(bcmul($values['total'], $values['rate'], 6));
+        $saved = writeRecord($db, 'invoices', $values, $existing);
+        query($db, 'INSERT INTO invoice_numbers VALUES (?, ?, ?)', [$values['series'], $number, $saved['id']]);
+        return $saved;
+    }
+    return writeRecord($db, 'invoices', $values, $existing);
+}
+
+function fx(string $date, string $currency): array
+{
+    if (!dateValue($date) || $date > date('Y-m-d') || !preg_match('/^[A-Z]{3}$/D', $currency)) {
+        throw new DomainException('Alege o dată și o monedă valide.');
+    }
+    if ($currency === 'RON') {
+        return ['rate' => '1', 'date' => $date, 'source' => 'RON'];
+    }
+    $years = [substr($date, 0, 4)];
+    if (substr($date, 5, 2) === '01') {
+        $years[] = (string) ((int) $years[0] - 1);
+    }
+    foreach ($years as $year) {
+        $url = 'https://curs.bnr.ro/files/xml/years/nbrfxrates' . $year . '.xml';
+        $handle = curl_init($url);
+        curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8, CURLOPT_FAILONERROR => true]);
+        $body = curl_exec($handle);
+        if (!is_string($body) || strlen($body) > 5000000) {
+            continue;
+        }
+        $xml = @simplexml_load_string($body, SimpleXMLElement::class, LIBXML_NONET);
+        if (!$xml) {
+            continue;
+        }
+        $result = null;
+        foreach ($xml->xpath('//*[local-name()="Cube"]') as $cube) {
+            $day = (string) $cube['date'];
+            if (!dateValue($day) || $day > $date || ($result && $result['date'] >= $day)) {
+                continue;
+            }
+            foreach ($cube->xpath('./*[local-name()="Rate"]') as $rate) {
+                if ((string) $rate['currency'] === $currency) {
+                    $result = ['rate' => bcdiv((string) $rate, (string) ($rate['multiplier'] ?: '1'), 6), 'date' => $day, 'source' => 'BNR'];
+                    break;
+                }
+            }
+        }
+        if ($result) {
+            return $result;
+        }
+    }
+    throw new DomainException('Cursul BNR nu este disponibil. Poți completa cursul, data și sursa manual.');
+}
+
+function summary(array $rows, string $year): array
+{
+    $income = $expense = $deductible = '0.00';
+    $months = array_fill(0, 12, ['income' => 0, 'expense' => 0]);
+    foreach ($rows as $row) {
+        if ($row['kind'] !== 'transactions' || substr($row['date'], 0, 4) !== $year) {
+            continue;
+        }
+        $month = (int) substr($row['date'], 5, 2) - 1;
+        if ($row['type'] === 'Încasare') {
+            $income = bcadd($income, $row['ron'], 2);
+            $months[$month]['income'] += (float) $row['ron'];
+        } else {
+            $expense = bcadd($expense, $row['ron'], 2);
+            $deductible = bcadd($deductible, money(bcdiv(bcmul($row['ron'], $row['deductible'], 4), '100', 4)), 2);
+            $months[$month]['expense'] += (float) $row['ron'];
+        }
+    }
+    $depreciation = depreciation($rows, $year);
+    $deductible = bcadd($deductible, $depreciation, 2);
+    return compact('income', 'expense', 'deductible', 'months', 'depreciation') + ['net' => bcsub($income, $deductible, 2)];
+}
+
+// Linear depreciation of fixed assets, from the month after they are put into use.
+function depreciationSchedule(array $asset): array
+{
+    $months = (int) $asset['life'];
+    $value = money((string) $asset['amount']);
+    $monthly = money(bcdiv($value, (string) $months, 6));
+    $start = (new DateTimeImmutable(substr($asset['date'], 0, 7) . '-01'))->modify('+1 month');
+    $schedule = [];
+    $left = $value;
+    for ($index = 0; $index < $months; $index++) {
+        $amount = $index === $months - 1 ? $left : $monthly;    // last month absorbs rounding
+        $year = $start->modify('+' . $index . ' months')->format('Y');
+        $schedule[$year] = bcadd($schedule[$year] ?? '0.00', $amount, 2);
+        $left = bcsub($left, $amount, 2);
+    }
+    return $schedule;
+}
+
+function depreciation(array $rows, string $year): string
+{
+    $total = '0.00';
+    foreach ($rows as $row) {
+        if ($row['kind'] === 'assets' && dateValue($row['date'] ?? '') && (int) ($row['life'] ?? 0) > 0) {
+            $total = bcadd($total, depreciationSchedule($row)[$year] ?? '0.00', 2);
+        }
+    }
+    return $total;
+}
+
+function estimate2026(array $rows, array $input): array
+{
+    $net = (float) summary($rows, '2026')['net'];
+    $plannedIncome = (float) money((string) ($input['income'] ?: '0'));
+    $plannedCosts = (float) money((string) ($input['costs'] ?: '0'));
+    $loss = (float) money((string) ($input['loss'] ?: '0'));
+    $paid = (float) money((string) ($input['paid'] ?: '0'));
+    $elected = (float) money((string) ($input['elected'] ?: '0'));
+    if (min($plannedIncome, $plannedCosts, $loss, $paid, $elected) < 0) {
+        throw new DomainException('Introdu sume pozitive sau zero.');
+    }
+    foreach (['cas_exempt', 'cass_exception', 'income_exempt'] as $key) {
+        if (!in_array($input[$key] ?? '', ['Da', 'Nu', 'Nu știu'], true)) {
+            throw new DomainException('Răspunde la fiecare întrebare fiscală.');
+        }
+    }
+    $calculate = static function (float $net) use ($input, $loss, $paid, $elected): array {
+        $minimum = 4050;
+        $casMinimum = $net >= 24 * $minimum ? 24 * $minimum : ($net >= 12 * $minimum ? 12 * $minimum : 0);
+        $casBase = $input['cas_exempt'] === 'Da' ? 0 : max($casMinimum, $elected > 0 ? max($elected, 12 * $minimum) : 0);
+        $cas = round($casBase * .25);
+        $cassBase = min(max($net, 0), 72 * $minimum);
+        $cassFromNet = round($cassBase * .10);
+        $cass = $net > 0 && $input['cass_exception'] !== 'Da' ? max($cassFromNet, 2430) : $cassFromNet;
+        $allowedLoss = min(max($net, 0) * .70, $loss);
+        $taxable = max(0, $net - $allowedLoss - $cas - $cassFromNet);
+        $tax = $input['income_exempt'] === 'Da' ? 0 : round($taxable * .10);
+        $total = $cas + $cass + $tax;
+        $remaining = max(0, $total - $paid);
+        return compact('net', 'casMinimum', 'casBase', 'cas', 'cassBase', 'cassFromNet', 'cass', 'allowedLoss', 'taxable', 'tax', 'total', 'remaining');
+    };
+    return [
+        'actual' => $calculate($net),
+        'forecast' => $calculate($net + $plannedIncome - $plannedCosts),
+        'assumptions' => in_array('Nu știu', $input, true),
+    ];
+}
+
+function calendarItems(array $rows): array
+{
+    $items = array_values(array_filter($rows, static fn(array $row): bool => $row['kind'] === 'calendar'));
+    foreach ($rows as $row) {
+        if ($row['kind'] === 'employees' && !empty($row['date'])) {
+            $items[] = [
+                'title' => 'Transmitere REGES-ONLINE · ' . $row['title'], 'type' => 'Obligatoriu',
+                'date' => (new DateTimeImmutable($row['date']))->modify('-1 day')->format('Y-m-d'),
+                'status' => ($row['checks']['reges']['status'] ?? '') === 'Finalizat' ? 'Finalizat' : 'Deschis',
+                'target_kind' => 'employees', 'id' => $row['id'],
+            ];
+        }
+        if ($row['kind'] === 'filings' && !empty($row['date'])) {
+            $items[] = [
+                'title' => $row['type'] . ' · ' . $row['title'], 'type' => 'Obligatoriu',
+                'date' => $row['date'], 'status' => $row['status'],
+                'target_kind' => 'filings', 'id' => $row['id'],
+            ];
+        }
+        if ($row['kind'] === 'invoices' && ($row['status'] ?? '') === 'Emisă' && dateValue($row['date'] ?? '')
+            && strtoupper((string) (($row['client_snapshot']['country'] ?? '') ?: 'RO')) === 'RO'
+            && $row['date'] >= (new DateTimeImmutable('-60 days'))->format('Y-m-d')) {
+            $deadline = new DateTimeImmutable($row['date']);
+            for ($days = 0; $days < 5;) {
+                $deadline = $deadline->modify('+1 day');
+                $days += (int) $deadline->format('N') < 6 ? 1 : 0;
+            }
+            $items[] = [
+                'title' => 'Transmite în e-Factura · ' . $row['title'], 'type' => 'Obligatoriu',
+                'date' => $deadline->format('Y-m-d'),
+                'status' => in_array($row['efactura']['status'] ?? '', ['Validată', 'În prelucrare'], true) ? 'Finalizat' : 'Deschis',
+                'target_kind' => 'invoices', 'id' => $row['id'],
+            ];
+        }
+        if ($row['kind'] === 'documents' && !empty($row['expires'])) {
+            $items[] = [
+                'title' => 'Expirare · ' . $row['title'], 'type' => 'Opțional',
+                'date' => $row['expires'], 'status' => 'Deschis',
+                'target_kind' => 'documents', 'id' => $row['id'],
+            ];
+        }
+    }
+    usort($items, static fn(array $a, array $b): int => $a['date'] <=> $b['date']);
+    return $items;
+}
+
+function totpSecret(): string
+{
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $secret = '';
+    foreach (str_split(random_bytes(32)) as $byte) {
+        $secret .= $alphabet[ord($byte) & 31];
+    }
+    return $secret;
+}
+
+function totpInterval(string $secret, string $code, ?int $now = null): ?int
+{
+    if (!preg_match('/^\d{6}$/D', $code) || !preg_match('/^[A-Z2-7]{32}$/D', $secret)) {
+        return null;
+    }
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $bits = '';
+    foreach (str_split($secret) as $letter) {
+        $bits .= str_pad(decbin(strpos($alphabet, $letter)), 5, '0', STR_PAD_LEFT);
+    }
+    $key = implode('', array_map(static fn(string $byte): string => chr(bindec($byte)), str_split($bits, 8)));
+    $counter = intdiv($now ?? time(), 30);
+    foreach ([$counter, $counter - 1, $counter + 1] as $candidate) {
+        $digest = hash_hmac('sha1', pack('J', $candidate), $key, true);
+        $offset = ord($digest[19]) & 15;
+        $part = unpack('N', substr($digest, $offset, 4))[1] & 0x7fffffff;
+        if (hash_equals(str_pad((string) ($part % 1000000), 6, '0', STR_PAD_LEFT), $code)) {
+            return $candidate;
+        }
+    }
+    return null;
+}
+
+function estimatePayroll(array $input): array
+{
+    $period = (string) ($input['period'] ?? '');
+    $gross = (float) money((string) ($input['gross'] ?? ''));
+    $deduction = (float) money((string) (($input['deduction'] ?? '') ?: '0'));
+    $exempt = (float) money((string) (($input['exempt'] ?? '') ?: '0'));
+    $extra = (float) money((string) (($input['extra'] ?? '') ?: '0'));
+    if (!preg_match('/^2026-(0[1-9]|1[0-2])$/D', $period) || min($deduction, $exempt, $extra) < 0 || $gross <= 0) {
+        throw new DomainException('Completează sume valide pentru o lună din 2026.');
+    }
+    $secondHalf = $period >= '2026-07';
+    if ($exempt > min($gross, $secondHalf ? 200 : 300)) {
+        throw new DomainException('Suma neimpozabilă depășește limita lunii.');
+    }
+    $base = $gross - $exempt;
+    $cas = round($base * .25);
+    $cass = round($base * .10);
+    $tax = round(max(0, $base - $cas - $cass - $deduction) * .10);
+    $cam = round($base * .0225);
+    $net = round($gross - $cas - $cass - $tax, 2);
+    $budget = round($cas + $cass + $tax + $cam + $extra, 2);
+    $total = round($net + $budget, 2);
+    return compact('gross', 'cas', 'cass', 'tax', 'cam', 'extra', 'net', 'budget', 'total');
+}
+
+function lookupText(string $value): string
+{
+    return strtr(mb_strtolower(trim($value)), [
+        'ă'=>'a', 'â'=>'a', 'î'=>'i', 'ș'=>'s', 'ş'=>'s', 'ț'=>'t', 'ţ'=>'t',
+        'á'=>'a', 'à'=>'a', 'ã'=>'a', 'ç'=>'c', 'é'=>'e', 'è'=>'e', 'ê'=>'e',
+        'í'=>'i', 'ó'=>'o', 'ô'=>'o', 'ö'=>'o', 'ü'=>'u', 'ú'=>'u', 'ñ'=>'n',
+    ]);
+}
+
+function lookupOptions(PDO $db, string $kind, string $search): array
+{
+    $term = lookupText($search);
+    $matches = static fn(string $label): bool => str_contains(lookupText($label), $term);
+    $options = [];
+    if ($kind === 'countries') {
+        $countries = json_decode(file_get_contents(__DIR__ . '/countries.json'), true, 512, JSON_THROW_ON_ERROR);
+        if ($term === '') {
+            $countries = array_merge([['id'=>'RO','label'=>'România']], array_values(array_filter($countries,
+                static fn(array $country): bool => $country['id'] !== 'RO')));
+        }
+        foreach ($countries as $country) {
+            if ($matches($country['label']) || strtolower($country['id']) === $term) {
+                $options[] = $country;
+            }
+        }
+        return array_slice($options, 0, $term === '' ? 250 : 30);
+    }
+    if ($kind === 'series') {
+        $configured = array_column(records($db, 'series'), 'title');
+        $existing = query($db, 'SELECT DISTINCT series FROM invoice_numbers ORDER BY series')->fetchAll(PDO::FETCH_COLUMN);
+        foreach (array_unique([...$configured, 'PFA', ...$existing]) as $code) {
+            if ($matches($code)) {
+                $options[] = ['id'=>$code, 'label'=>$code];
+            }
+        }
+        return array_slice($options, 0, 30);
+    }
+    if (!in_array($kind, ['clients','suppliers','employees','vehicles','invoices','products'], true)) {
+        throw new DomainException('Categoria de căutare nu este disponibilă.');
+    }
+    $rows = query($db, 'SELECT id, payload FROM records WHERE kind = ? ORDER BY updated_at DESC, id DESC', [$kind]);
+    while ($row = $rows->fetch()) {
+        $item = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR);
+        $label = $item['title'];
+        $detail = $item['taxid'] ?? $item['registration'] ?? ($kind === 'products' && ($item['title_en'] ?? '') !== '' ? $item['title_en'] : null) ?? $item['type'] ?? '';
+        if (!$matches($label) && !$matches($detail) && !$matches(substr($row['id'], 0, 6))) {
+            continue;
+        }
+        $option = ['id'=>$row['id'], 'label'=>$label, 'detail'=>$detail];
+        if ($kind === 'products') {
+            $option['product'] = ['title'=>$label, 'title_en'=>$item['title_en'] ?? '', 'description'=>$item['description'] ?? '',
+                'description_en'=>$item['description_en'] ?? '', 'unit'=>$item['unit'], 'unit_en'=>$item['unit_en'] ?? '', 'price'=>$item['price'], 'currency'=>$item['currency'] ?? ''];
+        }
+        $options[] = $option;
+        if (count($options) === 30) {
+            break;
+        }
+    }
+    return $options;
+}
+
+// Invoice logo: the PFA initial (default), an uploaded image, or nothing.
+// The browser resizes the image; it must fit in a MySQL TEXT column together with the JSON wrapper.
+const LOGO_MAX = 60000;
+
+function logoSettings(PDO $db): array
+{
+    $logo = json_decode(setting($db, 'logo') ?: '{}', true) ?: [];
+    return ['mode' => in_array($logo['mode'] ?? '', ['initial', 'image', 'none'], true) ? $logo['mode'] : 'initial', 'image' => (string) ($logo['image'] ?? '')];
+}
+
+function saveLogo(PDO $db, array $input): array
+{
+    $logo = logoSettings($db);
+    $mode = (string) ($input['mode'] ?? $logo['mode']);
+    if (!in_array($mode, ['initial', 'image', 'none'], true)) {
+        throw new DomainException('Alege ce se afișează ca logo.');
+    }
+    if (array_key_exists('image', $input)) {
+        $image = $input['image'];
+        if (!is_string($image)) {
+            throw new DomainException('Imaginea este invalidă.');
+        }
+        if ($image !== '') {
+            if (strlen($image) > LOGO_MAX) {
+                throw new DomainException('Imaginea este prea mare. Folosește un logo mai mic (sub 60 KB după redimensionare).');
+            }
+            if (!preg_match('#^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$#D', $image, $match)
+                || ($bytes = base64_decode($match[2], true)) === false
+                || !($size = @getimagesizefromstring($bytes))
+                || $size['mime'] !== 'image/' . $match[1] || $size[0] < 1 || $size[1] < 1 || $size[0] > 2000 || $size[1] > 2000) {
+                throw new DomainException('Imaginea nu este un PNG, JPEG sau WebP valid.');
+            }
+        }
+        $logo['image'] = $image;
+        if ($image === '' && $mode === 'image') {
+            $mode = 'initial';
+        }
+    }
+    if ($mode === 'image' && $logo['image'] === '') {
+        throw new DomainException('Încarcă mai întâi o imagine.');
+    }
+    $logo['mode'] = $mode;
+    query($db, 'DELETE FROM settings WHERE name = ?', ['logo']);
+    query($db, 'INSERT INTO settings VALUES (?, ?)', ['logo', json($logo)]);
+    return $logo;
+}
+
+// ---------- Recurring invoices ----------
+// settings 'recurring' = {invoiceId: {day, active, last}}: on that day of each month a draft copy is created.
+const RO_MONTHS = ['ianuarie','februarie','martie','aprilie','mai','iunie','iulie','august','septembrie','octombrie','noiembrie','decembrie'];
+const EN_MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+function recurringSettings(PDO $db): array
+{
+    return json_decode(setting($db, 'recurring') ?: '{}', true) ?: [];
+}
+
+function storeRecurring(PDO $db, array $recurring): void
+{
+    query($db, 'DELETE FROM settings WHERE name = ?', ['recurring']);
+    query($db, 'INSERT INTO settings VALUES (?, ?)', ['recurring', json_encode((object) $recurring, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]);
+}
+
+function saveRecurring(PDO $db, array $input): array
+{
+    $invoice = record($db, (string) ($input['id'] ?? ''));
+    if (($invoice['kind'] ?? '') !== 'invoices' || ($invoice['status'] ?? '') !== 'Emisă' || (float) $invoice['total'] <= 0) {
+        throw new DomainException('Alege o factură emisă (nu storno) ca model.');
+    }
+    $recurring = recurringSettings($db);
+    if (empty($input['active'])) {
+        unset($recurring[$invoice['id']]);
+    } else {
+        $day = (int) ($input['day'] ?? 1);
+        if ($day < 1 || $day > 28) {
+            throw new DomainException('Alege o zi între 1 și 28.');
+        }
+        // Clients get one recurring template: a newer one replaces the older.
+        foreach ($recurring as $id => $entry) {
+            if (($entry['client'] ?? '') === $invoice['client'] && $id !== $invoice['id']) {
+                unset($recurring[$id]);
+            }
+        }
+        $recurring[$invoice['id']] = ['day' => $day, 'client' => $invoice['client'], 'last' => $recurring[$invoice['id']]['last'] ?? substr($invoice['date'], 0, 7)];
+    }
+    storeRecurring($db, $recurring);
+    return $recurring;
+}
+
+// Replaces {luna}/{month} and {an}/{year} in texts with the billed month.
+function recurringText(string $text, DateTimeImmutable $date): string
+{
+    $month = (int) $date->format('n') - 1;
+    return strtr($text, ['{luna}' => RO_MONTHS[$month] . ' ' . $date->format('Y'), '{month}' => EN_MONTHS[$month] . ' ' . $date->format('Y'),
+        '{an}' => $date->format('Y'), '{year}' => $date->format('Y')]);
+}
+
+// Creates the drafts that are due. Returns the created invoices.
+function runRecurring(PDO $db, ?DateTimeImmutable $today = null): array
+{
+    $today ??= new DateTimeImmutable('today');
+    $month = $today->format('Y-m');
+    // Cheap check without locking: most calls (every page load) have nothing to do.
+    $due = array_filter(recurringSettings($db), static fn(array $entry): bool => ($entry['last'] ?? '') < $month && (int) $today->format('j') >= (int) $entry['day']);
+    if (!$due) {
+        return [];
+    }
+    $own = !$db->inTransaction();
+    if ($own) {
+        $db->beginTransaction();
+    }
+    try {
+        // Write lock first, then re-read: two tabs or cron + browser cannot both create the same draft.
+        query($db, 'UPDATE settings SET value = value WHERE name = ?', ['recurring']);
+        $created = runRecurringLocked($db, $today, $month);
+        if ($own) {
+            $db->commit();
+        }
+        return $created;
+    } catch (Throwable $error) {
+        if ($own && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $error;
+    }
+}
+
+function runRecurringLocked(PDO $db, DateTimeImmutable $today, string $month): array
+{
+    $recurring = recurringSettings($db);
+    $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
+    $created = [];
+    $changed = false;
+    foreach ($recurring as $id => $entry) {
+        if (($entry['last'] ?? '') >= $month || (int) $today->format('j') < (int) $entry['day']) {
+            continue;
+        }
+        try {
+            $template = record($db, (string) $id);
+        } catch (Throwable) {
+            unset($recurring[$id]);
+            $changed = true;
+            continue;
+        }
+        $lines = array_map(static function (array $line) use ($today): array {
+            $copy = array_intersect_key($line, array_flip(['title', 'title_en', 'description', 'description_en', 'unit', 'unit_en', 'quantity', 'price', 'vat']));
+            return array_map(static fn($value) => is_string($value) ? recurringText($value, $today) : $value, $copy);
+        }, $template['lines'] ?? []);
+        $date = $today->format('Y-m-d');
+        $due = $today->modify('+' . (int) ($profile['due_days'] ?? 0) . ' days')->format('Y-m-d');
+        try {
+            $created[] = saveInvoice($db, ['client' => $template['client'], 'series' => $template['series'], 'currency' => $template['currency'],
+            'language' => $template['language'] ?? 'Engleză', 'iban' => $template['iban'] ?? '', 'notes' => recurringText((string) ($template['notes'] ?? ''), $today), 'no_reverse' => $template['no_reverse'] ?? '',
+            'date' => $date, 'due' => $due, 'lines' => $lines, 'recurring_from' => $id], null, false);
+        } catch (DomainException) {
+            continue;   // e.g. the client was deleted; try again next time
+        }
+        $recurring[$id]['last'] = $month;
+        $changed = true;
+    }
+    if ($changed) {
+        storeRecurring($db, $recurring);
+    }
+    return $created;
+}
+
+// ---------- Invoice e-mail ----------
+// Builds a MIME message with the invoice as a standalone HTML page and, when available, ANAF's PDF rendering.
+function invoiceEmail(array $invoice, array $profile, array $input, string $css, ?string $pdf): array
+{
+    $from = trim((string) ($profile['mail_from'] ?? '')) ?: trim((string) ($profile['notification_email'] ?? ''));
+    if (!filter_var($from, FILTER_VALIDATE_EMAIL)) {
+        throw new DomainException('Completează în Setări adresa de e-mail a expeditorului (de preferat una de pe domeniul site-ului, de exemplu facturi@domeniul-tau.ro).');
+    }
+    $to = array_values(array_filter(array_map('trim', explode(',', (string) ($input['to'] ?? '')))));
+    if (!$to || count($to) > 3 || array_filter($to, static fn(string $address): bool => !filter_var($address, FILTER_VALIDATE_EMAIL))) {
+        throw new DomainException('Introdu între una și trei adrese de e-mail valide, separate prin virgulă.');
+    }
+    $subject = trim(preg_replace('/[\r\n]+/', ' ', (string) ($input['subject'] ?? '')));
+    $message = trim((string) ($input['message'] ?? ''));
+    $html = (string) ($input['html'] ?? '');
+    if ($subject === '' || mb_strlen($subject) > 200 || $message === '' || mb_strlen($message) > 5000) {
+        throw new DomainException('Completează subiectul (maximum 200 de caractere) și mesajul.');
+    }
+    if ($html === '' || strlen($html) > 800000 || !str_contains($html, 'invoice-paper')) {
+        throw new DomainException('Factura nu a putut fi atașată. Reîncarcă pagina și încearcă din nou.');
+    }
+    // The attachment is a static page: no scripts or event handlers.
+    $html = preg_replace(['#<script\b.*?</script>#is', '/\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i'], '', $html);
+    $page = '<!doctype html><html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'
+        . htmlspecialchars($invoice['title']) . '</title><style>' . $css . 'body{background:#fff;padding:1rem}.invoice-paper{margin:0 auto;max-width:56rem}</style></head><body>' . $html . '</body></html>';
+    $name = preg_replace('/[^A-Za-z0-9-]+/', '-', (string) $invoice['title']);
+    $boundary = 'contur-' . bin2hex(random_bytes(12));
+    $encode = static fn(string $value): string => '=?UTF-8?B?' . base64_encode($value) . '?=';
+    $part = static fn(string $type, string $content, string $file = ''): string => '--' . $boundary . "\r\n"
+        . 'Content-Type: ' . $type . ($file ? '; name="' . $file . '"' : '') . "\r\nContent-Transfer-Encoding: base64\r\n"
+        . ($file ? 'Content-Disposition: attachment; filename="' . $file . "\"\r\n" : '') . "\r\n" . chunk_split(base64_encode($content)) . "\r\n";
+    $body = $part('text/plain; charset=UTF-8', $message) . $part('text/html; charset=UTF-8', $page, $name . '.html')
+        . ($pdf !== null ? $part('application/pdf', $pdf, $name . '.pdf') : '') . '--' . $boundary . "--\r\n";
+    $sender = $encode((string) ($profile['name'] ?? 'Contur')) . ' <' . $from . '>';
+    $headers = "MIME-Version: 1.0\r\nFrom: " . $sender . "\r\nReply-To: " . (filter_var($profile['notification_email'] ?? '', FILTER_VALIDATE_EMAIL) ? $profile['notification_email'] : $from)
+        . "\r\nContent-Type: multipart/mixed; boundary=\"" . $boundary . "\"\r\nX-Mailer: Contur";
+    return ['to' => implode(', ', $to), 'subject' => $encode($subject), 'body' => $body, 'headers' => $headers, 'from' => $from, 'pdf' => $pdf !== null];
+}
+
+// ---------- Company lookup: ANAF (Romania) and VIES (EU) ----------
+function romanianLetters(string $text): string
+{
+    return strtr($text, ['ş' => 'ș', 'Ş' => 'Ș', 'ţ' => 'ț', 'Ţ' => 'Ț']);
+}
+
+// Reads one company from ANAF's PlatitorTvaRest v9 response.
+function parseAnafCompany(array $response): ?array
+{
+    $found = $response['found'][0] ?? null;
+    if (!is_array($found) || empty($found['date_generale']['denumire'])) {
+        return null;
+    }
+    $general = $found['date_generale'];
+    $seat = $found['adresa_sediu_social'] ?? [];
+    $county = strtoupper((string) ($seat['scod_JudetAuto'] ?? ''));
+    $city = romanianLetters(trim((string) ($seat['sdenumire_Localitate'] ?? '')));
+    if ($county === 'B' && preg_match('/sector\s*(\d)/i', $city . ' ' . ($general['adresa'] ?? ''), $sector)) {
+        $city = 'Sector ' . $sector[1];
+    }
+    $street = trim(implode(' ', array_filter([romanianLetters((string) ($seat['sdenumire_Strada'] ?? '')), ($seat['snumar_Strada'] ?? '') !== '' ? 'nr. ' . $seat['snumar_Strada'] : '',
+        romanianLetters((string) ($seat['sdetalii_Adresa'] ?? ''))])));
+    return [
+        'title' => romanianLetters((string) $general['denumire']), 'taxid' => (string) $general['cui'], 'registration' => (string) ($general['nrRegCom'] ?? ''),
+        'address' => $street !== '' ? $street : romanianLetters((string) ($general['adresa'] ?? '')), 'city' => $city, 'county' => $county, 'country' => 'RO', 'type' => 'Firmă',
+        'vat' => (bool) ($found['inregistrare_scop_Tva']['scpTVA'] ?? false), 'inactive' => (bool) ($found['stare_inactiv']['statusInactivi'] ?? false),
+        'efactura' => (bool) ($general['statusRO_e_Factura'] ?? false), 'source' => 'ANAF',
+    ];
+}
+
+// Reads the VIES REST answer for an EU VAT number.
+function parseVies(array $response, string $country): ?array
+{
+    $error = strtoupper((string) ($response['userError'] ?? ''));
+    if (!array_key_exists('isValid', $response) || ($error !== '' && !in_array($error, ['VALID', 'INVALID'], true))) {
+        return null;    // e.g. MS_UNAVAILABLE, MS_MAX_CONCURRENT_REQ, TIMEOUT
+    }
+    $clean = static fn($value): string => trim(preg_replace('/\s+/', ' ', in_array($value, ['---', null], true) ? '' : (string) $value));
+    $address = $clean($response['address'] ?? '');
+    return [
+        'valid' => (bool) $response['isValid'], 'title' => $clean($response['name'] ?? ''), 'address' => $address, 'country' => $country,
+        'taxid' => ($country === 'GR' ? 'EL' : $country) . preg_replace('/[^A-Za-z0-9]/', '', (string) ($response['vatNumber'] ?? '')), 'type' => 'Firmă', 'source' => 'VIES',
+    ];
+}
+
+// ---------- Package for the accountant ----------
+// A ZIP with CSV registers, e-Factura XML files and attached documents for a month (YYYY-MM) or a year (YYYY).
+function accountantExport(PDO $db, string $period, string $zipPath): array
+{
+    if (!preg_match('/^\d{4}(-\d{2})?$/D', $period)) {
+        throw new DomainException('Alege luna sau anul.');
+    }
+    if (!class_exists('ZipArchive')) {
+        throw new DomainException('Extensia PHP Zip nu este activă (hPanel → Configurație PHP → Extensii).');
+    }
+    $rows = records($db);
+    $in = static fn(array $row): bool => str_starts_with((string) ($row['date'] ?? ''), $period);
+    $byId = array_column($rows, null, 'id');
+    $safe = static fn($value): string => !preg_match('/^-?\d+(\.\d+)?$/D', (string) $value) && preg_match('/^\s*[=+\-@\t\r]/u', (string) $value) ? "'" . $value : (string) $value;
+    $csv = static function (array $header, array $lines) use ($safe): string {
+        $out = fopen('php://temp', 'w+');
+        fwrite($out, "\xEF\xBB\xBF");
+        fputcsv($out, $header, ';', '"', '');
+        foreach ($lines as $line) {
+            fputcsv($out, array_map($safe, $line), ';', '"', '');
+        }
+        rewind($out);
+        return stream_get_contents($out);
+    };
+    $invoices = array_values(array_filter($rows, static fn(array $row): bool => $row['kind'] === 'invoices' && ($row['status'] ?? '') === 'Emisă' && $in($row)));
+    usort($invoices, static fn(array $a, array $b): int => [$a['series'] ?? '', $a['number'] ?? 0] <=> [$b['series'] ?? '', $b['number'] ?? 0]);
+    $transactions = array_values(array_filter($rows, static fn(array $row): bool => $row['kind'] === 'transactions' && $in($row)));
+    usort($transactions, static fn(array $a, array $b): int => [$a['date'], $a['id']] <=> [$b['date'], $b['id']]);
+    $purchases = array_values(array_filter($rows, static fn(array $row): bool => $row['kind'] === 'purchases' && $in($row)));
+    $assets = array_values(array_filter($rows, static fn(array $row): bool => $row['kind'] === 'assets'));
+
+    $zip = new ZipArchive();
+    if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        throw new DomainException('Arhiva nu a putut fi creată.');
+    }
+    $zip->addFromString('facturi-emise.csv', $csv(['Număr', 'Data', 'Scadență', 'Client', 'CUI / cod TVA', 'Țară', 'Monedă', 'Total', 'Curs', 'Total lei', 'Corectează', 'e-Factura'],
+        array_map(static fn(array $row): array => [$row['title'], $row['date'], $row['due'] ?? '', $row['client_name'] ?? '', $row['client_snapshot']['taxid'] ?? '',
+            $row['client_snapshot']['country'] ?? 'RO', $row['currency'], $row['total'], $row['rate'] ?? '', $row['ron'] ?? '', $row['correction'] ?? '',
+            trim(($row['efactura']['status'] ?? '') . ' ' . ($row['efactura']['index'] ?? ''))], $invoices)));
+    $zip->addFromString('incasari-plati.csv', $csv(['Data', 'Tip', 'Explicație', 'Document', 'Sumă', 'Monedă', 'Curs', 'Lei', 'Mijloc', 'Categorie', 'Deductibil %', 'Factură'],
+        array_map(static fn(array $row): array => [$row['date'], $row['type'], $row['title'], $row['reference'] ?? '', $row['amount'], $row['currency'], $row['rate'] ?? '',
+            $row['ron'] ?? '', $row['method'] ?? '', $row['category'] ?? '', $row['deductible'] ?? '', isset($byId[$row['invoice'] ?? '']) ? $byId[$row['invoice']]['title'] : ''], $transactions)));
+    $zip->addFromString('achizitii.csv', $csv(['Data', 'Furnizor', 'Țară', 'Cod TVA', 'Număr factură', 'Explicație', 'Sumă', 'Monedă', 'Curs', 'Lei'],
+        array_map(static function (array $row) use ($byId): array {
+            $supplier = $byId[$row['supplier'] ?? ''] ?? [];
+            return [$row['date'], $supplier['title'] ?? '', $supplier['country'] ?? '', $supplier['taxid'] ?? '', $row['reference'] ?? '', $row['title'] ?? '', $row['amount'], $row['currency'], $row['rate'] ?? '', $row['ron'] ?? ''];
+        }, $purchases)));
+    $year = substr($period, 0, 4);
+    $zip->addFromString('mijloace-fixe.csv', $csv(['Denumire', 'Data punerii în funcțiune', 'Valoare de intrare', 'Durata (luni)', 'Amortizare ' . $year, 'Document'],
+        array_map(static fn(array $row): array => [$row['title'], $row['date'], $row['amount'], $row['life'], depreciationSchedule($row)[$year] ?? '0.00', $row['reference'] ?? ''], $assets)));
+    $xml = 0;
+    foreach ($invoices as $invoice) {
+        try {
+            $zip->addFromString('efactura/' . preg_replace('/[^A-Za-z0-9-]+/', '-', $invoice['title']) . '.xml', efUbl($db, $invoice));
+            $xml++;
+        } catch (Throwable) {
+            // incomplete client address: the CSV still lists the invoice
+        }
+    }
+    $documents = 0;
+    $used = [];
+    foreach (array_merge($invoices, $transactions, $purchases, $assets) as $row) {
+        foreach ($row['attachments'] ?? [] as $file) {
+            $source = DATA . '/attachments/' . $file['id'];
+            if (is_file($source)) {
+                $name = preg_replace(['/[^\pL\pN._-]+/u', '/-{2,}/'], '-', ($row['title'] ?? $row['kind']) . ' - ' . $file['name']);
+                $path = 'documente/' . $row['kind'] . '/' . substr($row['date'] ?? '', 0, 10) . ' ' . $name;
+                for ($copy = 2; isset($used[$path]); $copy++) {
+                    $path = preg_replace('/(\.[A-Za-z0-9]{1,5})?$/', ' (' . $copy . ')$1', 'documente/' . $row['kind'] . '/' . substr($row['date'] ?? '', 0, 10) . ' ' . $name, 1);
+                }
+                $used[$path] = true;
+                $zip->addFile($source, $path);
+                $documents++;
+            }
+        }
+    }
+    $summary = ['period' => $period, 'invoices' => count($invoices), 'transactions' => count($transactions), 'purchases' => count($purchases), 'assets' => count($assets), 'xml' => $xml, 'documents' => $documents];
+    $zip->addFromString('CITESTE-MA.txt', "Pachet Contur pentru perioada $period\r\n\r\n"
+        . "facturi-emise.csv      {$summary['invoices']} facturi\r\nincasari-plati.csv     {$summary['transactions']} tranzacții (registrul de încasări și plăți)\r\n"
+        . "achizitii.csv          {$summary['purchases']} facturi primite\r\nmijloace-fixe.csv      {$summary['assets']} mijloace fixe, cu amortizarea anului $year\r\n"
+        . "efactura/              {$summary['xml']} fișiere XML (UBL CIUS-RO)\r\ndocumente/             {$summary['documents']} documente atașate\r\n\r\nSumele în lei folosesc cursul BNR înregistrat pe fiecare document.\r\n");
+    $zip->close();
+    return $summary;
+}
+
+// ---------- Monthly summary e-mail ----------
+// Plain-text summary of the previous month for the PFA owner, or null when there is nothing to report.
+function monthlyDigest(array $rows, array $profile, DateTimeImmutable $today): ?string
+{
+    $month = $today->modify('first day of last month')->format('Y-m');
+    $label = RO_MONTHS[(int) substr($month, 5, 2) - 1] . ' ' . substr($month, 0, 4);
+    $in = static fn(array $row): bool => str_starts_with((string) ($row['date'] ?? ''), $month);
+    $ron = static fn(array $row): float => (float) ($row['ron'] ?? 0) ?: (float) ($row['amount'] ?? $row['total'] ?? 0) * (float) ($row['rate'] ?? 1);
+    $transactions = array_filter($rows, static fn(array $row): bool => $row['kind'] === 'transactions' && $in($row));
+    $income = array_sum(array_map($ron, array_filter($transactions, static fn(array $row): bool => $row['type'] === 'Încasare')));
+    $payments = array_sum(array_map($ron, array_filter($transactions, static fn(array $row): bool => $row['type'] === 'Plată')));
+    $issued = array_filter($rows, static fn(array $row): bool => $row['kind'] === 'invoices' && ($row['status'] ?? '') === 'Emisă');
+    $monthInvoices = array_filter($issued, $in);
+    $paid = [];
+    foreach ($rows as $row) {
+        if ($row['kind'] === 'transactions' && $row['type'] === 'Încasare' && !empty($row['invoice'])) {
+            $paid[$row['invoice']] = ($paid[$row['invoice']] ?? 0) + (float) $row['amount'];
+        }
+    }
+    $today = $today->format('Y-m-d');
+    $overdue = array_filter($issued, static fn(array $row): bool => (float) $row['total'] > 0 && ($row['due'] ?? '') !== '' && $row['due'] < $today
+        && (float) $row['total'] - ($paid[$row['id']] ?? 0) > 0.005);
+    $eu = ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','EL','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','SK','SI','ES','SE'];
+    $euSales = array_filter($monthInvoices, static fn(array $row): bool => in_array(strtoupper($row['client_snapshot']['country'] ?? 'RO'), $eu, true)
+        && ($row['client_snapshot']['type'] ?? 'Firmă') !== 'Persoană fizică');
+    $byId = array_column($rows, null, 'id');
+    $foreignPurchases = array_filter($rows, static function (array $row) use ($in, $byId): bool {
+        $country = strtoupper((string) ($byId[$row['supplier'] ?? '']['country'] ?? ''));
+        return $row['kind'] === 'purchases' && $in($row) && $country !== '' && $country !== 'RO';
+    });
+    if (!$transactions && !$monthInvoices && !$overdue) {
+        return null;
+    }
+    $money = static fn(float $value): string => number_format($value, 2, ',', '.') . ' lei';
+    $lines = ['Rezumat Contur pentru ' . $label . ' · ' . ($profile['name'] ?? ''), '',
+        'Încasări: ' . $money($income), 'Plăți: ' . $money($payments), 'Facturi emise: ' . count($monthInvoices), ''];
+    if ($overdue) {
+        $lines[] = 'Facturi restante (' . count($overdue) . '):';
+        foreach ($overdue as $row) {
+            $lines[] = '  · ' . $row['title'] . ' · ' . ($row['client_name'] ?? '') . ' · scadentă ' . $row['due'] . ' · rest ' . number_format((float) $row['total'] - ($paid[$row['id']] ?? 0), 2, ',', '.') . ' ' . $row['currency'];
+        }
+        $lines[] = '';
+    }
+    $deadline = '25 ' . RO_MONTHS[(int) $today[5] * 10 + (int) $today[6] - 1];
+    if ($euSales || ($foreignPurchases && array_filter($foreignPurchases, static fn(array $row): bool => in_array(strtoupper($byId[$row['supplier']]['country']), $eu, true)))) {
+        $lines[] = 'De depus D390 până pe ' . $deadline . ': ' . (count($euSales) === 1 ? 'o factură' : count($euSales) . ' facturi') . ' către firme din UE'
+            . ($foreignPurchases ? ' și servicii cumpărate din străinătate' : '') . '.';
+    }
+    if ($foreignPurchases && (($profile['vat'] ?? '') !== '' || ($profile['vat_payer'] ?? '') === 'Da')) {
+        $base = array_sum(array_map($ron, $foreignPurchases));
+        $lines[] = 'De depus D301 până pe ' . $deadline . ': servicii din străinătate ' . $money($base) . ', TVA ' . $money(round($base * 0.21)) . '.';
+    }
+    $lines[] = '';
+    $lines[] = 'Detalii în Contur: Acasă, TVA UE și Raport anual.';
+    return implode("\n", $lines) . "\n";
+}

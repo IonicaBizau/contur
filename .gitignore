@@ -1,0 +1,9 @@
+# Date locale și secrete (nu se publică niciodată)
+/var/
+/setup.key
+
+# Arhive de instalare
+/*.zip
+
+# macOS
+.DS_Store

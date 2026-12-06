@@ -1,0 +1,137 @@
+'use strict';
+// End-to-end test over real HTTP: starts `php -S` on a temporary SQLite database (PFA_STORAGE), installs the app,
+// logs in and exercises the main endpoints. Nothing touches var/; mail() goes to /usr/bin/true.
+// Usage: node tests/http-e2e.cjs
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {spawn} = require('node:child_process');
+
+const root = path.join(__dirname, '..');
+const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'contur-e2e-'));
+const port = 18000 + Math.floor(Math.random() * 1000);
+const base = 'http://127.0.0.1:' + port + '/';
+const server = spawn('php', ['-d', 'sendmail_path=/usr/bin/true', '-S', '127.0.0.1:' + port, '-t', path.join(root, 'public_html'), path.join(root, 'public_html/index.php')],
+    {env:{...process.env, PFA_STORAGE:storage}, stdio:['ignore','ignore','pipe']});
+let serverLog = '';
+server.stderr.on('data', chunk => { serverLog += chunk; });
+
+let cookie = '', csrf = '';
+async function page() {
+    const response = await fetch(base, {headers:{cookie}});
+    const set = response.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    const html = await response.text();
+    csrf = (html.match(/name="csrf" content="([^"]+)"/) || [])[1] || '';
+    return html;
+}
+async function api(action, payload, params = {}) {
+    const url = base + '?' + new URLSearchParams({api:action, ...params});
+    const response = await fetch(url, payload === undefined ? {headers:{cookie}} : {method:'POST', headers:{cookie, 'X-CSRF-Token':csrf, 'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    const set = response.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    const body = await response.json().catch(() => ({error:'non-JSON response ' + response.status}));
+    return {status:response.status, ...body};
+}
+const ok = async (action, payload, params) => {
+    const result = await api(action, payload, params);
+    assert.ok(!result.error, action + ': ' + result.error);
+    return result;
+};
+
+(async () => {
+    for (let i = 0; i < 50; i++) { try { await fetch(base); break; } catch { await new Promise(resolve => setTimeout(resolve, 100)); } }
+    await page();
+    // Install on SQLite, then log in.
+    await ok('setup', {driver:'sqlite', name:'POPESCU ION PFA', password:'parola-foarte-lunga-1', taxid:'RO12345678', address:'Str. Florilor 7', city:'Cluj-Napoca', county:'CJ', iban:'RO49AAAA1B31007593840000', vat_payer:'Nu'});
+    await page();
+    const wrong = await api('login', {password:'gresita-dar-lunga'});
+    assert.ok(wrong.error, 'wrong password is refused');
+    await ok('login', {password:'parola-foarte-lunga-1'});
+    await page();
+    assert.ok(csrf, 'logged in page has a CSRF token');
+
+    // Profile with special VAT code and sender address.
+    await ok('profile', {name:'POPESCU ION PFA', taxid:'12345678', address:'Str. Florilor 7', city:'Cluj-Napoca', county:'CJ', iban:'RO49AAAA1B31007593840000', vat_payer:'Nu', vat:'RO12345678', vat_since:'2026-01-01', due_days:'14', notification_email:'ion@exemplu.ro', mail_from:'facturi@exemplu.ro'});
+    const bad = await api('profile', {name:'X', mail_from:'nu-e-email'});
+    assert.match(bad.error, /expeditorului/);
+
+    // Client, invoice draft, issue.
+    const client = (await ok('save', {kind:'clients', title:'Kunde GmbH', country:'DE', taxid:'DE123456789', type:'Firmă', email:'ap@kunde.de', address:'Hauptstr. 5', city:'Berlin'})).record;
+    const lines = [{title:'Mentenanță site · {luna}', title_en:'Website maintenance · {month}', unit:'lună', quantity:'1', price:'300', vat:'0'}];
+    const header = {kind:'invoices', client:client.id, series:'WEB', currency:'EUR', rate:'4.9750', rate_date:'2026-11-14', rate_source:'BNR', language:'Engleză', date:'2026-11-15', due:'2026-11-29', iban:'RO49AAAA1B31007593840000', lines};
+    let draft = (await ok('save', header)).record;
+    const issued = (await ok('issue', {...header, id:draft.id, revision:draft.revision})).record;
+    assert.equal(issued.title, 'WEB-1');
+    assert.equal(issued.issuer.vat, 'RO12345678');
+
+    // Plain save of an issued invoice is refused; amend keeps the number.
+    assert.match((await api('save', {...header, id:issued.id, revision:issued.revision})).error, /Modifică factura|emisă/);
+    const amended = (await ok('amend', {...header, id:issued.id, revision:issued.revision, lines:[{...lines[0], price:'350'}]})).record;
+    assert.equal(amended.title, 'WEB-1');
+    assert.equal(amended.total, '350.00');
+    assert.equal(amended.amendments, 1);
+
+    // e-Factura XML for the EU client uses reverse charge.
+    const xml = await (await fetch(base + '?api=efactura-xml&id=' + issued.id, {headers:{cookie}})).text();
+    assert.match(xml, /<cbc:ID>AE<\/cbc:ID>/);
+    assert.match(xml, /DE123456789/);
+
+    // E-mail (sendmail is /usr/bin/true): logged on the invoice.
+    const html = '<article class="card invoice-paper inv">WEB-1</article>';
+    const mailed = await ok('invoice-email', {id:issued.id, kind:'invoice', to:'ap@kunde.de', subject:'Invoice WEB-1', message:'Hello', pdf:false, html});
+    assert.equal(mailed.record.emails.length, 1);
+    assert.equal(mailed.record.emails[0].to, 'ap@kunde.de');
+    assert.match((await api('invoice-email', {id:issued.id, to:'x', subject:'s', message:'m', html})).error, /adrese de e-mail/);
+
+    // Recurring: activate, check it is exposed in data.
+    await ok('recurring', {id:issued.id, active:true, day:5});
+    let data = await ok('data');
+    assert.equal(data.recurring[issued.id].day, 5);
+    assert.equal(data.recurring[issued.id].last, '2026-11');
+
+    // Fixed asset counts in the summary of its year.
+    await ok('save', {kind:'assets', title:'Laptop', date:new Date().getFullYear() + '-01-10', amount:'3600', life:'36'});
+    data = await ok('data');
+    assert.equal(data.summary.depreciation, '1100.00', '11 months of 100 lei in the first year');
+    assert.match((await api('save', {kind:'assets', title:'X', date:'2026-01-01', amount:'100', life:'3'})).error, /luni/);
+
+    // Logo: a 1x1 PNG.
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    assert.equal((await ok('logo', {mode:'image', image:png})).logo.mode, 'image');
+    assert.match((await api('logo', {mode:'image', image:'data:image/png;base64,AAAA'})).error, /PNG/);
+
+    // Storno locks further amendments.
+    await ok('storno', {id:issued.id, revision:mailed.record.revision});
+    data = await ok('data');
+    const current = data.rows.find(row => row.id === issued.id);
+    assert.match((await api('amend', {...header, id:issued.id, revision:current.revision})).error, /storno/);
+
+    // Accountant package: a real ZIP over HTTP.
+    const zip = await fetch(base + '?api=export&period=2026-11', {headers:{cookie}});
+    assert.equal(zip.headers.get('content-type'), 'application/zip');
+    const bytes = Buffer.from(await zip.arrayBuffer());
+    assert.equal(bytes.subarray(0, 2).toString(), 'PK');
+    assert.ok(bytes.includes(Buffer.from('facturi-emise.csv')));
+    assert.match((await api('export', undefined, {period:'nope'})).error, /luna sau anul/);
+
+    // The cron job runs cleanly on the same database (recurring drafts, monthly summary via the fake sendmail).
+    const {execFileSync} = require('node:child_process');
+    execFileSync('php', ['-d', 'sendmail_path=/usr/bin/true', path.join(root, 'src/cron.php')], {env:{...process.env, PFA_STORAGE:storage}, stdio:'pipe'});
+    data = await ok('data');
+    assert.ok(data.lastCron, 'cron records its last run');
+
+    // CSRF is enforced.
+    const forged = await fetch(base + '?api=save', {method:'POST', headers:{cookie, 'Content-Type':'application/json', 'X-CSRF-Token':'gresit'}, body:'{"kind":"clients","title":"X"}'});
+    assert.equal(forged.status, 403);
+    console.log('HTTP end-to-end test passed.');
+})().catch(error => {
+    console.error(error.message);
+    if (serverLog.trim()) console.error(serverLog.split('\n').filter(line => !/Accepted|Closing|\[200\]|\[302\]/.test(line)).slice(-15).join('\n'));
+    process.exitCode = 1;
+}).finally(() => {
+    server.kill();
+    fs.rmSync(storage, {recursive:true, force:true});
+});

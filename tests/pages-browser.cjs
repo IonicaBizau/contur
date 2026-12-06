@@ -1,0 +1,155 @@
+'use strict';
+// Smoke test: loads the real app in headless Chrome with a fake server and opens every page.
+// Usage: node tests/pages-browser.cjs   (skips when Chrome is not installed)
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {execFileSync} = require('node:child_process');
+
+const chrome = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(fs.existsSync);
+if (!chrome) { console.log('Chrome not found, skipping page smoke test.'); process.exit(0); }
+
+const root = path.join(__dirname, '..');
+const catalog = JSON.parse(execFileSync('php', ['-r', 'require "' + path.join(root, 'src/catalog.php') + '"; echo json_encode(["modules"=>MODULES,"guides"=>GUIDES,"hiring"=>HIRING]);']));
+const data = {...catalog, profile:{name:'Test PFA', taxid:'123', address:'Str. A 1', vat:'RO123'}, today:'2026-12-02', calendar:[], todoDone:{}, efacturaMessages:[], efactura:{},
+    logo:{mode:'initial'}, recurring:{i1:{day:5, client:'c1', last:'2026-11'}}, lastCron:'', twoFactor:false,
+    summary:{income:'5100', expense:'100', net:'3499.97', deductible:'1600.03', depreciation:'1500.03', months:Array.from({length:12}, () => ({income:0, expense:0}))},
+    rows:[
+        {id:'c1', kind:'clients', title:'Kunde GmbH', country:'DE', taxid:'DE123', type:'Firmă', email:'ap@kunde.de'},
+        {id:'i1', kind:'invoices', status:'Emisă', title:'WEB-1', series:'WEB', number:1, client:'c1', client_name:'Kunde GmbH', client_snapshot:{country:'DE', taxid:'DE123', type:'Firmă'},
+            issuer:{name:'Test PFA', taxid:'123', address:'Str. A 1'}, date:'2026-11-15', due:'2026-11-29', currency:'EUR', total:'1000', rate:'5', rate_date:'2026-11-14', rate_source:'BNR', ron:'5000', lines:[{title:'Dev', quantity:'1', unit:'oră', price:'1000', vat:'0', total:'1000'}]},
+        {id:'t1', kind:'transactions', type:'Încasare', title:'Plata WEB-1', invoice:'i1', date:'2026-11-20', amount:'1000', currency:'EUR', rate:'5.1', ron:'5100', method:'Bancă'},
+        {id:'a1', kind:'assets', title:'Laptop', date:'2026-03-15', amount:'6000.00', life:'36'},
+        {id:'s1', kind:'suppliers', title:'Google Ireland', country:'IE', taxid:'IE6388047V'},
+        {id:'p1', kind:'purchases', title:'Workspace', supplier:'s1', date:'2026-11-01', amount:'12', currency:'EUR', rate:'5', ron:'60'},
+    ]};
+const pages = ['home','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
+    'tutorials','tutorials&id=km','documents','employees','payroll','guides','guides&id=f150','vat','vat&id=2026-11','efactura','filings','taxes','calendar','suppliers','products',
+    'series','inventory','assets','assets&id=a1','assets&id=new','vehicles','trips','settings','search&q=kunde'];
+
+const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="csrf" content="t"></head>
+<body data-state="app"><div id="app"></div><pre id="out"></pre>
+<script>
+const errors = [];
+window.addEventListener('error', event => errors.push(event.message));
+window.addEventListener('unhandledrejection', event => errors.push(String(event.reason && event.reason.message || event.reason)));
+const DATA = ${JSON.stringify(data)};
+const calls = [];
+window.fetch = async (url, options = {}) => {
+  const api = new URL(url, location.href).searchParams.get('api');
+  const sent = options.body ? JSON.parse(options.body) : null;
+  calls.push({api, body:sent});
+  const body = api === 'data' ? DATA : api === 'lookup' ? {options: []} : api === 'rate' ? {rate:'5', date:'2026-11-20', source:'BNR'}
+    : api === 'company' ? {company:{title:'EXEMPLU DIGITAL SRL', taxid:'12345678', registration:'J40/1/2020', address:'Str. Exemplu nr. 5', city:'Sector 3', county:'B', country:'RO', type:'Firmă', vat:true, inactive:false, efactura:true, source:'ANAF'}}
+    : api === 'recurring' ? {recurring:{[sent.id]:{day:Number(sent.day), client:'c1', last:'2026-11'}}}
+    : api === 'amend' ? {record:{...DATA.rows.find(row => row.id === sent.id), ...sent, kind:'invoices', status:'Emisă', title:'WEB-1', amendments:1, amended_at:'2026-12-02T18:00:00+02:00'}}
+    : {error:'unexpected ' + api};
+  return new Response(JSON.stringify(body), {status: body.error ? 400 : 200, headers: {'Content-Type': 'application/json'}});
+};
+</script>
+<script>${fs.readFileSync(path.join(root, 'public_html/assets/app.js'), 'utf8').replace(/<\/script/g, '<\\/script')}</script>
+<script>
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+(async () => {
+  const out = [];
+  for (let i = 0; i < 50 && !(typeof data !== 'undefined' && data); i++) await wait(20);
+  for (const target of ${JSON.stringify(pages)}) {
+    const before = errors.length;
+    try {
+      history.replaceState(null, '', '?page=' + target);
+      render();
+      await wait(30);
+      const heading = document.querySelector('#app h1');
+      const missing = /Pagina nu există/.test(document.getElementById('app').textContent);
+      out.push((heading && !missing && errors.length === before ? 'PASS ' : 'FAIL ') + target + ' · ' + (heading ? heading.textContent.trim().slice(0, 50) : 'no h1') + (errors.length > before ? ' · ' + errors.slice(before).join(' | ') : ''));
+    } catch (error) { out.push('FAIL ' + target + ' · ' + error.message); }
+  }
+  // Interactions on the issued invoice: e-mail dialog, recurring, edit + preview + save.
+  const step = async (name, work) => {
+    const before = errors.length;
+    try { const ok = await work(); out.push((ok !== false && errors.length === before ? 'PASS ' : 'FAIL ') + name + (errors.length > before ? ' · ' + errors.slice(before).join(' | ') : '')); }
+    catch (error) { out.push('FAIL ' + name + ' · ' + error.message); }
+  };
+  const click = selector => { const element = document.querySelector(selector); if (!element) throw new Error('missing ' + selector); element.click(); };
+  await step('email dialog opens prefilled', async () => {
+    history.replaceState(null, '', '?page=invoices&id=i1'); render(); await wait(30);
+    click('[data-action=email-invoice]'); await wait(30);
+    const dialog = document.querySelector('dialog[open]');
+    const ok = dialog && dialog.querySelector('[name=to]').value === 'ap@kunde.de' && /Invoice WEB-1/.test(dialog.querySelector('[name=subject]').value);
+    dialog?.close();
+    return ok;
+  });
+  await step('overdue task opens the reminder', async () => {
+    history.replaceState(null, '', '?page=invoices&id=i1&remind=1'); render(); await wait(30);
+    const dialog = document.querySelector('dialog[open]');
+    const ok = dialog && /Trimite reminder de plată/.test(dialog.textContent) && /Payment reminder/.test(dialog.querySelector('[name=subject]').value) && !location.search.includes('remind');
+    dialog?.close();
+    return ok;
+  });
+  await step('recurring card activates', async () => {
+    history.replaceState(null, '', '?page=invoices&id=i1'); data.recurring = {}; render(); await wait(30);
+    click('[data-action=recurring-on]'); await wait(60);
+    return calls.some(call => call.api === 'recurring' && call.body.active === true) && /pe data de/.test(document.getElementById('recurring').textContent);
+  });
+  await step('client form fills from ANAF', async () => {
+    history.replaceState(null, '', '?page=clients&id=new'); render(); await wait(30);
+    const form = document.getElementById('record-form');
+    form.elements.taxid.value = '12345678';
+    click('[data-action=company-lookup]'); await wait(80);
+    const status = form.querySelector('.company-status');
+    if (form.elements.title.value !== 'EXEMPLU DIGITAL SRL') throw new Error('title=' + form.elements.title.value + ' status=' + status.textContent);
+    if (form.elements.taxid.value !== 'RO12345678' || form.elements.city.value !== 'Sector 3' || form.elements.county.value !== 'B') throw new Error('fields ' + form.elements.taxid.value + ' ' + form.elements.city.value + ' ' + form.elements.county.value);
+    if (!/plătitor de TVA/.test(status.textContent) || !status.classList.contains('ok')) throw new Error('status ' + status.textContent);
+    return calls.some(call => call.api === 'company');
+  });
+  await step('lookup warns about an existing client with the same CUI', async () => {
+    data.rows.push({id:'c9', kind:'clients', title:'Exemplu existent', taxid:'RO12345678'});
+    history.replaceState(null, '', '?page=clients&id=new'); render(); await wait(30);
+    const form = document.getElementById('record-form');
+    form.elements.taxid.value = '12345678';
+    click('[data-action=company-lookup]'); await wait(80);
+    data.rows = data.rows.filter(row => row.id !== 'c9');
+    const status = form.querySelector('.company-status');
+    if (!/există deja Exemplu existent/.test(status.textContent) || !status.classList.contains('warn')) throw new Error(status.textContent);
+    return true;
+  });
+  await step('confirmation dialog resolves', async () => {
+    let answer = 'pending';
+    confirmAction('Test?', 'Mesaj', 'Da').then(value => { answer = value; });
+    await wait(20);
+    document.querySelector('dialog[open] button.primary').click();
+    await wait(100);
+    if (answer !== true) throw new Error('confirmAction answered ' + answer);
+    return true;
+  });
+  await step('edit mode: preview and save', async () => {
+    history.replaceState(null, '', '?page=invoices&id=i1&edit=1'); render(); await wait(50);
+    click('[data-action=preview]'); await wait(30);
+    const preview = document.querySelector('dialog[open] #invoice-preview');
+    document.querySelector('dialog[open]')?.close();
+    click('[data-action=amend]'); await wait(30);
+    const confirm = document.querySelector('dialog[open] button.primary');
+    if (!confirm) throw new Error('no confirmation dialog · dialogs: ' + [...document.querySelectorAll('dialog')].map(item => item.open + ':' + item.textContent.slice(0, 40)).join(' | '));
+    const confirmDialog = confirm.closest('dialog');
+    confirm.click(); await wait(200);
+    if (!calls.some(call => call.api === 'amend')) throw new Error('after confirm: open=' + confirmDialog.open + ' value=' + confirmDialog.returnValue + ' saveDisabled=' + document.querySelector('[data-action=amend]')?.disabled + ' state=' + document.getElementById('save-state')?.textContent + ' last=' + calls.slice(-2).map(call => call.api).join(',') + ' dialog=' + confirmDialog.textContent.slice(0, 70) + ' stillOpen=' + [...document.querySelectorAll('dialog[open]')].map(item => item.textContent.slice(0, 30)).join(' | '));
+    if (!preview) throw new Error('preview dialog missing');
+    if (!calls.some(call => call.api === 'amend' && call.body.id === 'i1')) throw new Error('amend not sent · ' + (document.querySelector('#invoice-form [role=alert]')?.textContent || 'no alert'));
+    return true;
+  });
+  document.getElementById('out').textContent = out.join('\\n') + '\\nDONE';
+})();
+</script></body></html>`;
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pages-'));
+const file = path.join(dir, 'pages.html');
+fs.writeFileSync(file, page);
+let dom;
+try { dom = execFileSync(chrome, ['--headless', '--disable-gpu', '--virtual-time-budget=20000', '--dump-dom', 'file://' + file], {encoding:'utf8', stdio:['ignore','pipe','ignore'], maxBuffer: 64 * 1024 * 1024}); }
+catch (error) { dom = String(error.stdout || ''); }   // Chrome sometimes exits non-zero after printing the page
+fs.rmSync(dir, {recursive:true, force:true});
+const result = (dom.match(/<pre id="out">([\s\S]*?)<\/pre>/) || [])[1] || 'FAIL no output';
+const failures = result.split('\n').filter(line => line.startsWith('FAIL'));
+if (!result.includes('DONE') || failures.length) { console.error(result); process.exit(1); }
+console.log('Page smoke test passed (' + pages.length + ' pages).');

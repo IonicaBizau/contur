@@ -1,0 +1,36 @@
+# Contur · Hostinger (Apache / LiteSpeed)
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Always use HTTPS (the app refuses plain HTTP).
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # Block hidden files (.env, .git, …) but keep .well-known for SSL validation.
+    RewriteRule (^|/)\.(?!well-known/) - [F,L]
+</IfModule>
+
+# Only index.php is executable here; block every other script, backup or data file.
+<FilesMatch "(?i)\.(php\d?|phtml|phar|inc|sql|sqlite|db|json|key|log|zip|tar|gz|bak|old|orig|swp|md|lock|ini|sh)$">
+    Require all denied
+</FilesMatch>
+<Files "index.php">
+    Require all granted
+</Files>
+
+<IfModule mod_headers.c>
+    Header always set Strict-Transport-Security "max-age=31536000"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    # Assets are versioned (?v=…) by index.php, so they can be cached.
+    <FilesMatch "\.(css|js)$">
+        Header set Cache-Control "public, max-age=604800"
+    </FilesMatch>
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json
+</IfModule>
