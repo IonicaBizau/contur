@@ -23,10 +23,11 @@ const data = {...catalog, profile:{name:'Test PFA', taxid:'123', address:'Str. A
         {id:'a1', kind:'assets', title:'Laptop', date:'2026-03-15', amount:'6000.00', life:'36'},
         {id:'s1', kind:'suppliers', title:'Google Ireland', country:'IE', taxid:'IE6388047V'},
         {id:'p1', kind:'purchases', title:'Workspace', supplier:'s1', date:'2026-11-01', amount:'12', currency:'EUR', rate:'5', ron:'60'},
+        {id:'p2', kind:'purchases', title:'Revizie', date:'2026-11-20', amount:'300.00', currency:'RON', rate:'1', ron:'300.00', category:'Întreținere auto', deductible:'50.00'},
     ]};
 const pages = ['home','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
     'tutorials','tutorials&id=km','documents','employees','payroll','guides','guides&id=f150','vat','vat&id=2026-11','efactura','filings','taxes','calendar','suppliers','products',
-    'series','inventory','assets','assets&id=a1','assets&id=new','vehicles','trips','settings','search&q=kunde'];
+    'series','inventory','assets','assets&id=a1','assets&id=new','vehicles','trips','settings','search&q=kunde','purchases&id=new&bon=1','purchases&id=p2','transactions&id=new'];
 
 const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="csrf" content="t"></head>
 <body data-state="app"><div id="app"></div><pre id="out"></pre>
@@ -44,6 +45,7 @@ window.fetch = async (url, options = {}) => {
     : api === 'company' ? {company:{title:'EXEMPLU DIGITAL SRL', taxid:'12345678', registration:'J40/1/2020', address:'Str. Exemplu nr. 5', city:'Sector 3', county:'B', country:'RO', type:'Firmă', vat:true, inactive:false, efactura:true, source:'ANAF'}}
     : api === 'recurring' ? {recurring:{[sent.id]:{day:Number(sent.day), client:'c1', last:'2026-11'}}}
     : api === 'amend' ? {record:{...DATA.rows.find(row => row.id === sent.id), ...sent, kind:'invoices', status:'Emisă', title:'WEB-1', amendments:1, amended_at:'2026-12-02T18:00:00+02:00'}}
+    : api === 'save' ? {record:{...sent, id:'new1', revision:1}}
     : {error:'unexpected ' + api};
   return new Response(JSON.stringify(body), {status: body.error ? 400 : 200, headers: {'Content-Type': 'application/json'}});
 };
@@ -113,6 +115,56 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const status = form.querySelector('.company-status');
     if (!/există deja Exemplu existent/.test(status.textContent) || !status.classList.contains('warn')) throw new Error(status.textContent);
     return true;
+  });
+  // Purchases: deductible recommendation, receipts, "paid", and choosing the purchase on a payment.
+  const fill = (form, name, value, type = 'input') => { form.elements[name].value = value; form.elements[name].dispatchEvent(new Event(type, {bubbles:true})); };
+  await step('receipt recommends 50% for fuel', async () => {
+    history.replaceState(null, '', '?page=purchases&id=new&bon=1'); render(); await wait(30);
+    const form = document.getElementById('record-form');
+    const hint = form.querySelector('.deductible-hint').textContent;
+    if (form.elements.deductible.value !== '50' || !/Recomandat: 50% · Combustibil/.test(hint)) throw new Error(form.elements.deductible.value + ' ' + hint);
+    if (!form.elements.paid.checked || form.querySelector('[data-pay-fields]').hidden) throw new Error('paid not ticked');
+    click('[data-bon-category="Întreținere auto"]'); await wait(10);
+    return form.elements.title.value === 'Service' && form.elements.category.value === 'Întreținere auto' && form.elements.deductible.value === '50';
+  });
+  await step('receipt saves paid with category and share', async () => {
+    const form = document.getElementById('record-form');
+    fill(form, 'amount', '180');
+    const before = calls.length;
+    form.requestSubmit(); await wait(80);
+    const sent = calls.slice(before).find(call => call.api === 'save')?.body;
+    if (!sent) throw new Error('no save');
+    return sent.paid === '1' && sent.pay_method === 'Bancă' && sent.category === 'Întreținere auto' && sent.deductible === '50' && sent.amount === '180' && !('document' in sent);
+  });
+  await step('typing the explanation recommends; your own share stays', async () => {
+    history.replaceState(null, '', '?page=purchases&id=new'); render(); await wait(30);
+    const form = document.getElementById('record-form');
+    if (form.elements.paid.checked || !form.querySelector('[data-pay-fields]').hidden) throw new Error('paid ticked by default');
+    fill(form, 'title', 'Abonament GitHub');
+    if (form.elements.category.value !== 'Software și abonamente' || form.elements.deductible.value !== '100') throw new Error(form.elements.category.value + ' ' + form.elements.deductible.value);
+    fill(form, 'deductible', '30');
+    fill(form, 'title', 'Bon OMV');
+    return form.elements.category.value === 'Combustibil' && form.elements.deductible.value === '30';
+  });
+  await step('paid purchase shows the remaining payment link', async () => {
+    data.rows.push({id:'t9', kind:'transactions', type:'Plată', purchase:'p2', title:'Avans', date:'2026-11-21', amount:'100.00', currency:'RON', ron:'100.00', method:'Bancă', deductible:'50.00'});
+    history.replaceState(null, '', '?page=purchases&id=p2'); render(); await wait(30);
+    data.rows = data.rows.filter(row => row.id !== 't9');
+    const section = document.getElementById('purchase-payments');
+    return section && /Plătită parțial/.test(section.textContent) && section.textContent.includes('restul plății (200,00 RON)') && !document.querySelector('[name=paid]');
+  });
+  await step('payment picks the unpaid purchase with the same amount', async () => {
+    history.replaceState(null, '', '?page=transactions&id=new'); render(); await wait(30);
+    const form = document.getElementById('record-form');
+    fill(form, 'type', 'Încasare', 'change');
+    if (!form.elements.purchase.closest('[data-lookup]').hidden) throw new Error('purchase shown for income');
+    fill(form, 'type', 'Plată', 'change');
+    fill(form, 'amount', '300');
+    await wait(10);
+    const picker = form.elements.purchase.closest('[data-lookup]');
+    if (form.elements.purchase.value !== 'p2') throw new Error('purchase=' + form.elements.purchase.value);
+    if (!/Aleasă automat/.test(picker.textContent) || picker.querySelector('[role=combobox]').value !== 'Revizie') throw new Error(picker.textContent);
+    return form.elements.title.value === 'Revizie' && form.elements.category.value === 'Întreținere auto' && form.elements.deductible.value === '50';
   });
   await step('confirmation dialog resolves', async () => {
     let answer = 'pending';

@@ -39,10 +39,10 @@ Capturile folosesc date fictive.
 - **Facturare:** ciorne salvate automat, serii și numerotare cronologică la emitere, facturi bilingve (engleză + română), în lei sau valută cu curs BNR automat, storno, duplicare, modificare înainte de transmiterea în SPV, logo propriu, PDF prin browser.
 - **RO e-Factura:** conectare OAuth la ANAF cu certificatul digital, generare XML UBL 2.1 / CIUS-RO, transmitere, verificarea stării și descărcarea facturilor primite din SPV.
 - **Clienți și furnizori:** completare automată din ANAF (CUI) și VIES (cod TVA UE), fișa clientului cu istoric și zile medii de plată.
-- **Încasări și plăți:** import extras bancar CSV (Revolut, BT, ING, BCR și altele), potrivire automată cu facturile, curs BNR pe ziua încasării, categorii de cheltuieli cu procent deductibil.
+- **Încasări și plăți:** import extras bancar CSV (Revolut, BT, ING, BCR și altele), potrivire automată cu facturile emise și cu achizițiile neplătite, curs BNR pe ziua încasării, categorii de cheltuieli cu procent deductibil recomandat, bonuri fiscale cu poză și plată într-un singur pas.
 - **TVA intracomunitar:** D390 (servicii prestate și achiziționate în UE) și D301 (taxare inversă), cu export CSV; mențiunea „Taxare inversă” pe facturi.
 - **Raportare:** raport anual, mijloace fixe cu amortizare liniară, estimare D212, **pachet ZIP pentru contabil** (facturi, registre CSV, XML-uri, documente).
-- **Automatizări:** facturi recurente lunare (ca ciorne), trimiterea facturilor și a reminderelor pe e-mail, rezumat lunar, calendar cu termene fiscale.
+- **Automatizări:** facturi recurente lunare (ca ciorne), trimiterea facturilor și a reminderelor pe e-mail, alerte pe e-mail (și prin MailerSend) pentru facturile primite în e-Factura și ce ai de făcut, rezumat lunar, calendar cu termene fiscale.
 - **Altele:** documente și modele (contracte, procese-verbale), vehicule și foi de parcurs, stoc, angajați și salarizare, ghiduri ANAF (formularul 150, D700, D112), căutare globală (⌘K / Ctrl K).
 - **Securitate:** autentificare cu parolă și opțional în doi pași (TOTP), protecție CSRF, limitarea încercărilor de autentificare, cod privat în afara rădăcinii web, backup criptat.
 
@@ -209,7 +209,18 @@ La clienți și furnizori, **🔎 Completează din ANAF / VIES** citește datele
 
 ### Categorii de cheltuieli
 
-Câmpul „Categorie” sugerează categorii uzuale (software, telefon, comisioane bancare, combustibil, mijloace fixe etc.) și completează procentul deductibil obișnuit (de exemplu 50% la combustibil pentru o mașină folosită și personal, 0% la mijloace fixe); procentul se poate modifica. Raportul anual are o secțiune „Cheltuieli pe categorii”.
+Câmpul „Categorie” sugerează categorii uzuale (software, telefon, comisioane bancare, combustibil, mijloace fixe etc.). Aplicația **recomandă procentul deductibil** și arată motivul sub câmp: întâi ce ai salvat la furnizor, apoi după cuvintele din explicație sau din numele furnizorului (OMV, Petrom, „motorină” → Combustibil 50%; ITP, RCA, service → Întreținere auto 50%; GitHub, hosting → Software 100%), apoi după categoria aleasă. Echipamentele peste 2.500 lei sunt recomandate ca mijloace fixe (0%, se amortizează). O valoare scrisă de tine nu este suprascrisă. Recomandarea nu înlocuiește verificarea situației tale. Raportul anual are o secțiune „Cheltuieli pe categorii”.
+
+**Achiziții și plăți.** La cheltuieli deductibile intră doar **plățile** (evidență în partidă simplă: cheltuiala se deduce când e plătită); achiziția este documentul justificativ. Categoria și procentul deductibil se pun pe achiziție, iar plățile legate de ea le preiau:
+
+- bifa **„Am plătit-o”** din formularul de achiziție creează plata (cu data și mijlocul alese), legată de achiziție;
+- pe o plată din *Încasări și plăți* alegi **„Achiziție plătită”**; dacă există o singură achiziție neplătită cu aceeași sumă și monedă, este aleasă automat;
+- la importul extrasului, plățile se leagă de achiziția neplătită potrivită (sumă, număr document, furnizor), iar o plată deja înregistrată din „Am plătit-o” (aceeași sumă, în cel mult 7 zile) nu se importă a doua oară;
+- lista de achiziții arată starea: Neplătită, Plătită parțial, Plătită; pe achiziție vezi plățile și un link pentru restul.
+
+**＋ Bon fiscal** (în Achiziții sau ⌘K) deschide un formular scurt pentru bonuri: tipul bonului (carburant, service / piese / ITP / RCA, parcare / rovinietă, altceva), suma, plata bifată și poza bonului, atașată la salvare. Pentru mașina folosită și în scop personal, procentul recomandat este 50%.
+
+Bifa „Salvează explicația, categoria și procentul la furnizor” le reține pentru următoarele achiziții de la același furnizor, inclusiv cele adăugate din e-Factura.
 
 ### Mijloace fixe și amortizare
 
@@ -253,7 +264,18 @@ Modelele de documente sunt ciorne editabile. Fluxurile D112, D390 și D301 folos
 
 ### Notificări
 
-Adaugă în hPanel o sarcină PHP zilnică pentru fișierul privat `src/cron.php`. Setări afișează ultima rulare. Pentru e-mail, completează adresa în Setări și verifică dacă găzduirea livrează mesaje prin PHP `mail()`. Mesajul conține datele și numărul sarcinilor, iar detaliile rămân în calendarul privat.
+Adaugă în hPanel o sarcină PHP pentru fișierul privat `src/cron.php`: zilnic, sau din oră în oră dacă vrei să afli repede de facturile primite. Setări afișează ultima rulare. Completează în Setări **E-mail pentru notificări** și primești un e-mail când:
+
+- apare o factură nouă în e-Factura (cu furnizorul, numărul, suma și arhiva ANAF atașată), ca s-o adaugi la achiziții;
+- ANAF respinge o factură transmisă de tine;
+- se apropie un termen obligatoriu din calendar (cu 7 zile înainte, cu o zi înainte și când e depășit), inclusiv termenul de 5 zile pentru e-Factura;
+- o factură emisă nu a fost încasată după scadență;
+- o factură recurentă a fost pregătită ca ciornă și trebuie emisă;
+- accesul la e-Factura expiră în mai puțin de 14 zile sau sincronizarea cu SPV eșuează.
+
+Fiecare alertă se trimite o singură dată; alertele apărute în aceeași rulare vin într-un singur e-mail. La începutul lunii primești și rezumatul lunii anterioare.
+
+**MailerSend.** În Setări → Notificări pe e-mail poți salva un token API MailerSend (MailerSend → Integrations → API tokens, cu drept de trimitere e-mail). Expeditorul din Setări trebuie să fie pe un domeniu verificat în MailerSend → Domains. Butonul „Trimite un e-mail de test” verifică configurarea. Fără token, notificările pleacă prin PHP `mail()`. Facturile trimise clienților folosesc în continuare `mail()`, pentru că MailerSend nu acceptă atașamente HTML. Dacă trimiterea eșuează, eroarea apare în Setări și alertele se trimit la următoarea rulare.
 
 ### Backup criptat
 
@@ -283,7 +305,9 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `node tests/bank-import.cjs` |
 | `node tests/catalog-translation.cjs` |
 | `php tests/company-lookup.php` |
+| `node tests/delete-http.cjs` |
 | `php tests/digest.php` |
+| `php tests/efactura-purchase.php` |
 | `node tests/efactura-ui.cjs` |
 | `php tests/email.php` |
 | `php tests/export.php` |
@@ -297,6 +321,9 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `php tests/invoice-drafts.php` |
 | `node tests/invoice-due.cjs` |
 | `node tests/invoice-vat.cjs` |
+| `php tests/notify.php` |
+| `php tests/purchase-payments.php` |
+| `node tests/purchase-payments-ui.cjs` |
 | `node tests/logo-ui.cjs` |
 | `php tests/logo.php` |
 | `node tests/pages-browser.cjs` |

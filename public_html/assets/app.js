@@ -200,7 +200,7 @@ function setupWizard() {
             + input('address','Sediu (stradă și număr)') + input('city','Localitate','text',false,'Pentru București: Sector 1–6.')
             + countySelect('Județ',v.county || '') + input('iban','IBAN','text',false,'Apare pe facturi pentru plată.')
             + '<label class="field"><span>Plătitor de TVA (art. 316)</span><select name="vat_payer"><option' + (v.vat_payer !== 'Da' ? ' selected' : '') + '>Nu</option><option' + (v.vat_payer === 'Da' ? ' selected' : '') + '>Da</option></select></label>'
-            + input('notification_email','E-mail pentru termene','email',false,'Opțional. Primești un rezumat când se apropie un termen.') + '</div>'
+            + input('notification_email','E-mail pentru termene','email',false,'Opțional. Primești un e-mail când apare o factură în e-Factura sau ai ceva de făcut.') + '</div>'
             + '<div class="actions">' + button('← Înapoi','setup-back') + '<button class="primary">Continuă →</button></div>';
     } else if (st.step === 3) {
         body = '<h2>Contul de administrator</h2><p class="muted">Cu această parolă intri în Contur. Folosește o parolă lungă, unică (12–72 de caractere). După instalare poți activa autentificarea în doi pași.</p><div class="fields">'
@@ -321,7 +321,8 @@ function badge(label) {
     const variant = ['Obligatoriu','Restantă','Termen depășit','Respinsă','Eroare','Netransmisă'].includes(label) ? 'required'
         : ['Opțional','Ciornă','Storno','Stornată'].includes(label) ? 'optional'
         : ['Finalizat','Emisă','Încasată','Acceptată','Depusă','Încasare','Validată','Conectat'].includes(label) ? 'success'
-        : ['De încasat','Încasată parțial','În prelucrare'].includes(label) ? 'pending' : '';
+        : ['Plătită'].includes(label) ? 'success'
+        : ['De încasat','Încasată parțial','În prelucrare','Neplătită','Plătită parțial'].includes(label) ? 'pending' : '';
     return '<span class="badge ' + variant + '">' + esc(label) + '</span>';
 }
 
@@ -391,7 +392,7 @@ function table(rows, kind) {
     return '<div class="table-wrap"><table class="records-table"><thead><tr><th>Denumire</th><th>Dată / perioadă</th><th>Valoare</th><th>Stare / tip</th></tr></thead><tbody>'
         + rows.map(row => '<tr><td data-label="Denumire"><a data-nav href="' + href(row.target_kind || kind,row.id) + '">' + esc(row.title) + '</a></td><td data-label="Dată / perioadă">'
             + esc(row.date || row.period || '—') + '</td><td data-label="Valoare">' + (row.total || row.amount ? format(row.total || row.amount) + ' ' + esc(row.currency || 'lei') : '—')
-            + '</td><td data-label="Stare / tip">' + (row.status || row.type ? badge(row.status || row.type) : '—')
+            + '</td><td data-label="Stare / tip">' + (kind === 'purchases' ? badge(purchaseState(row).state) : row.status || row.type ? badge(row.status || row.type) : '—')
             + (kind === 'calendar' && row.date && row.date < data.today && !['Finalizat','Acceptată'].includes(row.status) ? ' ' + badge('Termen depășit') : '')
             + '</td></tr>').join('') + '</tbody></table></div>';
 }
@@ -407,6 +408,7 @@ function list(page) {
     return '<header class="page-head"><h1>' + title + '</h1><div class="actions">'
         + (page === 'transactions' ? '<a class="secondary" data-nav href="' + href(page, 'import') + '">Import CSV</a><a class="secondary" href="' + endpoint('register') + '">Registru CSV</a>' : '')
         + (page === 'payroll' ? '<a class="secondary" data-nav href="' + href(page, 'estimate') + '">Simulează costul · Opțional</a>' : '')
+        + (page === 'purchases' ? '<a class="secondary" data-nav href="' + href(page, 'new') + '&bon=1">＋ Bon fiscal</a>' : '')
         + '<a data-nav class="primary" href="' + href(page, 'new') + '">＋ ' + singular + '</a></div></header>' + explainer(page) + '<section class="card">'
         + (rows.length ? '<div class="list-tools"><input class="search" id="filter" type="search" placeholder="Caută în listă  ( / )" aria-label="Caută în listă">'
             + (page === 'invoices' ? '<div class="chips" role="group" aria-label="Filtrează facturile">' + [['all','Toate'],['Ciornă','Ciorne'],['open','De încasat'],['Restantă','Restante'],['Încasată','Încasate']]
@@ -418,7 +420,43 @@ function list(page) {
         : '<div class="empty"><h2>Nicio înregistrare</h2><p class="muted">Adaugă prima înregistrare pentru a începe.</p><a data-nav class="primary" href="' + href(page, 'new') + '">＋ ' + singular + '</a></div>') + '</section>';
 }
 
-const relation = {client:'clients',supplier:'suppliers',employee:'employees',vehicle:'vehicles',invoice:'invoices'};
+const relation = {client:'clients',supplier:'suppliers',employee:'employees',vehicle:'vehicles',invoice:'invoices',purchase:'purchases'};
+
+// ---------- Purchases and their payments ----------
+// Only payments (Plată) count as deductible expenses; a purchase is the supporting document.
+function purchasePayments(purchase) {
+    return data.rows.filter(item => item.kind === 'transactions' && item.type === 'Plată' && item.purchase === purchase.id);
+}
+
+function purchaseState(purchase) {
+    const payments = purchasePayments(purchase);
+    const paid = payments.reduce((sum,item) => sum + (item.currency === purchase.currency ? Number(item.amount) : Number(item.ron || 0) / Number(purchase.rate || 1)),0);
+    const left = Math.max(0,Number(purchase.amount || 0) - paid);
+    return {payments, paid, left, state:!payments.length ? 'Neplătită' : left > 0.005 ? 'Plătită parțial' : 'Plătită'};
+}
+
+// Link to a new payment for (the rest of) a purchase.
+function purchasePaymentLink(purchase, amount) {
+    return href('transactions','new') + '&' + new URLSearchParams(Object.fromEntries(Object.entries({type:'Plată', purchase:purchase.id, title:purchase.title,
+        amount:Number(amount).toFixed(2), currency:purchase.currency, reference:purchase.reference || '', category:purchase.category || '', deductible:purchase.deductible || ''}).filter(([,value]) => value !== '')));
+}
+
+const BON_TYPES = [['Carburant','Combustibil'], ['Service, piese, ITP, RCA','Întreținere auto'], ['Parcare, rovinietă','Parcare, rovinietă, taxe auto'], ['Altceva','']];
+
+// The payment part of the purchase form: the payments already recorded, or the "paid" checkbox.
+function purchasePaySection(row, bon) {
+    const state = row.id ? purchaseState(row) : null;
+    if (state?.payments.length) {
+        return '<div class="profile-section" id="purchase-payments"><h3>Plată ' + badge(state.state) + '</h3><ul class="plain-list">'
+            + state.payments.map(item => '<li><a data-nav href="' + href('transactions',item.id) + '">' + esc(item.date + ' · ' + format(item.amount) + ' ' + item.currency + ' · ' + item.method) + '</a>'
+                + ' · ' + esc(Number(item.deductible) + '% deductibil') + '</li>').join('') + '</ul>'
+            + (state.left > 0.005 ? '<p><a class="secondary" data-nav href="' + purchasePaymentLink(row,state.left) + '">Înregistrează restul plății (' + esc(format(state.left) + ' ' + row.currency) + ')</a></p>' : '') + '</div>';
+    }
+    return '<div class="profile-section purchase-pay"><label class="check"><input type="checkbox" name="paid" value="1"' + (bon ? ' checked' : '') + '> Am plătit-o: înregistrează plata, ca să intre la cheltuieli deductibile</label>'
+        + '<div class="fields" data-pay-fields' + (bon ? '' : ' hidden') + '>' + field('pay_date','Data plății',row.date || data.today,'date')
+        + select('pay_method','Mijloc de plată',['Bancă','Numerar'],'Bancă') + '</div>'
+        + '<p class="form-help">Plata preia categoria și procentul deductibil de mai sus. Dacă importi extrasul bancar, plata nu se mai adaugă a doua oară.</p></div>';
+}
 
 const regionNames = new Intl.DisplayNames(['ro'], {type:'region'});
 let pickerSequence = 0;
@@ -619,12 +657,48 @@ function bindClientForm(form) {
 
 }
 
-// Common expense categories and the deductible share usually applied (to be checked case by case).
+// Common expense categories: the deductible share usually applied, why, and words that recognise them
+// in the explanation or the supplier's name. A recommendation, to be checked case by case.
 const expenseCategories = [
-    ['Software și abonamente',100], ['Telefon și internet',100], ['Comisioane bancare',100], ['Contabilitate și consultanță',100], ['Marketing și reclamă',100],
-    ['Chirie birou / coworking',100], ['Utilități',100], ['Formare profesională',100], ['Rechizite și consumabile',100], ['Echipamente sub 2.500 lei',100],
-    ['Transport și deplasări',100], ['Cazare',100], ['Combustibil',50], ['Întreținere auto',50], ['Mijloace fixe',0], ['Taxe locale, avize, cotizații profesionale',100], ['Personale (nedeductibile)',0],
+    ['Software și abonamente',100,'Servicii folosite pentru activitate: deductibile integral.',['software','abonament','licenta','hosting','domeniu','google','microsoft','adobe','github','jetbrains','figma','notion','openai','anthropic','slack','zoom','dropbox','hostinger','hetzner','digitalocean','cloudflare','aws','apple.com','canva']],
+    ['Telefon și internet',100,'Abonamentul folosit pentru activitate: deductibil integral (proporțional, dacă îl folosești și personal).',['orange','vodafone','telekom','digi','rcs','rds','internet','telefon']],
+    ['Comisioane bancare',100,'Costul contului folosit pentru activitate: deductibil integral.',['comision','commission','fee','taxa administrare']],
+    ['Contabilitate și consultanță',100,'Servicii profesionale pentru activitate: deductibile integral.',['contabil','contabilitate','consultanta','avocat','expert','audit','notar']],
+    ['Marketing și reclamă',100,'Promovarea activității: deductibilă integral.',['reclama','marketing','ads','facebook','meta platforms','linkedin','publicitate','tipografie']],
+    ['Chirie birou / coworking',100,'Spațiu folosit pentru activitate: deductibil integral.',['chirie','coworking','birou']],
+    ['Utilități',100,'Integral pentru un spațiu folosit doar pentru activitate; dacă lucrezi de acasă, doar partea aferentă suprafeței folosite.',['enel','engie','electrica','eon','e.on','hidroelectrica','apa nova','gaz','energie','curent']],
+    ['Formare profesională',100,'Cursuri și cărți legate de activitate: deductibile integral.',['curs','training','udemy','coursera','conferinta','carte','carti','carturesti','elefant']],
+    ['Rechizite și consumabile',100,'Consumabile pentru activitate: deductibile integral.',['papetarie','rechizite','toner','hartie','cartus']],
+    ['Echipamente sub 2.500 lei',100,'Obiect de inventar sub 2.500 lei: se deduce integral, direct.',['laptop','monitor','tastatura','mouse','telefon mobil','imprimanta','casti','tableta','computer','calculator']],
+    ['Transport și deplasări',100,'Deplasări în interes de serviciu: deductibile integral.',['uber','bolt','taxi','cfr','tarom','wizz','ryanair','bilet','metrorex','stb','flixbus']],
+    ['Cazare',100,'Cazare în deplasări de serviciu: deductibilă integral.',['booking','airbnb','hotel','cazare','pensiune']],
+    ['Combustibil',50,'Mașina folosită și în scop personal: deducerea e limitată la 50%. 100% doar dacă o folosești exclusiv pentru activitate (cu foi de parcurs).',['omv','petrom','mol ','rompetrol','lukoil','socar','gazprom','benzina','motorina','carburant','combustibil','fuel','diesel','gpl']],
+    ['Întreținere auto',50,'Mașina folosită și în scop personal: deducerea e limitată la 50%.',['service','anvelope','vulcanizare','itp','rca','casco','spalatorie','piese auto','revizie','ulei motor','autonom','dacia service']],
+    ['Parcare, rovinietă, taxe auto',50,'Costuri ale mașinii folosite și în scop personal: deducerea e limitată la 50%.',['parcare','parking','rovinieta','peaj','taxa pod']],
+    ['Mijloace fixe',0,'Peste 2.500 lei și folosit mai mult de un an: nu se deduce direct, ci prin amortizare (adaugă-l la Mijloace fixe).',[]],
+    ['Taxe locale, avize, cotizații profesionale',100,'Taxe și cotizații legate de activitate: deductibile integral.',['taxa','impozit cladire','aviz','cotizatie','onrc','primaria']],
+    ['Personale (nedeductibile)',0,'Cheltuieli care nu țin de activitate: nu se deduc.',['personal']],
 ];
+const EQUIPMENT_LIMIT = 2500;
+
+// Recommended category and deductible share for an expense: what you saved for the supplier, else words in the
+// explanation or supplier name, else the category already chosen. Returns null when there is nothing to suggest.
+function recommendDeductible({title = '', supplier = null, category = '', ron = 0}) {
+    if (supplier && supplier.deductible !== undefined && supplier.deductible !== '') {
+        return {category:supplier.category || category, deductible:String(Number(supplier.deductible)), reason:'Ce ai salvat pentru ' + supplier.title + '.'};
+    }
+    let found = expenseCategories.find(([name]) => name === category);
+    if (!found) {
+        // Words match at the start of a word: "fee" finds "fees", not "coffee"; "mol " only the whole word.
+        const words = value => ' ' + lookupNormalize(value).replace(/[^a-z0-9]+/g,' ').trim() + ' ';
+        const text = words(title + ' ' + (supplier?.title || ''));
+        found = expenseCategories.find(([, , , list]) => list.some(word => text.includes(word.endsWith(' ') ? words(word) : words(word).trimEnd())));
+    }
+    if (!found) return null;
+    // Equipment over the limit is a fixed asset: depreciated, not deducted at once.
+    if (found[0] === 'Echipamente sub 2.500 lei' && ron >= EQUIPMENT_LIMIT) found = expenseCategories.find(([name]) => name === 'Mijloace fixe');
+    return {category:found[0], deductible:String(found[1]), reason:found[2]};
+}
 
 function bindFinancialForm(form, page, row) {
     if (!['transactions','purchases'].includes(page)) return;
@@ -633,8 +707,9 @@ function bindFinancialForm(form, page, row) {
     const amount = form.elements.amount;
     const deductible = form.elements.deductible;
     if (!row.id) {
-        currency.value = 'RON';
-        form.elements.date.value = data.today;
+        // Keep values prefilled from the link (e.g. an e-Factura invoice); otherwise RON and today.
+        currency.value = row.currency || 'RON';
+        form.elements.date.value = row.date || data.today;
     }
     currency.placeholder = 'Ex.: RON sau EUR';
     amount.placeholder = 'Ex.: 125.50';
@@ -642,21 +717,40 @@ function bindFinancialForm(form, page, row) {
     const category = form.elements.category;
     if (category && !q('#expense-categories')) {
         category.setAttribute('list','expense-categories');
-        category.insertAdjacentHTML('afterend','<datalist id="expense-categories">' + expenseCategories.map(([name]) => '<option value="' + esc(name) + '">').join('')
+        category.insertAdjacentHTML('afterend','<datalist id="expense-categories">' + expenseCategories.map(([name,share]) => '<option value="' + esc(name) + '">' + share + '% deductibil</option>').join('')
             + '<option value="Venituri"></datalist>');
-        category.addEventListener('change',() => {
-            const match = expenseCategories.find(([name]) => name === category.value);
-            if (match && deductible && !deductible.value) {
-                deductible.value = String(match[1]);
-                deductible.dispatchEvent(new Event('input',{bubbles:true}));
-            }
-        });
     }
     if (deductible) {
         deductible.placeholder = 'Ex.: 50';
         const helpId = 'field-help-' + ++pickerSequence;
-        deductible.closest('.field').insertAdjacentHTML('beforeend','<small id="' + helpId + '" class="field-help">Procentul cheltuielii deductibile pentru activitatea PFA. Dacă este necompletat, se înregistrează 0%. Verifică procentul aplicabil.</small>');
+        deductible.closest('.field').insertAdjacentHTML('beforeend','<small id="' + helpId + '" class="field-help">Procentul cheltuielii deductibile pentru activitatea PFA. Dacă este necompletat, se înregistrează 0%.</small>'
+            + '<small class="field-help deductible-hint" aria-live="polite"></small>');
         deductible.setAttribute('aria-describedby',helpId);
+        // Recommendation: from the supplier, the words in the explanation, or the category. Applied while
+        // the fields are empty or still hold an earlier recommendation; a value you type yourself stays.
+        const hint = q('.deductible-hint',deductible.closest('.field'));
+        let applied = {category:'', deductible:''};
+        const recommend = event => {
+            if (page === 'transactions' && form.elements.type?.value === 'Încasare') { hint.textContent = ''; return; }
+            const supplierId = form.elements.supplier?.value
+                || data.rows.find(item => item.kind === 'purchases' && item.id === form.elements.purchase?.value)?.supplier;
+            const supplier = data.rows.find(item => item.kind === 'suppliers' && item.id === supplierId) || null;
+            const chosen = event?.target === category ? category.value : (category.value === applied.category ? '' : category.value);
+            const ron = Number(amount.value || 0) * (currency.value.trim().toUpperCase() === 'RON' || !currency.value.trim() ? 1 : Number(rate.value || 0));
+            const advice = recommendDeductible({title:form.elements.title?.value || '', supplier:event?.target === category ? null : supplier, category:chosen, ron});
+            if (!advice) { hint.textContent = ''; return; }
+            if (!category.value.trim() || category.value === applied.category) category.value = advice.category;
+            if (!deductible.value.trim() || deductible.value === applied.deductible) {
+                deductible.value = advice.deductible;
+                deductible.dispatchEvent(new Event('input',{bubbles:true}));
+            }
+            applied = {category:advice.category, deductible:advice.deductible};
+            hint.textContent = 'Recomandat: ' + advice.deductible + '% · ' + advice.category + '. ' + advice.reason;
+        };
+        const sources = [form.elements.title, category, amount, currency, rate, form.elements.type, form.elements.supplier, form.elements.purchase].filter(Boolean);
+        sources.forEach(control => control.addEventListener('change',recommend));
+        form.elements.title?.addEventListener('input',recommend);
+        if (!row.id || !deductible.value) recommend();
     }
     const decimal = /^-?\d{1,12}(?:\.\d{1,8})?$/;
     const controls = [amount,rate,currency,...(deductible ? [deductible] : [])];
@@ -716,7 +810,7 @@ const formGuides = {
 };
 const optionalFields = {
     transactions: ['invoice','deductible','reference','category'],
-    purchases: ['supplier','reference'],
+    purchases: [],
     inventory: ['reference','amount'],
     vehicles: ['owner','reference'],
     assets: ['reference','body'],
@@ -735,6 +829,11 @@ const requiredFields = {
 
 function standardForm(page, row) {
     const [title,singular,fields] = data.modules[page];
+    // A receipt ("＋ Bon fiscal"): fuel by default, paid, 50% deductible from the category.
+    if (page === 'purchases' && !row.id && new URLSearchParams(location.search).get('bon') === '1') {
+        row.title ||= 'Carburant';
+        row.category ||= 'Combustibil';
+    }
     const optional = optionalFields[page] || [];
     const control = ([key,label]) => {
         const val = row[key] ?? '';
@@ -752,24 +851,61 @@ function standardForm(page, row) {
         + (page === 'suppliers' ? '<p class="company-status" role="status"></p>' : '')
         + (optional.length ? '<details class="optional-fields"' + (optional.some(key => row[key]) ? ' open' : '') + '><summary>Detalii suplimentare · Opțional</summary><div class="fields">'
             + entries.filter(([key]) => optional.includes(key)).map(control).join('') + '</div></details>' : '');
-    return '<a data-nav class="back" href="' + href(page) + '">← ' + title + '</a><header class="page-head"><h1>' + esc(row.title || (page === 'clients' ? 'Client nou' : singular)) + '</h1></header>'
+    const bon = page === 'purchases' && !row.id && new URLSearchParams(location.search).get('bon') === '1';
+    const remember = page === 'purchases' ? '<label class="check"><input type="checkbox" name="save_note" value="1"> Salvează explicația, categoria și procentul la furnizor, pentru achizițiile următoare de la el</label>'
+        + purchasePaySection(row, bon)
+        + (!row.id ? '<label class="field wide"><span>' + (bon ? 'Poza bonului' : 'Document (factură, bon)') + ' · Opțional</span><input name="document" type="file" accept="image/*,.pdf,.xml,.zip"></label>' : '')
+        + (!row.id && /^\d+$/.test(row.efactura_message || '') ? '<input type="hidden" name="efactura_message" value="' + esc(row.efactura_message) + '"><p class="form-help">📎 La salvare, PDF-ul facturii din e-Factura se atașează automat la „Documente atașate”.</p>' : '') : '';
+    const bonTypes = bon ? '<div class="chips bon-types" role="group" aria-label="Tipul bonului">' + BON_TYPES.map(([label,category],index) => '<button type="button" class="chip" data-bon-category="' + esc(category)
+        + '" data-bon-title="' + esc(category ? label.split(',')[0] : '') + '" aria-pressed="' + (index === 0) + '">' + esc(label) + '</button>').join('') + '</div>' : '';
+    return '<a data-nav class="back" href="' + href(page) + '">← ' + title + '</a><header class="page-head"><h1>' + esc(bon ? 'Bon fiscal' : row.title || (page === 'clients' ? 'Client nou' : singular)) + '</h1></header>'
         + (row.id ? (page === 'clients' ? clientHistory(row) : '') : explainer(page)) + '<section class="card"><p class="form-help">' + esc(formGuides[page]) + ' Câmpurile marcate sunt obligatorii.'
         + (['transactions','purchases'].includes(page) ? ' Verifică data propusă; moneda implicită este RON.' : '')
-        + (['transactions','purchases','payroll'].includes(page) ? ' Pentru zecimale folosește punctul, de exemplu 125.50.' : '') + '</p><form id="record-form">' + controls + '<div class="actions">'
+        + (['transactions','purchases','payroll'].includes(page) ? ' Pentru zecimale folosește punctul, de exemplu 125.50.' : '') + '</p><form id="record-form">' + bonTypes + controls + remember + '<div class="actions">'
         + (page === 'documents' ? button('Pornește de la model', 'template') : '')
         + '<button class="primary">' + (page === 'clients' ? 'Salvează clientul' : 'Salvează') + '</button>'
+        + (page === 'purchases' && row.id ? button('Șterge achiziția','delete-purchase','class="danger-text"') : '')
         + (page === 'clients' ? '<a class="secondary" data-nav href="' + href(page) + '">Anulează</a>' : '') + (page === 'documents' && row.id ? button('Tipărește / salvează PDF','print') : '')
         + '</div><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>'
         + (page === 'documents' && row.id ? '<article id="print-area" class="print-only"><h1>' + esc(row.title) + '</h1><p class="preserve">' + esc(row.body) + '</p></article>' : '')
         + (page === 'employees' && row.id ? hiring(row) : '')
         + (page === 'payroll' && row.id ? '<section class="card"><h2>Repartizarea plăților</h2><p>Net de virat <strong>' + format(row.net) + ' lei</strong></p><p>Obligații către buget <strong>' + format(row.budget) + ' lei</strong></p><p>Cost total <strong>' + format(row.total) + ' lei</strong></p></section>' : '')
         + (page === 'assets' && row.id ? depreciationCard(row) : '')
+        + (page === 'purchases' && row.id ? efAttachCard(row) : '')
         + (row.id ? attachments(row) : '');
 }
 
+// Attach the PDF of a received e-Factura invoice to an existing purchase. The likeliest invoice is preselected:
+// same number, same supplier CUI, same amount.
+function efAttachCard(row) {
+    const received = (data.efacturaMessages || []).filter(m => m.type === 'FACTURA PRIMITA');
+    if (!received.length) return '';
+    const digits = value => String(value || '').replace(/\D+/g,'');
+    const supplierCif = digits(data.rows.find(item => item.kind === 'suppliers' && item.id === row.supplier)?.taxid);
+    const score = m => {
+        const sm = m.summary || {};
+        return (m.id === row.efactura_message ? 8 : 0) + (sm.number && row.reference && sm.number.trim() === row.reference.trim() ? 4 : 0)
+            + (supplierCif && digits(sm.supplier_cif || m.cif) === supplierCif ? 2 : 0) + (sm.total && row.amount && Math.abs(Number(sm.total) - Number(row.amount)) < 0.005 ? 1 : 0);
+    };
+    const ranked = received.map(m => [score(m),m]).sort((a,b) => b[0] - a[0]);
+    const attached = (row.attachments || []).some(file => /^efactura-/.test(file.name));
+    const label = m => {
+        const sm = m.summary || {};
+        return [(sm.supplier || 'CIF ' + m.cif) + (sm.number ? ' · ' + sm.number : ''), sm.date, sm.total ? format(sm.total) + ' ' + (sm.currency || '') : ''].filter(Boolean).join(' · ');
+    };
+    return '<section class="card" id="ef-attach"><h2>Factura din e-Factura</h2>'
+        + '<p class="form-help">' + (attached ? 'Factura din e-Factura este deja atașată mai jos. Poți atașa alta dacă ai ales-o greșit.'
+            : ranked[0][0] >= 4 ? 'Am găsit factura potrivită după număr. Apasă „Atașează PDF-ul”.' : 'Alege factura primită în SPV care corespunde acestei achiziții.')
+        + ' Dacă ANAF nu poate genera PDF-ul, se atașează arhiva ZIP originală.</p>'
+        + '<div class="fields"><label class="field wide"><span>Factură primită</span><select name="ef-message">'
+        + ranked.map(([points,m],index) => '<option value="' + esc(m.id) + '"' + (index === 0 && points >= 2 ? ' selected' : '') + '>' + esc(label(m)) + (points >= 4 ? ' ✓' : '') + '</option>').join('')
+        + '</select></label></div><div class="actions">' + button('📎 Atașează PDF-ul','ef-attach','class="primary"') + '</div><p role="alert"></p></section>';
+}
+
 function attachments(row) {
-    return '<section class="card"><h2>Documente atașate</h2>' + (row.attachments || []).map(file => '<p><a href="'
-        + endpoint('file', {record: row.id, id: file.id}) + '">' + esc(file.name) + '</a></p>').join('')
+    return '<section class="card" id="attachments"><h2>Documente atașate</h2>' + (row.attachments || []).map(file => '<p><a href="'
+        + endpoint('file', {record: row.id, id: file.id}) + '">' + esc(file.name) + '</a> '
+        + button('Șterge','detach','class="text-button danger-text" data-file="' + esc(file.id) + '" data-name="' + esc(file.name) + '" aria-label="Șterge ' + esc(file.name) + '"') + '</p>').join('')
         + '<form id="attach"><p class="form-help">Alege un fișier PDF, JPEG, PNG, XML sau ZIP de maximum 10 MB, apoi apasă „Încarcă”.</p><label class="field"><span>Adaugă document</span><input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.xml,.zip" required></label><button>Încarcă</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>';
 }
 
@@ -1250,13 +1386,8 @@ function efacturaPage() {
     const typeLabel = {'FACTURA TRIMISA':'Trimisă','FACTURA PRIMITA':'Primită','ERORI FACTURA':'Erori','MESAJ CUMPARATOR PRIMIT / MESAJ CUMPARATOR TRANSMIS':'Mesaj'};
     const messages = data.efacturaMessages || [];
     const when = value => /^\d{12}$/.test(value) ? value.slice(0,4) + '-' + value.slice(4,6) + '-' + value.slice(6,8) + ' ' + value.slice(8,10) + ':' + value.slice(10,12) : value;
-    const purchaseLink = m => {
-        const sm = m.summary || {};
-        if (!sm.number) return '';
-        const query = new URLSearchParams({page:'purchases', id:'new', title:'Factură ' + (sm.supplier || m.cif) + ' ' + sm.number,
-            date:sm.date || '', reference:sm.number, amount:sm.total || '', currency:sm.currency || 'RON'});
-        return '<a data-nav href="?' + query + '">＋ Achiziție</a>';
-    };
+    // The server reads the invoice XML (amount, number, supplier) and opens the purchase form prefilled.
+    const purchaseLink = m => '<button type="button" class="text-button" data-action="ef-purchase" data-message="' + esc(m.id) + '">＋ Achiziție</button>';
     const rows = messages.map(m => {
         const sm = m.summary || {};
         const kind = typeLabel[m.type] || m.type;
@@ -1266,7 +1397,8 @@ function efacturaPage() {
                 : invoice ? '<a data-nav href="' + href('invoices',invoice.id) + '">' + esc(invoice.title) + '</a>' : '<span class="small">' + esc(m.details) + '</span>') + '</td>'
             + '<td data-label="Fișiere" class="ef-links"><a href="' + endpoint('efactura-download',{message:m.id}) + '">ZIP</a>'
             + (m.type === 'FACTURA PRIMITA' || m.type === 'FACTURA TRIMISA' ? ' · <a target="_blank" href="' + endpoint('efactura-pdf',{message:m.id}) + '">PDF</a>' : '')
-            + (m.type === 'FACTURA PRIMITA' ? ' · ' + purchaseLink(m) : '') + '</td></tr>';
+            + (m.type === 'FACTURA PRIMITA' ? ' · ' + purchaseLink(m) : '')
+            + (m.type === 'FACTURA PRIMITA' && !sm.number ? '<br><span class="muted small">Detaliile facturii nu au putut fi citite; sincronizează din nou sau deschide PDF-ul.</span>' : '') + '</td></tr>';
     }).join('');
     const pending = issuedInvoices().filter(item => (item.client_snapshot?.country || 'RO') === 'RO' && !['Validată','În prelucrare'].includes(item.efactura?.status || ''));
     return '<header class="page-head"><h1>e-Factura</h1><div class="actions">' + (ef.connected ? button('↻ Sincronizează cu SPV','ef-sync','class="primary"') : '') + '</div></header>'
@@ -1576,14 +1708,33 @@ function settings() {
         + '</div></div><div class="profile-section"><h3>TVA și notificări</h3><div class="fields">'
         + select('vat_payer','Înregistrat normal în scopuri de TVA (art. 316)',['Da','Nu'],profile.vat_payer || 'Nu')
         + field('vat','Cod special TVA (art. 317)',profile.vat) + field('vat_since','Valabil de la',profile.vat_since,'date')
-        + field('notification_email','E-mail pentru termene · Opțional',profile.notification_email,'email')
-        + field('mail_from','Expeditor pentru facturi trimise pe e-mail · Opțional',profile.mail_from,'email')
+        + field('notification_email','E-mail pentru notificări · Opțional',profile.notification_email,'email')
+        + field('mail_from','Expeditor e-mail (facturi și notificări) · Opțional',profile.mail_from,'email')
         + '</div></div><button class="primary">Salvează profilul</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>'
+        + notifyCard()
         + logoCard()
         + '<section class="card"><h2>Sarcini programate</h2><p>Ultima rulare: ' + esc(data.lastCron || 'Nicio rulare confirmată') + '</p></section>'
         + '<section class="card" id="security"><h2>Autentificare în doi pași</h2>'
         + (data.twoFactor ? '<p>Activă</p>' : '<p>Adaugă o cheie de configurare în aplicația ta de autentificare. Păstrează cheia într-un loc sigur pentru recuperare.</p>'
         + button('Configurează','totp') + '<div id="totp-form"></div><p role="alert"></p>') + '</section>';
+}
+
+// Alerts by e-mail: new e-Factura invoices and anything that needs action, sent through MailerSend when a token is saved.
+function notifyCard() {
+    const n = data.notify || {}, profile = data.profile;
+    const sender = profile.mail_from || profile.notification_email;
+    return '<section class="card" id="notifications"><h2>Notificări pe e-mail</h2>'
+        + '<p class="form-help">Sarcina zilnică îți trimite un e-mail la <strong>' + esc(profile.notification_email || 'adresa pentru notificări (completeaz-o mai sus)') + '</strong> când primești o factură nouă în e-Factura '
+        + '(cu arhiva ANAF atașată) și când ai ceva de făcut: o factură respinsă de ANAF, un termen în următoarele 7 zile sau depășit, o factură emisă neîncasată după scadență, '
+        + 'o ciornă recurentă de emis sau accesul la e-Factura care expiră. Fiecare alertă se trimite o singură dată. Pentru facturile primite mai repede, rulează sarcina din oră în oră.</p>'
+        + '<p class="form-help">Cu un token <strong>MailerSend</strong>, e-mailurile pleacă prin MailerSend de la ' + esc(sender || 'expeditorul de mai sus') + ' (domeniul trebuie verificat în MailerSend → Domains). '
+        + 'Fără token se folosește funcția PHP mail() a găzduirii. Facturile trimise clienților pleacă în continuare prin mail(), pentru că MailerSend nu acceptă atașamente HTML.</p>'
+        + (n.error ? '<p class="notice warn">Ultima trimitere a eșuat: ' + esc(n.error) + '</p>' : '')
+        + (n.lastAlert ? '<p class="muted small">Ultima alertă trimisă: ' + esc(n.lastAlert) + '</p>' : '')
+        + '<form id="mailersend"><div class="fields"><label class="field"><span>Token API MailerSend' + (n.mailersend ? ' · salvat, lasă gol pentru a-l păstra' : ' · Opțional')
+        + '</span><input name="token" type="password" autocomplete="off" placeholder="mlsn.…"></label></div>'
+        + '<div class="actions"><button>Salvează tokenul</button>' + button('Trimite un e-mail de test','notify-test') + (n.mailersend ? button('Șterge tokenul','mailersend-remove') : '')
+        + '</div><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>';
 }
 
 function parseCsv(text, delimiter) {
@@ -2085,19 +2236,43 @@ function importRows(rows, columns) {
         if (row.state && !/^(completed|finalizat[a]?|efectuat[a]?|booked|procesat[a]?|ok)$/.test(lookupNormalize(row.state))) row.notes.push(['skip','Neefectuată (' + row.state + ')']);
         if (/exchange/i.test(row.kindLabel) || /^(exchanged? (to|from)|schimb valutar|conversie valutara)/.test(lookupNormalize(row.title))) row.notes.push(['skip','Schimb valutar între conturile tale: nu e venit sau cheltuială']);
         row.duplicate = row.date && row.amount ? importDuplicate(row) : null;
-        if (row.duplicate) row.notes.push(['skip','Deja înregistrată: ' + row.duplicate.title]);
+        if (row.duplicate) row.notes.push(['skip',row.duplicate.purchase && lookupNormalize(row.duplicate.title) !== lookupNormalize(row.title)
+            ? 'Plată deja înregistrată din achiziția „' + row.duplicate.title + '” (' + row.duplicate.date + ')' : 'Deja înregistrată: ' + row.duplicate.title]);
         row.invoice = row.type === 'Încasare' && row.amount ? matchInvoice(row) : null;
+        row.purchase = row.type === 'Plată' && row.amount && !row.duplicate ? matchPurchase(row) : null;
         row.blocked = !row.date || !Number(row.amount);
         row.suggested = !row.blocked && !row.notes.some(([level]) => level === 'skip');
         return row;
     });
 }
 
-// An existing transaction with the same date, amount, currency and description (or reference).
+// An existing transaction with the same date, amount, currency and description (or reference). A payment
+// recorded from a purchase ("Am plătit-o") has its own text and maybe a slightly different date: same amount
+// within a week counts too.
 function importDuplicate(row) {
-    return data.rows.find(item => item.kind === 'transactions' && item.date === row.date && item.currency === row.currency
+    const days = date => Math.abs(Date.parse(date) - Date.parse(row.date)) / 86400000;
+    return data.rows.find(item => item.kind === 'transactions' && item.currency === row.currency
         && Math.abs(Number(item.amount) - Number(row.amount)) < 0.005 && item.type === row.type
-        && (lookupNormalize(item.title) === lookupNormalize(row.title) || (row.reference && item.reference === row.reference))) || null;
+        && ((item.date === row.date && (lookupNormalize(item.title) === lookupNormalize(row.title) || (row.reference && item.reference === row.reference)))
+            || (item.purchase && days(item.date) <= 7 && lookupNormalize(item.title) === lookupNormalize(data.rows.find(other => other.id === item.purchase)?.title || '')))) || null;
+}
+
+// The unpaid purchase a bank payment most likely pays: amount left, document number and supplier name.
+function matchPurchase(row) {
+    const text = lookupNormalize(row.title + ' ' + row.reference);
+    const scored = data.rows.filter(item => item.kind === 'purchases' && item.currency === row.currency && purchaseState(item).state !== 'Plătită').map(purchase => {
+        let score = 0;
+        if (Math.abs(purchaseState(purchase).left - Number(row.amount)) < 0.01) score += 3;
+        const reference = lookupNormalize(purchase.reference || '').replace(/[^a-z0-9]/g,'');
+        if (reference.length >= 3 && text.replace(/[^a-z0-9]/g,'').includes(reference)) score += 5;
+        const supplier = data.rows.find(item => item.kind === 'suppliers' && item.id === purchase.supplier);
+        const words = lookupNormalize(supplier?.title || '').split(/[^a-z0-9]+/).filter(word => word.length > 2 && !['srl','sa','pfa','gmbh','ltd','llc','inc','romania'].includes(word));
+        if (words.some(word => text.includes(word))) score += 2;
+        return {purchase, score};
+    }).sort((a,b) => b.score - a.score);
+    const [best, second] = scored;
+    if (!best || best.score < 3 || (second && second.score === best.score)) return null;
+    return best.purchase;
 }
 
 // Finds the open invoice an incoming payment most likely pays.
@@ -2185,10 +2360,11 @@ function bindImport() {
 function renderImportPreview(rows, fileName) {
     const target = q('#mapped');
     const open = issuedInvoices().filter(invoice => outstandingOf(invoice) > 0.005);
-    const matched = rows.filter(row => row.invoice && row.suggested).length;
+    const unpaid = data.rows.filter(item => item.kind === 'purchases' && purchaseState(item).state !== 'Plătită');
+    const matched = rows.filter(row => (row.invoice || row.purchase) && row.suggested).length;
     target.innerHTML = '<p class="import-summary">' + rows.length + ' rânduri în <strong>' + esc(fileName) + '</strong> · ' + rows.filter(row => row.suggested).length + ' bifate'
-        + (matched ? ' · ' + matched + ' legate automat de facturi' : '') + '</p>'
-        + '<div class="table-wrap"><table class="import-table"><thead><tr><th><input type="checkbox" id="import-all" aria-label="Selectează toate rândurile"></th><th>Data</th><th>Explicație</th><th>Sumă</th><th>Curs BNR</th><th>Factură</th></tr></thead><tbody>'
+        + (matched ? ' · ' + matched + ' legate automat de facturi sau achiziții' : '') + '</p>'
+        + '<div class="table-wrap"><table class="import-table"><thead><tr><th><input type="checkbox" id="import-all" aria-label="Selectează toate rândurile"></th><th>Data</th><th>Explicație</th><th>Sumă</th><th>Curs BNR</th><th>Factură / achiziție</th></tr></thead><tbody>'
         + rows.map(row => {
             const candidates = open.filter(invoice => invoice.currency === row.currency);
             return '<tr class="' + (row.suggested ? '' : 'import-muted') + '"><td><input type="checkbox" name="selected" value="' + row.index + '"' + (row.suggested ? ' checked' : '') + (row.blocked ? ' disabled' : '')
@@ -2199,7 +2375,11 @@ function renderImportPreview(rows, fileName) {
                 + '<td>' + (row.currency !== 'RON' ? '<input class="import-rate" name="rate-' + row.index + '" inputmode="decimal" placeholder="…" aria-label="Curs BNR rândul ' + (row.index + 1) + '" data-date="' + esc(row.date) + '" data-currency="' + esc(row.currency) + '">' : '<span class="muted">1</span>') + '</td>'
                 + '<td>' + (row.type === 'Încasare' && candidates.length ? '<select name="invoice-' + row.index + '" aria-label="Factura pentru rândul ' + (row.index + 1) + '"><option value="">—</option>'
                     + candidates.map(invoice => '<option value="' + invoice.id + '"' + (row.invoice?.id === invoice.id ? ' selected' : '') + '>' + esc(invoice.title + ' · ' + clientName(invoice) + ' · ' + format(outstandingOf(invoice)) + ' ' + invoice.currency) + '</option>').join('')
-                    + '</select>' : '<span class="muted">—</span>') + '</td></tr>';
+                    + '</select>'
+                : row.type === 'Plată' && unpaid.some(item => item.currency === row.currency) ? '<select name="purchase-' + row.index + '" aria-label="Achiziția plătită pe rândul ' + (row.index + 1) + '"><option value="">—</option>'
+                    + unpaid.filter(item => item.currency === row.currency).map(item => '<option value="' + item.id + '"' + (row.purchase?.id === item.id ? ' selected' : '') + '>'
+                        + esc(item.title + (item.reference ? ' · ' + item.reference : '') + ' · ' + format(purchaseState(item).left) + ' ' + item.currency) + '</option>').join('') + '</select>'
+                : '<span class="muted">—</span>') + '</td></tr>';
         }).join('') + '</tbody></table></div>'
         + '<div class="actions"><button type="button" class="primary" data-import-save>Importă rândurile bifate</button><span class="import-status" role="status"></span></div>';
     const all = q('#import-all',target);
@@ -2251,7 +2431,8 @@ async function saveImport(rows, target) {
     for (const index of selected) {
         const row = rows[index];
         const invoice = data.rows.find(item => item.kind === 'invoices' && item.id === value('invoice-' + index));
-        const entries = [{title:row.title, type:row.type, amount:row.amount, category:invoice ? 'Venituri' : '', invoice:invoice?.id || '',
+        const purchase = row.type === 'Plată' ? value('purchase-' + index) : '';
+        const entries = [{title:row.title, type:row.type, amount:row.amount, category:invoice ? 'Venituri' : '', invoice:invoice?.id || '', purchase,
             reference:row.reference || invoice?.title || '', deductible:'', key:row.key + '|' + row.occurrence}];
         if (fees.has(index) && Number(row.fee) > 0) entries.push({title:'Comision bancar · ' + row.title, type:'Plată', amount:row.fee, category:'Comisioane bancare',
             invoice:'', reference:row.reference, deductible:'100', key:row.key + '|' + row.occurrence + '|fee'});
@@ -2260,7 +2441,7 @@ async function saveImport(rows, target) {
                 try {
                     await api('save',{kind:'transactions', date:row.date, currency:row.currency, rate:rateOf(index), method:'Bancă', ...fields, fingerprint:await sha256('import:' + key)});
                     saved++;
-                    if (fields.invoice) linked++;
+                    if (fields.invoice || fields.purchase) linked++;
                 } catch (failure) {
                     if (/deja importat/i.test(failure.message)) skipped++;
                     else throw failure;
@@ -2273,7 +2454,7 @@ async function saveImport(rows, target) {
         } catch (failure) { error('Rândul ' + (index + 1) + ': ' + failure.message); break; }
     }
     button.disabled = false;
-    status.textContent = saved + ' tranzacții salvate' + (linked ? ', ' + linked + ' legate de facturi' : '') + (skipped ? ', ' + skipped + ' sărite (importate deja)' : '') + '.';
+    status.textContent = saved + ' tranzacții salvate' + (linked ? ', ' + linked + ' legate de facturi sau achiziții' : '') + (skipped ? ', ' + skipped + ' sărite (importate deja)' : '') + '.';
     if (saved) toast(status.textContent);
     try { data = await api('data'); }
     catch (failure) { error('Tranzacțiile au fost salvate, dar lista nu s-a putut actualiza: ' + failure.message); }
@@ -2919,7 +3100,7 @@ function searchIndex() {
     // Actions
     for (const [label,url,words] of [
         ['＋ Factură nouă',href('invoices','new'),'emite factura'], ['＋ Client nou',href('clients','new'),''], ['＋ Încasare sau plată',href('transactions','new'),'tranzactie'],
-        ['＋ Achiziție / cheltuială',href('purchases','new'),'bon cheltuiala'], ['＋ Ofertă nouă',href('documents','new') + '&type=' + encodeURIComponent('Ofertă'),''],
+        ['＋ Achiziție / cheltuială',href('purchases','new'),'bon cheltuiala'], ['＋ Bon fiscal (carburant, mașină)',href('purchases','new') + '&bon=1','bon benzina motorina carburant masina parcare'], ['＋ Ofertă nouă',href('documents','new') + '&type=' + encodeURIComponent('Ofertă'),''],
         ['＋ Serviciu în catalog',href('products','new'),'nomenclator produs'], ['＋ Deplasare (foaie de parcurs)',href('trips','new'),'km masina'],
         ['Import extras CSV',href('transactions','import'),'banca'], ['Sincronizează e-Factura',href('efactura'),'spv'],
     ]) add('Acțiuni',label,'Acțiune',url,[words]);
@@ -3085,7 +3266,7 @@ function render() {
             const {kind, ...copy} = duplicateInvoiceInput(source);
             row = copy;
         }
-        const allowed = Object.keys(data.modules[page][2]).concat(page === 'invoices' ? ['client'] : []);
+        const allowed = Object.keys(data.modules[page][2]).concat(page === 'invoices' ? ['client'] : page === 'purchases' ? ['efactura_message'] : []);
         for (const [key,value] of params) if (allowed.includes(key) && !['page','id'].includes(key)) row[key] = value;
     }
     const openTodos = todos().filter(item => !item.done);
@@ -3107,6 +3288,72 @@ function render() {
     if (q('#year-filter')) q('#year-filter').onchange = () => { invoiceYear = q('#year-filter').value; filterList(page); };
     bindPickers(app);
     if (page === 'clients' && q('#record-form')) bindClientForm(q('#record-form'));
+    if (page === 'transactions' && q('#record-form')) {
+        const form = q('#record-form');
+        const purchase = form.elements.purchase, picker = purchase?.closest('[data-lookup]');
+        const note = document.createElement('small');
+        note.className = 'field-help';
+        note.setAttribute('aria-live','polite');
+        picker?.append(note);
+        const update = () => {
+            const payment = form.elements.type.value === 'Plată';
+            if (picker) picker.hidden = !payment;
+            if (!payment || !purchase || purchase.value) return;
+            // The only unpaid purchase with exactly this amount and currency is most likely the one paid.
+            const amount = Number(form.elements.amount.value), currency = form.elements.currency.value.trim().toUpperCase() || 'RON';
+            const matches = amount > 0 ? data.rows.filter(item => item.kind === 'purchases' && item.currency === currency
+                && purchaseState(item).state !== 'Plătită' && Math.abs(purchaseState(item).left - amount) < 0.005) : [];
+            if (matches.length === 1) {
+                picker.dispatchEvent(new CustomEvent('lookup-set',{detail:{id:matches[0].id, label:matches[0].title}}));
+                note.textContent = 'Aleasă automat: singura achiziție neplătită cu această sumă. Schimb-o dacă nu e cea corectă.';
+            }
+        };
+        // Choosing a purchase fills in what is still empty: explanation, amount left, currency, document.
+        purchase?.addEventListener('change',event => {
+            const chosen = data.rows.find(item => item.kind === 'purchases' && item.id === purchase.value);
+            if (!event.detail || !chosen) return;
+            if (!event.detail.automatic) note.textContent = '';
+            const set = (name, value) => { if (form.elements[name] && !form.elements[name].value.trim() && value) form.elements[name].value = value; };
+            set('title', chosen.title);
+            set('amount', purchaseState(chosen).left.toFixed(2));
+            set('reference', chosen.reference);
+            if (!form.elements.amount.value || form.elements.currency.value === 'RON') form.elements.currency.value = chosen.currency;
+            form.elements.currency.dispatchEvent(new Event('input',{bubbles:true}));
+        });
+        ['change','input'].forEach(type => form.elements.amount.addEventListener(type,update));
+        form.elements.type.addEventListener('change',update);
+        form.elements.currency.addEventListener('change',update);
+        update();
+    }
+    if (page === 'purchases' && q('#record-form')) {
+        const form = q('#record-form');
+        // "Paid": show the payment date and method; the payment date follows the purchase date until changed.
+        const paid = form.elements.paid, payDate = form.elements.pay_date;
+        if (paid) {
+            const toggle = () => { q('[data-pay-fields]',form).hidden = !paid.checked; payDate.required = paid.checked; };
+            paid.addEventListener('change',toggle);
+            toggle();
+            let follow = true;
+            payDate.addEventListener('input',() => { follow = false; });
+            form.elements.date.addEventListener('change',() => { if (follow) payDate.value = form.elements.date.value; });
+        }
+        // Receipt types: set the explanation and the category (the deductible share follows the category).
+        form.querySelectorAll('[data-bon-category]').forEach(chip => chip.addEventListener('click',() => {
+            form.querySelectorAll('[data-bon-category]').forEach(other => other.setAttribute('aria-pressed',String(other === chip)));
+            const titles = BON_TYPES.map(([label,category]) => category ? label.split(',')[0] : '');
+            if (!form.elements.title.value.trim() || titles.includes(form.elements.title.value)) form.elements.title.value = chip.dataset.bonTitle;
+            form.elements.category.value = chip.dataset.bonCategory;
+            form.elements.category.dispatchEvent(new Event('change',{bubbles:true}));
+            (chip.dataset.bonCategory ? form.elements.amount : form.elements.title).focus();
+        }));
+        // Choosing a supplier fills in its saved explanation, unless you already typed your own.
+        let filled = '';
+        form.elements.supplier?.addEventListener('change',() => {
+            const note = data.rows.find(item => item.kind === 'suppliers' && item.id === form.elements.supplier.value)?.note || '';
+            const title = form.elements.title;
+            if (note && (!title.value.trim() || title.value === filled || /^Factură /.test(title.value))) title.value = filled = note;
+        });
+    }
     if (page === 'suppliers' && q('#record-form')) q('#record-form').addEventListener('click',event => {
         const trigger = event.target.closest('[data-action=company-lookup]');
         if (trigger) lookupCompany(q('#record-form'), trigger);
@@ -3118,10 +3365,21 @@ function render() {
         const form = event.currentTarget;
         await submitForm(form,async () => {
             const isNew = !row.id;
-            const result = await api('save',{...values(form),kind:page,id:row.id,revision:row.revision});
+            const {document: file, ...fields} = values(form);
+            const result = await api('save',{...fields,kind:page,id:row.id,revision:row.revision});
             Object.assign(row,result.record);
+            // A document chosen in the form (photo of the receipt, invoice PDF) is attached once the record exists.
+            if (file instanceof File && file.size) {
+                const upload = new FormData();
+                upload.set('id',result.record.id);
+                upload.set('revision',result.record.revision);
+                upload.set('file',file);
+                try { await api('attach',upload); }
+                catch (failure) { result.attachError = 'Salvat, dar documentul nu a putut fi atașat: ' + failure.message; }
+            }
             await refresh(page,result.record.id);
-            toast(isNew ? data.modules[page][1] + ' salvat' : 'Modificările au fost salvate');
+            if (result.attachError) toast(result.attachError,'error');
+            else toast(isNew ? data.modules[page][1] + ' salvat' + (values(form).efactura_message ? ', cu factura atașată' : '') : 'Modificările au fost salvate');
         });
     };
     if (q('#attach')) q('#attach').onsubmit = async event => {
@@ -3158,6 +3416,28 @@ function render() {
             toast('Profil salvat');
         });
     };
+    if (q('#mailersend')) {
+        const form = q('#mailersend');
+        form.onsubmit = async event => {
+            event.preventDefault();
+            await submitForm(form,async () => {
+                data.notify = (await api('mailersend',values(form))).notify;
+                render();
+                toast('Tokenul MailerSend a fost salvat');
+            });
+        };
+        form.addEventListener('click',async event => {
+            const action = event.target.closest('[data-action]')?.dataset.action;
+            if (action === 'notify-test') await submitForm(form,async () => {
+                const result = await api('notify-test',{});
+                q('[data-form-status]',form).textContent = 'E-mail de test trimis prin ' + (result.via === 'mailersend' ? 'MailerSend' : 'PHP mail()') + '.';
+            });
+            if (action === 'mailersend-remove' && await confirmAction('Ștergi tokenul MailerSend?','Notificările vor fi trimise prin funcția mail() a găzduirii.','Șterge')) await submitForm(form,async () => {
+                data.notify = (await api('mailersend',{remove:true})).notify;
+                render();
+            });
+        });
+    }
     if (q('#ef-settings')) q('#ef-settings').onsubmit = async event => {
         event.preventDefault();
         const form = event.currentTarget;
@@ -3658,6 +3938,28 @@ app.addEventListener('click',async event => {
             toast(blank.length === 1 ? 'Ciorna goală a fost ștearsă' : blank.length + ' ciorne goale șterse');
             await refresh(page || 'home');
         }
+        if (action === 'detach') {
+            if (!await confirmAction('Ștergi documentul?','„' + trigger.dataset.name + '” va fi șters definitiv din Contur.','Șterge')) return;
+            const current = data.rows.find(item => item.id === id);
+            if (!current) return;
+            try {
+                await api('detach',{id:current.id,revision:current.revision,file:trigger.dataset.file});
+                await refresh(page,current.id);
+                toast('Documentul a fost șters');
+            } catch (failure) {
+                error(failure.message,q('#attachments'));
+            }
+        }
+        if (action === 'delete-purchase') {
+            const current = data.rows.find(item => item.kind === 'purchases' && item.id === id);
+            if (!current) return;
+            const files = (current.attachments || []).length;
+            if (!await confirmAction('Ștergi achiziția?','„' + current.title + '” va fi ștearsă definitiv' + (files ? ', împreună cu ' + (files === 1 ? 'documentul atașat' : 'cele ' + files + ' documente atașate') : '')
+                + '. Plățile înregistrate în Încasări și plăți rămân.','Șterge achiziția')) return;
+            await api('delete',{id:current.id,revision:current.revision});
+            toast('Achiziția a fost ștearsă');
+            await refresh('purchases');
+        }
         if (action === 'delete-draft') {
             if (!await confirmAction('Ștergi ciorna?','Ciorna va fi ștearsă definitiv. Facturile emise nu pot fi șterse.','Șterge ciorna')) return;
             if (flushInvoice && await flushInvoice() === false) return;
@@ -3706,6 +4008,28 @@ app.addEventListener('click',async event => {
             }
         }
         if (action === 'template') await documentTemplate(q('#record-form'));
+        if (action === 'ef-attach') {
+            trigger.disabled = true;
+            trigger.textContent = 'Se descarcă de la ANAF…';
+            try {
+                await api('efactura-attach',{id:row.id, message:q('#ef-attach [name=ef-message]').value});
+                await refresh(page,row.id);
+                toast('Factura a fost atașată');
+            } catch (failure) {
+                error(failure.message,q('#ef-attach'));
+                trigger.disabled = false;
+                trigger.textContent = '📎 Atașează PDF-ul';
+            }
+        }
+        if (action === 'ef-purchase') {
+            // The server reads the invoice, finds or creates the supplier and returns the prefilled purchase form.
+            trigger.disabled = true;
+            trigger.textContent = 'Se citește factura…';
+            const result = await api('efactura-purchase',{message:trigger.dataset.message});
+            data = await api('data');
+            history.pushState(null,'','?' + new URLSearchParams(result.query));
+            render();
+        }
         if (action === 'totp') {
             const result = await api('totp-start',{});
             q('#totp-form').innerHTML = '<form id="confirm-totp"><p>Cheie de configurare <strong>' + esc(result.secret)

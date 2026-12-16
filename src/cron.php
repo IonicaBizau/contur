@@ -8,6 +8,7 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/service.php';
 require __DIR__ . '/efactura.php';
+require __DIR__ . '/notify.php';
 
 try {
     $db = db(connectionConfig() ?? throw new RuntimeException('Aplicația nu este instalată.'));
@@ -25,32 +26,23 @@ try {
         }
     }
     runRecurring($db);
-    $profile = json_decode(setting($db, 'profile') ?: '{}', true, 512, JSON_THROW_ON_ERROR);
-    $recipient = $profile['notification_email'] ?? '';
-    $today = date('Y-m-d');
-    $cutoff = (new DateTimeImmutable('+7 days'))->format('Y-m-d');
-    $closed = ['Finalizat', 'Acceptată'];
-    $due = array_filter(calendarItems(records($db)), static fn(array $item): bool =>
-        $item['type'] === 'Obligatoriu' && !in_array($item['status'], $closed, true)
-        && $item['date'] !== '' && $item['date'] <= $cutoff);
-    if ($due && filter_var($recipient, FILTER_VALIDATE_EMAIL) && setting($db, 'last_email') !== $today) {
-        $dates = array_count_values(array_column($due, 'date'));
-        $message = "Ai sarcini obligatorii deschise. Intră în Contur și deschide Calendarul pentru detalii.\n\n";
-        foreach ($dates as $date => $count) {
-            $message .= "$date · $count\n";
-        }
-        if (!mail($recipient, 'Contur - termene apropiate sau depasite', $message, "Content-Type: text/plain; charset=UTF-8\r\n")) {
-            throw new RuntimeException('Serverul nu a acceptat e-mailul.');
-        }
-        query($db, 'DELETE FROM settings WHERE name = ?', ['last_email']);
-        query($db, 'INSERT INTO settings VALUES (?, ?)', ['last_email', $today]);
+    // Alerts: new e-Factura invoices, rejections, deadlines, unpaid invoices, recurring drafts.
+    try {
+        runAlerts($db);
+        query($db, 'DELETE FROM settings WHERE name = ?', ['alert_error']);
+    } catch (Throwable $failure) {
+        query($db, 'DELETE FROM settings WHERE name = ?', ['alert_error']);
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['alert_error', mb_substr($failure->getMessage(), 0, 500)]);
+        fwrite(STDERR, $failure->getMessage() . "\n");
     }
     // Monthly summary for the owner, once, in the first days of the month.
+    $profile = json_decode(setting($db, 'profile') ?: '{}', true, 512, JSON_THROW_ON_ERROR);
+    $recipient = $profile['notification_email'] ?? '';
     $thisMonth = date('Y-m');
     if (filter_var($recipient, FILTER_VALIDATE_EMAIL) && (int) date('j') <= 10 && setting($db, 'last_digest') !== $thisMonth) {
         $digest = monthlyDigest(records($db), $profile, new DateTimeImmutable('today'));
-        if ($digest !== null && !mail($recipient, 'Contur - rezumatul lunii', $digest, "Content-Type: text/plain; charset=UTF-8\r\n")) {
-            throw new RuntimeException('Serverul nu a acceptat e-mailul cu rezumatul.');
+        if ($digest !== null) {
+            sendOwnerEmail($db, $profile, ['to' => $recipient, 'subject' => 'Contur - rezumatul lunii'] + digestEmail($digest, (string) setting($db, 'app_url')));
         }
         query($db, 'DELETE FROM settings WHERE name = ?', ['last_digest']);
         query($db, 'INSERT INTO settings VALUES (?, ?)', ['last_digest', $thisMonth]);

@@ -11,6 +11,7 @@ require __DIR__ . '/bootstrap.php';
 require ROOT . '/src/catalog.php';
 require ROOT . '/src/service.php';
 require ROOT . '/src/efactura.php';
+require ROOT . '/src/notify.php';
 
 $local = PHP_SAPI === 'cli-server' && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
 $secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
@@ -277,12 +278,25 @@ try {
     if ($action === 'data' && $method === 'GET') {
         // Recurring drafts are created here too, so they appear even when the cron job is not set up.
         try { runRecurring($db); } catch (Throwable) {}
+        rememberAppUrl($db);
         $rows = records($db);
         respond(['rows' => $rows, 'modules' => MODULES, 'hiring' => HIRING, 'guides' => GUIDES,
             'profile' => json_decode(setting($db, 'profile') ?: '{}', true), 'summary' => summary($rows, date('Y')),
             'today' => date('Y-m-d'), 'calendar' => calendarItems($rows), 'twoFactor' => setting($db, 'totp') !== null, 'lastCron' => setting($db, 'last_cron'),
             'todoDone' => (object) (json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
-            'efactura' => efPublic($db), 'efacturaMessages' => efMessages($db), 'logo' => logoSettings($db), 'recurring' => (object) recurringSettings($db)]);
+            'efactura' => efPublic($db), 'efacturaMessages' => efMessages($db), 'logo' => logoSettings($db), 'recurring' => (object) recurringSettings($db),
+            'notify' => notifyPublic($db) + ['error' => setting($db, 'alert_error') ?? '']]);
+    }
+    if ($action === 'mailersend' && $method === 'POST') {
+        respond(['notify' => saveMailerSend($db, $input) + ['error' => setting($db, 'alert_error') ?? '']]);
+    }
+    if ($action === 'notify-test' && $method === 'POST') {
+        $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
+        $mail = emailTemplate('E-mail de test', 'Notificările Contur funcționează. Vei primi un e-mail când apare o factură nouă în e-Factura și când ai ceva de făcut.',
+            [['title' => 'Exemplu', 'items' => [['title' => 'Furnizor SRL · F-123', 'detail' => 'emisă 2026-12-01 · 119,00 RON', 'url' => '?page=efactura', 'action' => 'Adaugă la achiziții']]]],
+            (string) setting($db, 'app_url'));
+        $via = sendOwnerEmail($db, $profile, ['to' => (string) ($profile['notification_email'] ?? ''), 'subject' => 'Contur - e-mail de test'] + $mail);
+        respond(['via' => $via]);
     }
     if ($action === 'efactura-settings' && $method === 'POST') {
         $config = efConfig($db);
@@ -371,6 +385,16 @@ try {
         echo $xml;
         exit;
     }
+    if ($action === 'efactura-attach' && $method === 'POST') {
+        $message = (string) ($input['message'] ?? '');
+        if (!preg_match('/^\d{1,30}$/D', $message)) {
+            throw new DomainException('Alege factura din e-Factura.');
+        }
+        respond(['record' => efAttachToPurchase($db, (string) ($input['id'] ?? ''), $message)]);
+    }
+    if ($action === 'efactura-purchase' && $method === 'POST') {
+        respond(['query' => efPurchasePrefill($db, (string) ($input['message'] ?? ''))]);
+    }
     if (in_array($action, ['efactura-download', 'efactura-pdf'], true) && $method === 'GET') {
         $id = (string) ($_GET['message'] ?? '');
         if ($action === 'efactura-pdf') {
@@ -409,19 +433,45 @@ try {
     if ($action === 'delete' && $method === 'POST') {
         $db->beginTransaction();
         $existing = record($db, (string) ($input['id'] ?? ''));
-        if ($existing['kind'] !== 'invoices' || ($existing['status'] ?? '') !== 'Ciornă') {
-            throw new DomainException('Doar ciornele de factură pot fi șterse.');
+        $purchase = $existing['kind'] === 'purchases';
+        if (!$purchase && ($existing['kind'] !== 'invoices' || ($existing['status'] ?? '') !== 'Ciornă')) {
+            throw new DomainException('Doar ciornele de factură și achizițiile pot fi șterse.');
         }
         if ($existing['revision'] !== (int) ($input['revision'] ?? 0)) {
-            throw new DomainException('Ciorna s-a modificat. Deschide-o din nou.');
+            throw new DomainException('Înregistrarea s-a modificat. Deschide-o din nou.');
         }
-        if (!empty($existing['attachments'])) {
+        if (!$purchase && !empty($existing['attachments'])) {
             throw new DomainException('Ciorna are documente atașate și nu poate fi ștearsă.');
         }
         query($db, 'DELETE FROM records WHERE id = ? AND revision = ?', [$existing['id'], $existing['revision']]);
         audit($db, $existing['id'], 'deleted', json(array_diff_key($existing, ['id' => 1, 'kind' => 1, 'revision' => 1])));
         $db->commit();
+        // A purchase's documents go with it.
+        foreach ($existing['attachments'] ?? [] as $file) {
+            if (preg_match('/^[a-f0-9]{32}$/D', (string) $file['id'])) {
+                @unlink(DATA . '/attachments/' . $file['id']);
+            }
+        }
         respond(['ok' => true]);
+    }
+    if ($action === 'detach' && $method === 'POST') {
+        $db->beginTransaction();
+        $existing = record($db, (string) ($input['id'] ?? ''));
+        if ($existing['revision'] !== (int) ($input['revision'] ?? 0)) {
+            throw new DomainException('Înregistrarea s-a modificat. Reîncarcă pagina.');
+        }
+        $fileId = (string) ($input['file'] ?? '');
+        $kept = array_values(array_filter($existing['attachments'] ?? [], static fn(array $file): bool => $file['id'] !== $fileId));
+        if (count($kept) === count($existing['attachments'] ?? []) || !preg_match('/^[a-f0-9]{32}$/D', $fileId)) {
+            throw new DomainException('Documentul nu există.');
+        }
+        $values = array_diff_key($existing, array_flip(['id', 'kind', 'revision']));
+        $values['attachments'] = $kept;
+        $saved = writeRecord($db, $existing['kind'], $values, $existing);
+        audit($db, $existing['id'], 'detach', json(['file' => $fileId]));
+        $db->commit();
+        @unlink(DATA . '/attachments/' . $fileId);
+        respond(['record' => $saved]);
     }
     if ($action === 'totp-start' && $method === 'POST') {
         if (setting($db, 'totp')) {
@@ -641,6 +691,14 @@ try {
             $saved = $kind === 'invoices' ? saveInvoice($db, $input, $existing, $action === 'issue', $action === 'amend') : saveStandard($db, $kind, $input, $existing);
         }
         $db->commit();
+        $message = (string) ($input['efactura_message'] ?? '');
+        if ($kind === 'purchases' && !$existing && preg_match('/^\d{1,30}$/D', $message)) {
+            try {
+                $saved = efAttachToPurchase($db, $saved['id'], $message);
+            } catch (Throwable) {
+                respond(['record' => $saved, 'attachError' => 'Achiziția a fost salvată, dar factura din e-Factura nu a putut fi atașată. Descarc-o de pe pagina e-Factura și atașeaz-o.']);
+            }
+        }
         respond(['record' => $saved]);
     }
     if ($action === 'file' && $method === 'GET') {

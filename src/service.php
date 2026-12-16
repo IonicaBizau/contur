@@ -56,6 +56,12 @@ function saveStandard(PDO $db, string $kind, array $input, ?array $existing): ar
             throw new DomainException('Seria are deja facturi emise. Următorul număr continuă de la ultima factură.');
         }
     }
+    if ($kind === 'suppliers' && $values['deductible'] !== '') {
+        if (!is_numeric($values['deductible']) || $values['deductible'] < 0 || $values['deductible'] > 100) {
+            throw new DomainException('Procentul deductibil trebuie să fie între 0 și 100.');
+        }
+        $values['deductible'] = money($values['deductible']);
+    }
     if ($kind === 'clients') {
         $values['county'] = strtoupper(preg_replace('/^RO-/i', '', $values['county']));
         if ($values['county'] !== '' && !in_array($values['county'], EF_COUNTIES, true)) {
@@ -73,7 +79,27 @@ function saveStandard(PDO $db, string $kind, array $input, ?array $existing): ar
             throw new DomainException('Verifică suma, moneda și cursul.');
         }
         $values['ron'] = money(bcmul($values['amount'], $values['rate'], 6));
+        if ($kind === 'purchases' && $values['deductible'] !== '') {
+            $values['deductible'] = money($values['deductible']);
+            if ($values['deductible'] < 0 || $values['deductible'] > 100) {
+                throw new DomainException('Procentul deductibil trebuie să fie între 0 și 100.');
+            }
+        }
         if ($kind === 'transactions') {
+            // A payment for a purchase: only payments can be linked, and they take its category and deductible share.
+            // A link to a deleted purchase is dropped instead of blocking the payment.
+            if ($values['purchase'] !== '' && $existing && ($existing['purchase'] ?? '') === $values['purchase']
+                && !query($db, 'SELECT 1 FROM records WHERE id = ? AND kind = ?', [$values['purchase'], 'purchases'])->fetchColumn()) {
+                $values['purchase'] = '';
+            }
+            if ($values['purchase'] !== '') {
+                $purchase = linkedPurchase($db, $values['purchase']);
+                if ($values['type'] !== 'Plată') {
+                    throw new DomainException('Doar plățile pot fi legate de o achiziție.');
+                }
+                $values['category'] = $values['category'] ?: (string) ($purchase['category'] ?? '');
+                $values['deductible'] = $values['deductible'] !== '' ? $values['deductible'] : (string) ($purchase['deductible'] ?? '');
+            }
             $values['deductible'] = money($values['deductible'] ?: '0');
             if ($values['deductible'] < 0 || $values['deductible'] > 100) {
                 throw new DomainException('Procentul deductibil trebuie să fie între 0 și 100.');
@@ -103,7 +129,53 @@ function saveStandard(PDO $db, string $kind, array $input, ?array $existing): ar
         $values['budget'] = bcadd(bcsub($values['gross'], $values['net'], 2), bcadd($values['cam'], $values['extra'], 2), 2);
         $values['total'] = bcadd($values['net'], $values['budget'], 2);
     }
-    return writeRecord($db, $kind, $values + ['attachments' => $existing['attachments'] ?? []], $existing);
+    $saved = writeRecord($db, $kind, $values + ['attachments' => $existing['attachments'] ?? []]
+        + (isset($existing['efactura_message']) ? ['efactura_message' => $existing['efactura_message']] : []), $existing);
+    // "Paid": record the payment right away, unless the purchase already has payments.
+    if ($kind === 'purchases' && !empty($input['paid']) && !purchasePayments($db, $saved['id'])) {
+        $method = (string) ($input['pay_method'] ?? '') ?: 'Bancă';
+        $date = (string) ($input['pay_date'] ?? '') ?: $saved['date'];
+        if (!in_array($method, ['Bancă', 'Numerar'], true) || !dateValue($date)) {
+            throw new DomainException('Alege data și mijlocul plății.');
+        }
+        saveStandard($db, 'transactions', ['title' => $saved['title'], 'date' => $date, 'type' => 'Plată', 'amount' => $saved['amount'],
+            'currency' => $saved['currency'], 'rate' => $saved['rate'], 'method' => $method, 'purchase' => $saved['id'],
+            'category' => $saved['category'] ?? '', 'deductible' => (string) (($saved['deductible'] ?? '') !== '' ? $saved['deductible'] : '100'),
+            'reference' => ($saved['reference'] ?? '') ?: $saved['title']], null);
+    }
+    // "Remember for this supplier": the explanation becomes the supplier's default for the next purchases.
+    if ($kind === 'purchases' && !empty($input['save_note']) && $values['supplier'] !== '') {
+        try {
+            $supplier = record($db, $values['supplier']);
+        } catch (Throwable) {
+            $supplier = ['kind' => ''];
+        }
+        // Also the category and deductible share: the next purchases from this supplier get them automatically.
+        $remember = array_filter(['note' => $values['title'], 'category' => $values['category'], 'deductible' => $values['deductible']], static fn($value): bool => $value !== '');
+        if ($supplier['kind'] === 'suppliers' && array_diff_assoc($remember, array_intersect_key($supplier, $remember))) {
+            writeRecord($db, 'suppliers', $remember + array_diff_key($supplier, array_flip(['id', 'kind', 'revision'])), $supplier);
+        }
+    }
+    return $saved;
+}
+
+function linkedPurchase(PDO $db, string $id): array
+{
+    try {
+        $purchase = record($db, $id);
+    } catch (Throwable) {
+        $purchase = ['kind' => ''];
+    }
+    if ($purchase['kind'] !== 'purchases') {
+        throw new DomainException('Achiziția aleasă nu există.');
+    }
+    return $purchase;
+}
+
+// Payments recorded for a purchase.
+function purchasePayments(PDO $db, string $purchaseId): array
+{
+    return array_values(array_filter(records($db, 'transactions'), static fn(array $row): bool => ($row['purchase'] ?? '') === $purchaseId && $row['type'] === 'Plată'));
 }
 
 // Optional, translatable invoice line fields: stored only when filled in.
@@ -301,7 +373,7 @@ function fx(string $date, string $currency): array
             continue;
         }
         $xml = @simplexml_load_string($body, SimpleXMLElement::class, LIBXML_NONET);
-        if (!$xml) {
+        if ($xml === false) {
             continue;
         }
         $result = null;
@@ -555,14 +627,15 @@ function lookupOptions(PDO $db, string $kind, string $search): array
         }
         return array_slice($options, 0, 30);
     }
-    if (!in_array($kind, ['clients','suppliers','employees','vehicles','invoices','products'], true)) {
+    if (!in_array($kind, ['clients','suppliers','employees','vehicles','invoices','products','purchases'], true)) {
         throw new DomainException('Categoria de căutare nu este disponibilă.');
     }
     $rows = query($db, 'SELECT id, payload FROM records WHERE kind = ? ORDER BY updated_at DESC, id DESC', [$kind]);
     while ($row = $rows->fetch()) {
         $item = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR);
         $label = $item['title'];
-        $detail = $item['taxid'] ?? $item['registration'] ?? ($kind === 'products' && ($item['title_en'] ?? '') !== '' ? $item['title_en'] : null) ?? $item['type'] ?? '';
+        $detail = $kind === 'purchases' ? implode(' · ', array_filter([$item['reference'] ?? '', $item['date'] ?? '', ($item['amount'] ?? '') . ' ' . ($item['currency'] ?? '')]))
+            : ($item['taxid'] ?? $item['registration'] ?? ($kind === 'products' && ($item['title_en'] ?? '') !== '' ? $item['title_en'] : null) ?? $item['type'] ?? '');
         if (!$matches($label) && !$matches($detail) && !$matches(substr($row['id'], 0, 6))) {
             continue;
         }

@@ -523,8 +523,9 @@ function efZipErrors(string $zipPath): array
 
 function efSummary(string $xml): array
 {
+    // Compare with false: an element whose children all have a namespace prefix (cbc:, cac:) casts to false.
     $doc = @simplexml_load_string($xml, SimpleXMLElement::class, LIBXML_NONET);
-    if (!$doc) {
+    if ($doc === false) {
         return [];
     }
     $first = static function (string $path) use ($doc): string {
@@ -539,8 +540,14 @@ function efSummary(string $xml): array
         'supplier' => $first('//*[local-name()="AccountingSupplierParty"]//*[local-name()="RegistrationName"]'),
         'supplier_cif' => $first('//*[local-name()="AccountingSupplierParty"]//*[local-name()="PartyTaxScheme"]/*[local-name()="CompanyID"]')
             ?: $first('//*[local-name()="AccountingSupplierParty"]//*[local-name()="PartyLegalEntity"]/*[local-name()="CompanyID"]'),
+        'supplier_country' => $first('//*[local-name()="AccountingSupplierParty"]//*[local-name()="PostalAddress"]/*[local-name()="Country"]/*[local-name()="IdentificationCode"]'),
+        'supplier_address' => implode(', ', array_filter([
+            $first('//*[local-name()="AccountingSupplierParty"]//*[local-name()="PostalAddress"]/*[local-name()="StreetName"]'),
+            $first('//*[local-name()="AccountingSupplierParty"]//*[local-name()="PostalAddress"]/*[local-name()="CityName"]'),
+        ])),
         'customer' => $first('//*[local-name()="AccountingCustomerParty"]//*[local-name()="RegistrationName"]'),
-        'total' => $first('//*[local-name()="LegalMonetaryTotal"]/*[local-name()="PayableAmount"]'),
+        'total' => $first('//*[local-name()="LegalMonetaryTotal"]/*[local-name()="PayableAmount"]')
+            ?: $first('//*[local-name()="LegalMonetaryTotal"]/*[local-name()="TaxInclusiveAmount"]'),
     ], static fn(string $value): bool => $value !== '');
 }
 
@@ -597,9 +604,96 @@ function efSync(PDO $db): array
         ]);
         $added++;
     }
+    // Received invoices whose XML could not be read at the first sync (download error, missing zip extension): try again.
+    $missing = query($db, "SELECT id FROM efactura_messages WHERE type = 'FACTURA PRIMITA' AND summary IN ('[]', '{}', '') ORDER BY created DESC LIMIT 20")->fetchAll();
+    foreach ($missing as $row) {
+        try {
+            $summary = efSummary(efZipXml(efDownload($db, (string) $row['id'])));
+        } catch (DomainException) {
+            continue;
+        }
+        if ($summary) {
+            query($db, 'UPDATE efactura_messages SET summary = ? WHERE id = ?', [json($summary), $row['id']]);
+        }
+    }
     $config = efConfig($db);
     $config['last_sync'] = date(DATE_ATOM);
     $config['last_error'] = '';
     efStore($db, $config);
     return ['added' => $added, 'checked' => $checked];
+}
+
+// Prefill for a new purchase from a received invoice. Reads the XML now if the sync could not, picks the supplier
+// with the same CUI or creates it from the invoice, and uses the supplier's saved text as the explanation.
+// Returns the query string for the purchase form.
+function efPurchasePrefill(PDO $db, string $id): array
+{
+    efSchema($db);
+    $message = query($db, 'SELECT * FROM efactura_messages WHERE id = ?', [$id])->fetch();
+    if (!$message || $message['type'] !== 'FACTURA PRIMITA') {
+        throw new DomainException('Mesajul nu este o factură primită.');
+    }
+    $summary = json_decode($message['summary'] ?: '{}', true) ?: [];
+    if (empty($summary['number']) || empty($summary['total']) || !isset($summary['supplier_country'])) {
+        try {
+            $summary = efSummary(efZipXml(efDownload($db, $id))) + $summary;
+            query($db, 'UPDATE efactura_messages SET summary = ? WHERE id = ?', [json($summary), $id]);
+        } catch (DomainException) {
+            // keep what the SPV message says; the form stays editable
+        }
+    }
+    $cif = efDigits((string) ($summary['supplier_cif'] ?? $message['cif']));
+    $supplier = null;
+    foreach ($cif !== '' ? records($db, 'suppliers') : [] as $row) {
+        if (efDigits((string) ($row['taxid'] ?? '')) === $cif) {
+            $supplier = $row;
+            break;
+        }
+    }
+    if (!$supplier && ($summary['supplier'] ?? '') !== '') {
+        $country = strtoupper((string) ($summary['supplier_country'] ?? '')) ?: 'RO';
+        $taxid = (string) ($summary['supplier_cif'] ?? $message['cif']);
+        $supplier = saveStandard($db, 'suppliers', ['title' => mb_substr((string) $summary['supplier'], 0, 300),
+            'taxid' => $country === 'RO' ? $taxid : mb_substr($taxid, 0, 40), 'country' => $country,
+            'address' => mb_substr((string) ($summary['supplier_address'] ?? ''), 0, 500)], null);
+    }
+    $note = trim((string) ($supplier['note'] ?? ''));
+    $created = (string) $message['created'];
+    return array_filter(['page' => 'purchases', 'id' => 'new',
+        'title' => $note !== '' ? $note : 'Factură ' . ($summary['supplier'] ?? 'CIF ' . $message['cif']) . (isset($summary['number']) ? ' ' . $summary['number'] : ''),
+        'supplier' => (string) ($supplier['id'] ?? ''), 'date' => $summary['date'] ?? (preg_match('/^\d{8}/', $created) ? substr($created, 0, 4) . '-' . substr($created, 4, 2) . '-' . substr($created, 6, 2) : ''),
+        'reference' => $summary['number'] ?? '', 'amount' => $summary['total'] ?? '', 'currency' => $summary['currency'] ?? 'RON', 'efactura_message' => $id,
+        'category' => (string) ($supplier['category'] ?? ''), 'deductible' => (string) ($supplier['deductible'] ?? '')],
+        static fn(string $value): bool => $value !== '');
+}
+
+// Attaches the received invoice to a purchase: ANAF's PDF, or the original ZIP when ANAF cannot render it.
+// $pdf renders the PDF (efPdf by default; replaceable in tests). Returns the updated purchase.
+function efAttachToPurchase(PDO $db, string $purchaseId, string $messageId, ?callable $pdf = null): array
+{
+    $purchase = record($db, $purchaseId);
+    if ($purchase['kind'] !== 'purchases') {
+        throw new DomainException('Alege o achiziție.');
+    }
+    $summary = json_decode((string) query($db, 'SELECT summary FROM efactura_messages WHERE id = ? AND type = ?', [$messageId, 'FACTURA PRIMITA'])->fetchColumn() ?: '', true);
+    if (!is_array($summary)) {
+        throw new DomainException('Mesajul nu este o factură primită.');
+    }
+    $name = 'efactura-' . preg_replace('/[^A-Za-z0-9-]+/', '-', (string) ($summary['number'] ?? $messageId));
+    try {
+        [$content, $file, $mime] = [($pdf ?? 'efPdf')($db, $messageId), $name . '.pdf', 'application/pdf'];
+    } catch (DomainException) {
+        [$content, $file, $mime] = [(string) file_get_contents(efDownload($db, $messageId)), $name . '.zip', 'application/zip'];
+    }
+    $dir = DATA . '/attachments';
+    if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
+        throw new DomainException('Spațiul pentru documente nu este disponibil.');
+    }
+    $fileId = bin2hex(random_bytes(16));
+    file_put_contents($dir . '/' . $fileId, $content);
+    chmod($dir . '/' . $fileId, 0600);
+    $values = array_diff_key($purchase, array_flip(['id', 'kind', 'revision']));
+    $values['attachments'][] = ['id' => $fileId, 'name' => $file, 'mime' => $mime];
+    $values['efactura_message'] = $messageId;
+    return writeRecord($db, 'purchases', $values, $purchase);
 }
