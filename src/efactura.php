@@ -37,9 +37,8 @@ function efRedirectUri(): string
     if (!preg_match('/^[A-Za-z0-9.-]+(?::\d+)?$/D', $host)) {
         throw new DomainException('Domeniul cererii este invalid.');
     }
-    $path = strtok($_SERVER['REQUEST_URI'] ?? '/', '?') ?: '/';
     $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-    return $scheme . '://' . $host . $path . '?api=efactura-callback';
+    return $scheme . '://' . $host . basePath() . '?api=efactura-callback';
 }
 
 function efPublic(PDO $db): array

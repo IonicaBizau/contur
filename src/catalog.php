@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+// Shown in the footer. Increase it with every release.
+const APP_VERSION = '1.0.0';
+
+// Colour themes; the colours themselves are the [data-theme=…] blocks in app.css. The first one is the default.
+const THEMES = ['salvie' => 'Salvie', 'menta' => 'Mentă', 'cer' => 'Cer', 'lavanda' => 'Lavandă', 'roz' => 'Roz', 'piersica' => 'Piersică', 'vanilie' => 'Vanilie'];
+
 const MODULES = [
     'clients' => ['Clienți', 'Client', ['title' => 'Nume / denumire', 'taxid' => 'CUI / cod TVA', 'country' => 'Țară', 'address' => 'Adresă', 'city' => 'Localitate', 'county' => 'Județ', 'email' => 'E-mail', 'type' => ['Tip','Firmă','Persoană fizică']]],
     'suppliers' => ['Furnizori', 'Furnizor', ['title' => 'Denumire', 'taxid' => 'CUI / cod TVA', 'country' => 'Țară (cod ISO)', 'address' => 'Adresă', 'note' => 'Explicație implicită pentru achiziții', 'category' => 'Categorie implicită', 'deductible' => 'Procent deductibil implicit (0–100)']],
@@ -15,7 +21,7 @@ const MODULES = [
     'trips' => ['Foaie de parcurs', 'Deplasare', ['title' => 'Scop', 'vehicle' => 'Vehicul', 'date' => 'Data', 'route' => 'Traseu', 'quantity' => 'Kilometri', 'reference' => 'Norma de consum']],
     'employees' => ['Angajați', 'Angajat', ['title' => 'Nume și prenume', 'date' => 'Prima zi de lucru', 'role' => 'Funcție / cod COR', 'location' => 'Locul muncii','schedule' => ['Normă','Întreagă','Parțială'], 'amount' => 'Salariu brut lunar', 'address' => 'Adresă']],
     'payroll' => ['Salarizare', 'Stat de plată', ['title' => 'Denumire', 'employee' => 'Angajat', 'period' => 'Luna', 'gross' => 'Brut confirmat', 'cas' => 'CAS confirmat', 'cass' => 'CASS confirmat', 'tax' => 'Impozit confirmat', 'cam' => 'CAM confirmată', 'extra' => 'Alte contribuții suportate de angajator']],
-    'documents' => ['Documente', 'Document', ['title' => 'Titlu', 'type' => ['Model','Contract de servicii','Anexă livrabile','Proces-verbal de recepție','Ofertă','Confirmare comandă','Comodat auto','Predare-primire auto','Contract individual de muncă','Fișa postului'], 'client' => 'Client', 'vehicle' => 'Vehicul', 'employee' => 'Angajat', 'date' => 'Data', 'expires' => 'Expiră la', 'language' => ['Limbă','Română','Engleză'], 'body' => 'Conținut editabil']],
+    'documents' => ['Documente', 'Document', ['title' => 'Titlu', 'type' => ['Model','Contract de servicii','Anexă livrabile','Proces-verbal de recepție','Ofertă','Confirmare comandă','Comodat auto','Predare-primire auto','Declarație folosire auto','Contract individual de muncă','Fișa postului'], 'client' => 'Client', 'vehicle' => 'Vehicul', 'employee' => 'Angajat', 'date' => 'Data', 'expires' => 'Expiră la', 'language' => ['Limbă','Română','Engleză'], 'body' => 'Conținut editabil']],
     'filings' => ['Depuneri și recipise', 'Depunere', ['title' => 'Denumire', 'type' => ['Formular','F150','D112','D212','D301','D390','D700'], 'period' => 'Perioada', 'date' => 'Termen', 'amount' => 'Sumă de plată', 'paid' => 'Sumă plătită', 'status' => ['Stare','De pregătit','De verificat','Depusă','Acceptată','Respinsă'], 'reference' => 'Index de încărcare', 'body' => 'Observații']],
     'calendar' => ['Calendar', 'Sarcină', ['title' => 'Sarcină', 'date' => 'Termen', 'type' => ['Aplicabilitate','Obligatoriu','După caz','Opțional'], 'body' => 'Instrucțiuni / condiții', 'status' => ['Stare','Deschis','Finalizat']]],
 ];

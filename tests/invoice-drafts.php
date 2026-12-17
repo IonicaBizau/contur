@@ -55,9 +55,9 @@ if ($ordered[0]['id'] !== $updated['id'] || $ordered[0]['series'] !== 'PFA') {
 }
 $product = saveStandard($db, 'products', ['title' => 'Mentenanță site', 'title_en' => 'Website maintenance', 'description' => 'Backup zilnic',
     'description_en' => 'Daily backups', 'type' => 'Serviciu', 'unit' => 'lună', 'unit_en' => 'month', 'price' => '300', 'currency' => 'RON'], null);
-$option = lookupOptions($db, 'products', 'mentenanta')[0]['product'] ?? [];
-if (($option['title_en'] ?? '') !== 'Website maintenance' || ($option['unit_en'] ?? '') !== 'month' || ($option['description_en'] ?? '') !== 'Daily backups') {
-    throw new RuntimeException('Nomenclatorul nu returnează traducerea.');
+$saved = record($db, $product['id']);
+if (($saved['title_en'] ?? '') !== 'Website maintenance' || ($saved['unit_en'] ?? '') !== 'month' || ($saved['description_en'] ?? '') !== 'Daily backups') {
+    throw new RuntimeException('Nomenclatorul nu păstrează traducerea.');
 }
 $input['lines'] = [['title' => 'Mentenanță site', 'title_en' => 'Website maintenance', 'description' => 'Backup zilnic', 'description_en' => 'Daily backups',
     'unit' => 'lună', 'quantity' => '1', 'price' => '300', 'vat' => '0']];

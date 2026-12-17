@@ -90,7 +90,7 @@ const ok = async (action, payload, params) => {
     await ok('recurring', {id:issued.id, active:true, day:5});
     let data = await ok('data');
     assert.equal(data.recurring[issued.id].day, 5);
-    assert.equal(data.recurring[issued.id].last, '2026-11');
+    assert.ok(data.recurring[issued.id].last >= '2026-11');   // later months once the draft of the current month was created
 
     // Fixed asset counts in the summary of its year.
     await ok('save', {kind:'assets', title:'Laptop', date:new Date().getFullYear() + '-01-10', amount:'3600', life:'36'});
@@ -123,6 +123,77 @@ const ok = async (action, payload, params) => {
     data = await ok('data');
     assert.ok(data.lastCron, 'cron records its last run');
 
+    // Documents: the template's answers are stored, and the signed copy is marked as such.
+    const loan = {kind:'documents', title:'Comodat', type:'Comodat auto', date:'2026-12-01', body:'# Contract\nă'.padEnd(20000, 'ă'), details:{owner:'Popescu Maria', number:'1'}, custom:'0'};
+    const contract = (await ok('save', loan)).record;
+    assert.equal(contract.details.owner, 'Popescu Maria');
+    assert.match((await api('save', {...loan, details:{owner:['x']}})).error, /dimensiunea/);
+    assert.match((await api('save', {...loan, body:'ă'.repeat(29900)})).error, /prea lung/);
+    const signed = new FormData();
+    for (const [key, value] of Object.entries({id:contract.id, revision:contract.revision, signed:'1'})) signed.set(key, value);
+    signed.set('file', new Blob([Buffer.from(png.split(',')[1], 'base64')]), 'semnat.png');
+    const uploaded = await (await fetch(base + '?api=attach', {method:'POST', headers:{cookie, 'X-CSRF-Token':csrf}, body:signed})).json();
+    assert.equal(uploaded.record.attachments[0].signed, true);
+    const edited = (await ok('save', {...loan, id:contract.id, revision:uploaded.record.revision, title:'Comodat 2'})).record;
+    assert.equal(edited.attachments.length, 1, 'editing keeps the signed copy');
+    assert.equal((await fetch(base + '?api=file&record=' + contract.id + '&id=' + edited.attachments[0].id, {headers:{cookie}})).headers.get('content-type'), 'image/png');
+
+    // Time tracking: the shared report opens without a login and closes when sharing stops.
+    const project = (await ok('time-project', {title:'Magazin', client:client.id, rate:'40', currency:'EUR', language:'Engleză', show_invoices:'1'})).record;
+    await ok('time-start', {project:project.id, title:'Coș'});
+    await ok('time-save', {project:project.id, title:'Design', date:'2026-12-01', duration:'1:30', billable:'1'});
+    const share = (await ok('time-share', {id:project.id, mode:'on'})).record.share;
+    const visit = suffix => fetch(base + 'report/' + share + suffix.replace('&', '?'));
+    assert.match(await (await fetch(base + '?report=' + share)).text(), /id="report"/, 'links sent before still work');
+    const opened = await visit('');
+    assert.equal(opened.status, 200);
+    assert.equal(opened.headers.get('set-cookie'), null, 'the client gets no session');
+    assert.match(opened.headers.get('x-robots-tag'), /noindex/);
+    assert.match(opened.headers.get('content-security-policy'), /default-src 'self'/);
+    assert.match(await opened.text(), /<html lang="en">/);
+    assert.match(await (await visit('&lang=ro')).text(), /<html lang="en">/, 'the language is fixed unless switching is allowed');
+    assert.equal((await visit('&lang[]=x')).status, 200);
+    const report = await (await visit('&format=json')).json();
+    assert.equal(report.entries.length, 2);
+    assert.ok(report.entries.some(entry => entry.started > 0), 'the running timer is live');
+    assert.ok(report.invoices.some(invoice => invoice.title === 'WEB-1' && invoice.status === 'overdue'));
+    assert.ok(!JSON.stringify(report).includes('RO49AAAA'), 'no bank details');
+    assert.match((await fetch(base + '?api=data&report=' + share)).headers.get('content-type'), /^text\/html/, 'a token opens nothing but the report');
+    const shared = (await ok('data')).rows.find(row => row.id === project.id);
+    await ok('time-project', {...shared, language_switch:'1', show_amounts:'', show_budget:'', archived:''});
+    assert.match(await (await visit('&lang=ro')).text(), /<html lang="ro">.*Raport de ore/);
+    await ok('time-share', {id:project.id, mode:'off'});
+    assert.equal((await visit('&format=json')).status, 404);
+
+    // Theme: saved on the server and already in the page, also before login. The version is for the footer.
+    assert.equal((await ok('data')).theme, 'salvie');
+    await ok('theme', {theme:'lavanda'});
+    assert.match((await api('theme', {theme:'"><script>'})).error, /temă/);
+    assert.ok((await api('theme', {theme:['roz']})).error);
+    const themed = await ok('data');
+    assert.equal(themed.theme, 'lavanda');
+    assert.match(themed.app.version, /^\d+\.\d+\.\d+$/);
+    assert.match(themed.app.updated, /^\d{4}-\d{2}-\d{2}$/);
+    const css = fs.readFileSync(path.join(root, 'public_html/assets/app.css'), 'utf8');
+    for (const key of Object.keys(themed.themes)) assert.ok(css.includes('[data-theme=' + key + ']'), 'no colours for ' + key);
+    assert.match(await page(), /data-theme="lavanda"/);
+    assert.match(await (await fetch(base)).text(), /data-theme="lavanda"[\s\S]*data-state="login"/);
+    // Pathnames: every page address opens the app, with absolute asset links; old addresses are redirected.
+    const open = (address, options = {}) => fetch(base + address, {headers:{cookie}, redirect:'manual', ...options});
+    for (const address of ['', 'invoices', 'invoices/new', 'invoices/' + issued.id + '?edit=1', 'vat/2026-11']) {
+        const response = await open(address), html = await response.text();
+        assert.equal(response.status, 200, address);
+        assert.ok(html.includes('src="/assets/app.js?') && html.includes('data-base="/"'), address);
+        for (const [, icon] of html.matchAll(/<link rel="[^"]*icon" href="\/([^"]+)"/g)) assert.ok(fs.existsSync(path.join(root, 'public_html', icon)), icon);
+    }
+    for (const address of ['robots.txt', 'assets/lipsa.js', 'invoices/a/b', 'report/a/b']) assert.equal((await open(address)).status, 404, address);
+    const moved = async address => { const response = await open(address); return [response.status, response.headers.get('location')]; };
+    assert.deepEqual(await moved('?page=invoices&id=' + issued.id + '&remind=1'), [302, '/invoices/' + issued.id + '?remind=1']);
+    assert.deepEqual(await moved('?page=home'), [302, '/']);
+    assert.equal((await open('?page=//evil.com')).headers.get('location'), null);
+    const callback = (await (await open('invoices/new?api=data')).json()).efactura.redirectUri;
+    assert.equal(callback, base + '?api=efactura-callback', 'the ANAF callback does not depend on the open page');
+    assert.equal((await fetch(base + 'report/' + 'a'.repeat(40))).status, 404);
     // CSRF is enforced.
     const forged = await fetch(base + '?api=save', {method:'POST', headers:{cookie, 'Content-Type':'application/json', 'X-CSRF-Token':'gresit'}, body:'{"kind":"clients","title":"X"}'});
     assert.equal(forged.status, 403);

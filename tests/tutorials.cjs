@@ -13,16 +13,16 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../public_html/assets/app.j
 vm.runInContext(`data = {profile:{name:'Test'},today:'2026-12-02',rows:[],modules:{inventory:['Stoc și inventar','Mișcare de stoc',{title:'Articol',type:['Mișcare','Intrare','Ieșire','Inventar'],quantity:'Cantitate'}]}}`,context);
 
 const index = vm.runInContext("tutorialsPage('')",context);
-for (const key of ['km','stoc','bon','incasare','storno','laptop']) assert.match(index, new RegExp('id=' + key));
+for (const key of ['km','stoc','bon','incasare','storno','laptop']) assert.match(index, new RegExp('/tutorials/' + key + '"'));
 const km = vm.runInContext("tutorialsPage('km')",context);
 assert.match(km, /nu există „X lei pe km”/);
-assert.match(km, /page=vehicles&amp;id=new&amp;type=Comodat|page=vehicles&id=new&type=Comodat/);
+assert.match(km, /\/vehicles\/new\?type=Comodat/);
 assert.match(km, /deductible=50/);
 assert.match(km, /Exemplu din viața reală/);
 const stock = vm.runInContext("explainer('inventory')",context);
 assert.match(stock, /Ce înseamnă asta\?/);
 assert.match(stock, /Intrare 50/);
-assert.match(stock, /id=stoc/);
+assert.match(stock, /\/stoc"/);
 assert.equal(vm.runInContext("explainer('nothing')",context), '');
 assert.match(vm.runInContext("list('inventory')",context), /class="explainer"/);
 console.log('Tutorial tests passed.');

@@ -1,43 +1,11 @@
 'use strict';
+// Invoice lines: the description is free text; the catalog is an optional searchable select next to it.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function element() {
-    return {
-        value:'', hidden:false, attributes:{}, listeners:{},
-        addEventListener(type, handler) { this.listeners[type] = handler; },
-        setAttribute(name, value) { this.attributes[name] = value; },
-        removeAttribute(name) { delete this.attributes[name]; },
-        dispatchEvent() {},
-    };
-}
-
-const search = element();
-const value = element();
-const toggle = element();
-const popup = element();
-const empty = element();
-const list = element();
-list.id = 'results';
-list.children = [];
-Object.defineProperty(list, 'innerHTML', {
-    set(html) {
-        this.children = [...html.matchAll(/<li role="option" id="([^"]+)"/g)].map(match => ({
-            id:match[1], classList:{add() {}, remove() {}}, scrollIntoView() {},
-        }));
-    },
-});
-const elements = {'[role=combobox]':search, '[type=hidden]':value, '.country-toggle':toggle,
-    '.country-popup':popup, '[role=listbox]':list, '.country-empty':empty};
-const picker = {
-    dataset:{lookup:'products'}, isConnected:true,
-    querySelector(selector) { return elements[selector]; },
-    hasAttribute(name) { return name === 'data-free-text'; },
-    addEventListener() {},
-};
 const context = vm.createContext({
     document: {
         body:{dataset:{state:'login',local:'true'}},
@@ -49,41 +17,33 @@ const context = vm.createContext({
         },
     },
     window:{addEventListener() {}}, URLSearchParams, setTimeout, clearTimeout,
-    CustomEvent:class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
-    picker,
 });
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../public_html/assets/app.js'),'utf8'),context);
-vm.runInContext("api = async (_action, _payload, params) => ({options: params.q === 'unmatched' ? [] : [{id:'1',label:'Catalog item'}]}); bindLookup(picker)",context);
+vm.runInContext(`data = {rows:[
+    {id:'p1', kind:'products', title:'Mentenanță site', title_en:'Website maintenance', unit:'lună', price:'300'},
+    {id:'p2', kind:'products', title:'Audit', unit:'buc', price:'900'},
+    {id:'c1', kind:'clients', title:'Zeta SRL', taxid:'RO1'}, {id:'c2', kind:'clients', title:'Alfa SRL', taxid:'RO2'},
+    {id:'s1', kind:'series', title:'WEB'}, {id:'i1', kind:'invoices', series:'OLD', title:'OLD-1'}],
+    countries:[{id:'DE', label:'Germania'}, {id:'RO', label:'România'}]}`,context);
 
-function key(key) {
-    search.listeners.keydown({key, preventDefault() {}});
-}
-async function type(text) {
-    search.value = text;
-    search.listeners.input();
-    await new Promise(resolve => setTimeout(resolve,220));
-}
+const typed = vm.runInContext(`linePicker({title:'Ceva scris de mână'})`,context);
+assert.match(typed,/<input name="title" value="Ceva scris de mână"/);
+assert.match(typed,/<select data-kind="products" data-product>/);
+assert.match(typed,/<option value="p1">Mentenanță site · Website maintenance<\/option>/);
+assert.doesNotMatch(typed,/selected/);
 
-(async () => {
-    await type('Catalog');
-    key('Enter');
-    assert.equal(search.value,'Catalog');
-    assert.equal(value.value,'');
-    assert.equal(popup.hidden,true);
+const known = vm.runInContext(`linePicker({title:'mentenanta site'})`,context);
+assert.match(known,/<option value="p1" selected>/, 'a line with a catalog name shows the catalog entry');
 
-    await type('Catalog');
-    key('ArrowDown');
-    key('Enter');
-    assert.equal(search.value,'Catalog item');
-    assert.equal(value.value,'1');
+const clients = vm.runInContext(`searchPicker('client','Client','clients','c9','Client șters')`,context);
+assert.match(clients,/name="client"/);
+assert.ok(clients.indexOf('Alfa SRL') < clients.indexOf('Zeta SRL'), 'clients are sorted by name');
+assert.match(clients,/<option value="c9" selected>Client șters<\/option>/, 'a missing value is kept');
 
-    await type('unmatched');
-    assert.equal(empty.textContent,'Poți folosi descrierea scrisă pe factură.');
-    key('Enter');
-    assert.equal(search.value,'unmatched');
-    assert.equal(value.value,'');
-    console.log('Invoice description tests passed.');
-})().catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-});
+const countries = vm.runInContext(`searchPicker('country','Țară','countries','DE')`,context);
+assert.ok(countries.indexOf('România') < countries.indexOf('Germania'), 'România comes first');
+assert.match(countries,/<option value="DE" selected>Germania<\/option>/);
+
+const series = vm.runInContext(`pickerOptions('series').map(option => option.id).join(',')`,context);
+assert.equal(series,'WEB,PFA,OLD');
+console.log('Invoice description tests passed.');

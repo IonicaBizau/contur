@@ -1,0 +1,92 @@
+<?php
+declare(strict_types=1);
+// Time tracking: projects, the timer, manual entries, the share token and exactly what the client's report contains.
+
+require dirname(__DIR__) . '/src/bootstrap.php';
+foreach (['catalog', 'service', 'efactura', 'notify', 'time'] as $file) require ROOT . "/src/$file.php";
+
+$fail = static function (string $message): never { fwrite(STDERR, $message . "\n"); exit(1); };
+$refused = static function (callable $work, string $message) use ($fail): void { try { $work(); } catch (DomainException) { return; } $fail($message); };
+$db = db(['dsn' => 'sqlite::memory:']);
+schema($db);
+query($db, 'INSERT INTO settings VALUES (?, ?)', ['profile', json(['name' => 'Popescu PFA', 'taxid' => '99887766', 'notification_email' => 'privat@exemplu.ro'])]);
+$now = strtotime('2026-12-16 10:00:00');
+$act = static fn(string $action, array $input = [], int $after = 0): array => timeAction($db, $action, $input, $now + $after);
+
+// Durations.
+foreach (['1:30' => 90, '1.5' => 90, '1,25' => 75, '2h' => 120, '45m' => 45, '1h 30m' => 90, '0:05' => 5, '24:00' => 1440] as $text => $minutes) {
+    if (timeDuration((string) $text) !== $minutes) $fail("Durata $text: " . timeDuration((string) $text));
+}
+foreach (['', '0', 'abc', '1:75', '-1', '25', '24:01'] as $bad) $refused(static fn() => timeDuration($bad), "Durată acceptată: $bad");
+
+// Projects.
+$client = saveStandard($db, 'clients', ['title' => 'Kunde GmbH', 'country' => 'DE', 'taxid' => 'DE555'], null);
+$other = saveStandard($db, 'clients', ['title' => 'Alt Client SRL'], null);
+$refused(static fn() => $act('time-project', ['title' => '']), 'Proiect fără nume.');
+$refused(static fn() => $act('time-project', ['title' => 'X', 'rate' => '-5']), 'Tarif negativ.');
+$refused(static fn() => $act('time-project', ['title' => 'X', 'language' => 'Franceză']), 'Limbă necunoscută.');
+$base = ['title' => 'Magazin', 'client' => $client['id'], 'rate' => '45,50', 'currency' => 'eur', 'budget' => '10', 'language' => 'Engleză'];
+$project = $act('time-project', $base)['record'];
+$second = $act('time-project', ['title' => 'Proiect secret', 'client' => $client['id']])['record'];
+if ($project['rate'] !== '45.50' || $project['currency'] !== 'EUR' || $project['share'] !== '') $fail('Proiect: ' . json_encode($project));
+
+// Timer: one at a time, rounded to whole minutes, description editable while it runs.
+$first = $act('time-start', ['project' => $project['id'], 'title' => 'Design'])['record'];
+$act('time-note', ['id' => $first['id'], 'title' => 'Design coș']);
+$next = $act('time-start', ['project' => $second['id'], 'title' => 'ASCUNS'], 3620)['record'];
+$stopped = record($db, $first['id']);
+if ($stopped['running'] || $stopped['minutes'] !== 60 || $stopped['title'] !== 'Design coș') $fail('Al doilea cronometru îl oprește pe primul: ' . json_encode($stopped));
+if ($act('time-stop', ['id' => $next['id']], 3625)['record']['minutes'] !== 1) $fail('Minimum un minut.');
+$refused(static fn() => $act('time-stop', ['id' => $next['id']]), 'Oprit de două ori.');
+$refused(static fn() => $act('time-save', ['project' => $project['id'], 'date' => '2026-12-17', 'duration' => '1:00']), 'Dată în viitor.');
+$refused(static fn() => $act('time-save', ['project' => $client['id'], 'date' => '2026-12-15', 'duration' => '1:00']), 'Client în loc de proiect.');
+$entry = $act('time-save', ['project' => $project['id'], 'date' => '2026-12-15', 'duration' => '1:30', 'title' => 'Discuție'])['record'];
+$refused(static fn() => $act('time-save', ['id' => $entry['id'], 'revision' => 9, 'project' => $project['id'], 'date' => '2026-12-15', 'duration' => '2:00']), 'Revizie veche.');
+
+// Invoices: states, only this client, drafts hidden.
+$invoice = static fn(string $title, string $total, array $extra = []): array => writeRecord($db, 'invoices', $extra + ['status' => 'Emisă', 'title' => $title, 'number' => 1, 'client' => $client['id'],
+    'date' => '2026-11-01', 'due' => '2026-12-30', 'currency' => 'EUR', 'total' => $total, 'correction' => '', 'notes' => 'NOTA', 'iban' => 'IBAN1',
+    'lines' => [['title' => 'Servicii', 'title_en' => 'Services', 'quantity' => '1.0000', 'unit' => 'buc', 'price' => $total, 'total' => $total]]]);
+$pay = static fn(array $row, string $amount) => saveStandard($db, 'transactions', ['title' => 'x', 'date' => '2026-11-02', 'type' => 'Încasare', 'amount' => $amount, 'currency' => 'EUR', 'rate' => '5', 'method' => 'Bancă', 'invoice' => $row['id']], null);
+$pay($invoice('A-1', '100.00'), '100');
+$pay($invoice('A-2', '100.00'), '40');
+$invoice('A-3', '100.00');
+$invoice('A-4', '100.00', ['due' => '2026-12-01']);
+$invoice('A-5', '100.00');
+$invoice('A-6', '-100.00', ['correction' => 'A-5']);
+$invoice('CIORNĂ', '100.00', ['status' => 'Ciornă']);
+$invoice('B-1', '100.00', ['client' => $other['id']]);
+
+// Sharing.
+if (sharedProject($db, '') !== null || sharedProject($db, str_repeat('0', 40)) !== null) $fail('Token greșit acceptat.');
+$shared = $act('time-share', ['id' => $project['id'], 'mode' => 'on'])['record'];
+if (!preg_match('/^[a-f0-9]{40}$/D', $shared['share']) || sharedProject($db, $shared['share'])['id'] !== $project['id']) $fail('Tokenul nu deschide proiectul.');
+if ($act('time-share', ['id' => $project['id'], 'mode' => 'on'])['record']['share'] !== $shared['share']) $fail('Linkul existent trebuie păstrat.');
+
+$report = timeReport($db, record($db, $project['id']), $now + 7200);
+if (array_column($report['entries'], 'minutes') !== [60, 90] || $report['client'] !== 'Kunde GmbH' || $report['language'] !== 'en') $fail('Raport: ' . json_encode($report));
+if ($report['rate'] !== '' || $report['budget'] !== '' || $report['invoices'] !== []) $fail('Tariful, bugetul și facturile sunt ascunse implicit.');
+$saved = $act('time-project', ['id' => $project['id'], 'revision' => $shared['revision'], 'show_invoices' => '1', 'show_amounts' => '1', 'show_budget' => '1'] + $base)['record'];
+if ($saved['share'] !== $shared['share']) $fail('Modificarea proiectului păstrează linkul.');
+$report = timeReport($db, $saved, $now + 7200);
+$states = array_column($report['invoices'], 'status', 'title');
+ksort($states);
+if ($states !== ['A-1' => 'paid', 'A-2' => 'partial', 'A-3' => 'due', 'A-4' => 'overdue', 'A-5' => 'cancelled', 'A-6' => 'credit']) $fail('Stări facturi: ' . json_encode($states));
+if (array_column($report['invoices'], 'left', 'title')['A-2'] !== '60.00' || $report['invoices'][0]['lines'][0]['title'] !== 'Services') $fail('Detalii factură.');
+if (timeReport($db, $saved, $now, 'ro')['language'] !== 'en' || $report['language_switch']) $fail('Fără buton, limba este fixă.');
+$saved['language_switch'] = '1';
+$romanian = timeReport($db, $saved, $now, 'ro');
+if ($romanian['language'] !== 'ro' || $romanian['invoices'][0]['lines'][0]['title'] !== 'Servicii' || timeReport($db, $saved, $now, 'xx')['language'] !== 'en') $fail('Schimbarea limbii.');
+if ($report['rate'] !== '45.50' || $report['budget'] !== '10') $fail('Tarif și buget vizibile.');
+foreach (['ASCUNS', 'Proiect secret', 'NOTA', 'IBAN1', 'DE555', '99887766', 'privat@', 'Alt Client', 'CIORN', $project['id'], $client['id']] as $private) {
+    if (str_contains(json($report), $private)) $fail("Raportul conține date private: $private");
+}
+
+// Replacing and closing the link; deleting the project deletes its entries only.
+$renewed = $act('time-share', ['id' => $project['id'], 'mode' => 'renew'])['record'];
+if (sharedProject($db, $shared['share']) !== null || sharedProject($db, $renewed['share']) === null) $fail('Linkul vechi trebuie să se închidă.');
+$closed = $act('time-share', ['id' => $project['id'], 'mode' => 'off'])['record'];
+if (sharedProject($db, $renewed['share']) !== null) $fail('Linkul oprit este încă deschis.');
+$act('time-project-delete', ['id' => $project['id'], 'revision' => $closed['revision']]);
+if (count(records($db, 'time')) !== 1 || count(records($db, 'projects')) !== 1) $fail('Ștergerea proiectului.');
+echo "Time tracking tests passed.\n";

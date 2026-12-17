@@ -7,3 +7,5 @@
 
 # macOS
 .DS_Store
+.ftpsync.json
+.ftpsync-state.json

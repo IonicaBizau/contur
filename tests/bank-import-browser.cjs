@@ -48,7 +48,7 @@ const out = [];
 const check = (name, ok, detail = '') => out.push((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' ' + detail));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 (async () => {
-  history.replaceState(null, '', '?page=transactions&id=import');
+  history.replaceState(null, '', '/transactions/import');
   for (let i = 0; i < 50 && !document.getElementById('csv'); i++) { await wait(20); if (typeof render === 'function' && typeof data !== 'undefined' && data) render(); }
   const input = document.getElementById('csv');
   check('import page rendered', Boolean(input));
@@ -81,14 +81,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 })().catch(error => { document.getElementById('out').textContent = 'FAIL exception ' + error.message + '\\nDONE'; });
 </script></body></html>`;
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-'));
-const file = path.join(dir, 'import.html');
-fs.writeFileSync(file, page);
-let dom;
-try { dom = execFileSync(chrome, ['--headless', '--disable-gpu', '--virtual-time-budget=15000', '--dump-dom', 'file://' + file], {encoding:'utf8', stdio:['ignore','pipe','ignore'], maxBuffer: 64 * 1024 * 1024}); }
-catch (error) { dom = String(error.stdout || ''); }   // Chrome sometimes exits non-zero after printing the page
-fs.rmSync(dir, {recursive:true, force:true});
+(async () => {
+const dom = await require('./support/browser.cjs')(chrome, page, 15000);
 const result = (dom.match(/<pre id="out">([\s\S]*?)<\/pre>/) || [])[1] || 'FAIL no output';
 const failures = result.split('\n').filter(line => line.startsWith('FAIL'));
 if (!result.includes('DONE') || failures.length) { console.error(result); process.exit(1); }
 console.log('Bank import browser test passed (' + result.split('\n').filter(line => line.startsWith('PASS')).length + ' checks).');
+})();

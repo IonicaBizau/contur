@@ -18,6 +18,8 @@
 - [Notificări și backup](#notificări-și-backup)
 - [Structura proiectului](#structura-proiectului)
 - [Teste](#teste)
+- [Adresele paginilor](#adresele-paginilor)
+- [Versiune și teme](#versiune-și-teme)
 - [Contribuții](#contribuții)
 - [Licență](#licență)
 
@@ -42,8 +44,11 @@ Capturile folosesc date fictive.
 - **Încasări și plăți:** import extras bancar CSV (Revolut, BT, ING, BCR și altele), potrivire automată cu facturile emise și cu achizițiile neplătite, curs BNR pe ziua încasării, categorii de cheltuieli cu procent deductibil recomandat, bonuri fiscale cu poză și plată într-un singur pas.
 - **TVA intracomunitar:** D390 (servicii prestate și achiziționate în UE) și D301 (taxare inversă), cu export CSV; mențiunea „Taxare inversă” pe facturi.
 - **Raportare:** raport anual, mijloace fixe cu amortizare liniară, estimare D212, **pachet ZIP pentru contabil** (facturi, registre CSV, XML-uri, documente).
+- **Timp lucrat:** proiecte pe clienți, cronometru sau intervale manuale, tarif și buget de ore, plus un **link unic cu raport live** pentru client: orele lucrate și istoricul facturilor.
+- **Asistent AI:** cu o cheie Claude sau OpenAI, caută pe internet proiecte, licitații, joburi și clienți potriviți activității și locației tale, îți trimite e-mail imediat, zilnic sau săptămânal și te ajută să le contactezi (manual sau automat, cu limite).
 - **Automatizări:** facturi recurente lunare (ca ciorne), trimiterea facturilor și a reminderelor pe e-mail, alerte pe e-mail (și prin MailerSend) pentru facturile primite în e-Factura și ce ai de făcut, rezumat lunar, calendar cu termene fiscale.
 - **Altele:** documente și modele (contracte, procese-verbale), vehicule și foi de parcurs, stoc, angajați și salarizare, ghiduri ANAF (formularul 150, D700, D112), căutare globală (⌘K / Ctrl K).
+- **Aspect:** șapte teme de culori pastel, din Setări → Aspect; versiunea instalată apare în subsolul fiecărei pagini.
 - **Securitate:** autentificare cu parolă și opțional în doi pași (TOTP), protecție CSRF, limitarea încercărilor de autentificare, cod privat în afara rădăcinii web, backup criptat.
 
 ## Cerințe
@@ -53,7 +58,7 @@ Capturile folosesc date fictive.
 - MySQL / MariaDB sau SQLite;
 - HTTPS pentru instalarea publică și pentru e-Factura.
 
-Nu sunt necesare Composer, Node.js sau un pas de build: aplicația este PHP simplu și un singur fișier JavaScript.
+Nu sunt necesare Composer, Node.js sau un pas de build: aplicația este PHP simplu și JavaScript fără biblioteci.
 
 ## Pornire locală
 
@@ -187,6 +192,28 @@ Pe o factură emisă, **✉ Trimite pe e-mail** trimite factura clientului cu me
 
 În **Setări → Logo pe factură** alegi ce apare în colțul din stânga sus al facturii: inițiala denumirii (implicit), imaginea ta sau nimic. Imaginea (PNG, JPG, WebP sau SVG) se micșorează automat în browser la cel mult 600 × 200 px și se salvează în baza de date (maximum 60 KB, ca să încapă și în MySQL). „Fără logo” păstrează imaginea pentru mai târziu; „Șterge imaginea” o elimină. Logoul se aplică tuturor facturilor afișate, inclusiv celor emise.
 
+### Documente și exemplarul semnat
+
+**Documente** generează, în format A4 cu antetul și logoul tău: comodat auto, predare-primire auto, declarație de folosire a mașinii, contract de servicii, anexă cu livrabile, proces-verbal de recepție, ofertă, confirmare de comandă (cele pentru clienți și în engleză), contract individual de muncă după modelul-cadru din Ordinul 2171/2022 și fișa postului.
+
+1. Alege modelul din **Documente** sau din pagina unui vehicul, client ori angajat. Datele cunoscute se completează singure; CNP-ul și actul de identitate se scriu o singură dată și sunt propuse la următorul document pentru aceeași persoană.
+2. Verifică previzualizarea. Locurile de completat sunt marcate cu galben și devin linii pe hârtie. Din „Editează textul documentului” poți schimba orice.
+3. **Salvează și descarcă PDF** deschide fereastra de tipărire: alege „Salvează ca PDF”.
+4. După semnare, încarcă scanarea, pozele sau PDF-ul semnat la **Exemplarul semnat**. Documentul apare ca „Semnat” în listă.
+
+Modelele sunt un punct de pornire, nu consultanță juridică: verifică-le cu un specialist înainte de semnare.
+
+### Timp lucrat și raportul pentru client
+
+În **Timp lucrat** creezi un proiect (client, tarif pe oră, buget de ore) și pornești cronometrul; merge un singur cronometru odată și se vede în bara de sus pe orice pagină. Poți adăuga și intervale manuale: `1:30`, `1.5` (ore) sau `45m`. Duratele se rotunjesc la minut.
+
+Pe pagina proiectului, **🔗 Creează linkul** generează o adresă unică (`/report/…`) pe care o trimiți clientului. Raportul se deschide fără cont, în limba aleasă la proiect (română sau engleză; opțional, cu un buton EN / RO pentru vizitator), și se actualizează singur la 15 secunde:
+
+- la ce lucrezi acum, totalurile, graficul orelor pe zi și intervalele cu descrieri, filtrate pe lună;
+- **colaborarea voastră**: de când lucrați împreună, cât s-a facturat, cât s-a plătit și toate facturile emise către acel client (din toate proiectele), cu poziții și starea plății.
+
+Din „Modifică proiectul” alegi dacă apar istoricul facturilor, tariful cu valoarea orelor și bugetul. Ciornele, mențiunile, IBAN-ul, datele fiscale și celelalte proiecte nu apar niciodată. Oricine are linkul poate vedea raportul; îl poți înlocui sau opri oricând, iar cel vechi nu mai funcționează.
+
 ### Fișa clientului și lista de facturi
 
 Pagina unui client arată istoricul: facturat pe monedă în anul curent, cât mai e de încasat, facturile restante, în câte zile plătește în medie după scadență, dacă are facturare lunară automată și ultimele facturi, plus „＋ Factură pentru client” (pornește de la ultima lui factură). Lista de facturi are filtru pe an și totaluri pe monedă, cu echivalentul în lei și suma de încasat.
@@ -277,6 +304,18 @@ Fiecare alertă se trimite o singură dată; alertele apărute în aceeași rula
 
 **MailerSend.** În Setări → Notificări pe e-mail poți salva un token API MailerSend (MailerSend → Integrations → API tokens, cu drept de trimitere e-mail). Expeditorul din Setări trebuie să fie pe un domeniu verificat în MailerSend → Domains. Butonul „Trimite un e-mail de test” verifică configurarea. Fără token, notificările pleacă prin PHP `mail()`. Facturile trimise clienților folosesc în continuare `mail()`, pentru că MailerSend nu acceptă atașamente HTML. Dacă trimiterea eșuează, eroarea apare în Setări și alertele se trimit la următoarea rulare.
 
+### Asistent AI pentru oportunități
+
+În **Asistent AI** (meniul Activitate) poți adăuga o cheie API **Claude** (de la [platform.claude.com](https://platform.claude.com/settings/keys)) sau **OpenAI** (de la [platform.openai.com](https://platform.openai.com/api-keys)). Plata se face direct la furnizor, după utilizare. Asistentul:
+
+- citește un rezumat al activității tale: serviciile facturate și ponderea lor, țările clienților, catalogul și descrierea scrisă de tine. Numele, CUI-urile și adresele clienților nu pleacă de pe server;
+- caută pe internet (căutarea web a furnizorului, localizată pe orașul și țara ta) proiecte, licitații, joburi, granturi, evenimente și clienți potențiali, în sursele alese de tine și în altele relevante;
+- păstrează doar oportunitățile cu pagini pe care le-a văzut în rezultatele căutării, fără termene expirate, fără duplicate și fără firmele excluse;
+- îți trimite e-mail cu cele de la un scor ales în sus: **imediat** (caută la câteva ore), **zilnic** sau **săptămânal**, din aceeași sarcină programată `src/cron.php`. Butonul „Caută acum” rulează o căutare pe loc;
+- propune pentru fiecare un mesaj de prezentare pe care îl poți edita și trimite din aplicație. Opțional, poate **contacta automat** oportunitățile foarte potrivite care au o adresă de e-mail publică: cel mult un număr ales pe zi, niciodată de două ori aceleiași adrese sau firme, cu semnătura ta, o opțiune de dezabonare și răspunsurile direcționate către adresa ta de notificări.
+
+Cu Claude, o căutare web costă 0,01 USD (10 USD la 1.000), plus tokenii modelului. Pagina afișează căutările și tokenii folosiți la ultima rulare. Verifică fiecare anunț la sursă înainte să aplici și respectă GDPR când scrii firmelor.
+
 ### Backup criptat
 
 Cu extensia PHP sodium, rulează `php src/backup.php export copie.contur` și introdu o parolă de cel puțin 16 caractere pe stdin. Pentru a ascunde tastarea parolei într-un terminal Bash, folosește `read -r -s contur_pass; printf '%s\n' "$contur_pass" | php src/backup.php export copie.contur; unset contur_pass`. Documentele și baza sunt incluse. Configurația de conectare la baza de date rămâne specifică instalării.
@@ -286,9 +325,11 @@ Pentru restaurare, instalează aplicația într-o bază și într-un director de
 ## Structura proiectului
 
 ```
-public_html/        rădăcina web: index.php, .htaccess, assets/app.js, assets/app.css
+public_html/        rădăcina web: index.php, .htaccess, assets/app.js, assets/app.css, assets/documents.js (modele de documente),
+                    assets/report.js, assets/report.css (raportul pentru client), favicon.ico, assets/icon.svg, assets/icon-180.png
 src/                codul privat: web.php (rute și API), service.php (logica), efactura.php,
-                    catalog.php (module și ghiduri), backup.php, cron.php, bootstrap.php
+                    notify.php (e-mailuri), scout.php (asistentul AI), time.php (timp lucrat, raportul clientului), catalog.php (module și ghiduri),
+                    backup.php, cron.php, bootstrap.php
 tests/              teste PHP și Node (fără dependențe externe)
 docs/screenshots/   capturile din acest README
 var/                datele locale (creat automat, nu se publică)
@@ -330,6 +371,8 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `php tests/recurring.php` |
 | `node tests/search.cjs` |
 | `node tests/select-browser.cjs` |
+| `php tests/time.php` |
+| `node tests/documents.cjs` |
 | `node tests/tutorials.cjs` |
 | `node tests/vat-report.cjs` |
 
@@ -341,6 +384,16 @@ for t in tests/*.cjs; do node "$t" || echo "EȘUAT: $t"; done
 ```
 
 `tests/http-e2e.cjs` pornește un server PHP real pe o bază temporară, instalează aplicația, se autentifică și verifică principalele operații prin HTTP, inclusiv protecția CSRF. `tests/pages-browser.cjs` deschide toate paginile aplicației în Chrome și verifică să nu apară erori.
+
+## Adresele paginilor
+
+Fiecare pagină are o adresă proprie: `/invoices`, `/invoices/new`, `/clients/<id>`, `/vat/2026-11`; filtrele și câmpurile precompletate rămân după `?`. Regula din `public_html/.htaccess` trimite aceste adrese la `index.php`, deci fișierul (ascuns în unele programe FTP) trebuie încărcat; serverul PHP local nu are nevoie de el. Aplicația merge și într-un subdirector. Linkurile vechi (`?page=…`, `?report=…`) funcționează în continuare, iar API-ul și callback-ul ANAF rămân la `?api=…`.
+
+## Versiune și teme
+
+Versiunea din subsol este `APP_VERSION` din `src/catalog.php`; mărește-o la fiecare lansare. Data de lângă ea este a celui mai nou fișier din `src/` și `assets/`.
+
+O temă nouă înseamnă un rând în `THEMES` (`src/catalog.php`) și un bloc `[data-theme=…]` în `app.css`.
 
 ## Contribuții
 

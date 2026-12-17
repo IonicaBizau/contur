@@ -44,13 +44,15 @@ $names = [];
 for ($index = 0; $index < $zip->numFiles; $index++) $names[] = $zip->getNameIndex($index);
 sort($names);
 $expected = ['CITESTE-MA.txt', 'achizitii.csv', 'documente/transactions/2026-11-20 Încasare-WEB-2-bon (2).pdf', 'documente/transactions/2026-11-20 Încasare-WEB-2-bon.pdf',
-    'efactura/WEB-2.xml', 'efactura/WEB-3.xml', 'facturi-emise.csv', 'incasari-plati.csv', 'mijloace-fixe.csv'];
+    'efactura/WEB-2.xml', 'efactura/WEB-3.xml', 'facturi-emise.csv', 'incasari-plati.csv', 'mijloace-fixe.csv', 'registru-incasari-plati.csv'];
 if ($names !== $expected) $fail('Fișiere: ' . json_encode($names, JSON_UNESCAPED_UNICODE));
 $invoices = $zip->getFromName('facturi-emise.csv');
 if (!str_contains($invoices, "WEB-2;2026-11-10") || str_contains($invoices, 'WEB-1;')) $fail('Doar facturile din noiembrie.');
 if (!str_contains($invoices, ';-250.00;') || str_contains($invoices, "'-250")) $fail('Sumele negative (storno) rămân numere: ' . $invoices);
 if (!str_contains($invoices, "'=HYPERLINK")) $fail('Formulele din CSV trebuie neutralizate.');
 if (!str_contains($zip->getFromName('incasari-plati.csv'), ';WEB-2')) $fail('Încasarea trebuie legată de factură.');
+if (!str_contains($zip->getFromName('registru-incasari-plati.csv'), '1;2026-11-20;;"Încasare WEB-2";;1000.00;;')) $fail('Registrul: ' . $zip->getFromName('registru-incasari-plati.csv'));
+if (str_contains($zip->getFromName('CITESTE-MA.txt'), 'LA SFÂRȘITUL ANULUI')) $fail('Lista de tipărit doar în pachetul anual.');
 if (!str_contains($zip->getFromName('mijloace-fixe.csv'), 'Laptop;2026-03-15;6000.00;36;1500.03')) $fail('Amortizarea anului: ' . $zip->getFromName('mijloace-fixe.csv'));
 if ($zip->getFromName('documente/transactions/2026-11-20 Încasare-WEB-2-bon.pdf') !== '%PDF-1.4 bon') $fail('Documentul atașat.');
 if ($zip->getFromName('documente/transactions/2026-11-20 Încasare-WEB-2-bon (2).pdf') !== '%PDF-1.4 al doilea') $fail('Al doilea document cu același nume.');
@@ -58,6 +60,9 @@ if (!str_contains($zip->getFromName('efactura/WEB-2.xml'), '<cbc:ID>WEB-2</cbc:I
 $zip->close();
 $year = accountantExport($db, '2026', $zipPath);
 if ($year['invoices'] !== 3) $fail('Anul conține toate facturile.');
+$zip->open($zipPath);
+if (!str_contains($zip->getFromName('CITESTE-MA.txt'), 'Registrul-inventar la 31.12.2026')) $fail('Pachetul anual spune ce se tipărește.');
+$zip->close();
 try { accountantExport($db, '2026-1', $zipPath); $fail('Perioadă invalidă.'); } catch (DomainException) {}
 array_map('unlink', glob($storage . '/attachments/*'));
 rmdir($storage . '/attachments');

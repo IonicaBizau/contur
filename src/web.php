@@ -12,6 +12,8 @@ require ROOT . '/src/catalog.php';
 require ROOT . '/src/service.php';
 require ROOT . '/src/efactura.php';
 require ROOT . '/src/notify.php';
+require ROOT . '/src/scout.php';
+require ROOT . '/src/time.php';
 
 $local = PHP_SAPI === 'cli-server' && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
 $secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
@@ -19,15 +21,46 @@ if (!$secure && !$local) {
     http_response_code(403);
     exit('Deschide aplicația prin HTTPS.');
 }
+function securityHeaders(): void
+{
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: no-referrer');
+    header("Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    header('Cache-Control: no-store');
+}
+
+$path = requestPath();
+// Live report opened by a client: no session, no cookies, only the token in the link.
+if (preg_match('#^report/([^/]+)/?$#D', $path, $match)) {
+    $_GET['report'] = $match[1];
+}
+if (isset($_GET['report'])) {
+    securityHeaders();
+    serveTimeReport(is_string($_GET['report']) ? $_GET['report'] : '', ($_GET['format'] ?? '') === 'json', is_string($_GET['lang'] ?? '') ? $_GET['lang'] ?? '' : '');
+}
+if (!isset($_GET['api'])) {
+    // Old addresses (bookmarks, e-mails already sent): ?page=invoices&id=… → invoices/…
+    $page = $_GET['page'] ?? null;
+    if ($path === '' && is_string($page) && preg_match('/^[a-z]+$/D', $page)) {
+        $id = $_GET['id'] ?? '';
+        $query = http_build_query(array_diff_key($_GET, ['page' => 1, 'id' => 1]));
+        header('Location: ' . basePath() . ($page === 'home' ? '' : $page . (is_string($id) && $id !== '' ? '/' . rawurlencode($id) : '')) . ($query !== '' ? '?' . $query : ''), true, 302);
+        exit;
+    }
+    // Missing files (an old asset, robots.txt) are not pages.
+    if ($path !== '' && (str_starts_with($path, 'assets/') || !preg_match('#^[a-z]+(/[A-Za-z0-9_-]+)?/?$#D', $path))) {
+        securityHeaders();
+        http_response_code(404);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Pagina nu există.');
+    }
+}
 session_set_cookie_params(['secure' => $secure, 'httponly' => true, 'samesite' => 'Lax']);
 ini_set('session.use_strict_mode', '1');
 session_start();
 $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
-header('X-Content-Type-Options: nosniff');
-header('X-Frame-Options: DENY');
-header('Referrer-Policy: no-referrer');
-header("Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
-header('Cache-Control: no-store');
+securityHeaders();
 
 function respond(array $value, int $status = 200): never
 {
@@ -37,16 +70,38 @@ function respond(array $value, int $status = 200): never
     exit;
 }
 
-function shellPage(string $state): never
+function theme(PDO $db): string
 {
+    $theme = (string) setting($db, 'theme');
+    return isset(THEMES[$theme]) ? $theme : array_key_first(THEMES);
+}
+
+// Date of the newest application file, so the footer shows when the installed copy was last updated.
+function appUpdated(): string
+{
+    $files = array_merge(glob(ROOT . '/src/*.php') ?: [], glob(PUBLIC_DIR . '/assets/*') ?: []);
+    $times = array_filter(array_map(static fn(string $file): int => (int) @filemtime($file), $files));
+    return $times ? date('Y-m-d', max($times)) : '';
+}
+
+function shellPage(string $state, ?array $config): never
+{
+    // The theme is part of the page, so it does not flash green first. The page must load even if the database does not.
+    $theme = array_key_first(THEMES);
+    try {
+        $theme = $config === null ? $theme : theme(db($config));
+    } catch (Throwable) {
+    }
     $csrf = h($_SESSION['csrf']);
     $local = PHP_SAPI === 'cli-server' ? 'true' : 'false';
-    $version = (string) max((int) @filemtime(PUBLIC_DIR . '/assets/app.js'), (int) @filemtime(PUBLIC_DIR . '/assets/app.css'));
+    $base = h(basePath());
+    $icons = iconLinks();
+    $version = (string) max((int) @filemtime(PUBLIC_DIR . '/assets/app.js'), (int) @filemtime(PUBLIC_DIR . '/assets/documents.js'), (int) @filemtime(PUBLIC_DIR . '/assets/app.css'));
     echo <<<HTML
-    <!doctype html><html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta name="csrf" content="$csrf"><title>Contur · Evidență PFA</title>
-    <link rel="stylesheet" href="assets/app.css?v=$version"><script defer src="assets/app.js?v=$version"></script></head>
-    <body data-state="$state" data-local="$local"><div id="app"></div><noscript>Activează JavaScript pentru a folosi Contur.</noscript></body></html>
+    <!doctype html><html lang="ro" data-theme="$theme"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="csrf" content="$csrf"><title>Contur · Evidență PFA</title>$icons
+    <link rel="stylesheet" href="{$base}assets/app.css?v=$version"><script defer src="{$base}assets/documents.js?v=$version"></script><script defer src="{$base}assets/app.js?v=$version"></script></head>
+    <body data-state="$state" data-local="$local" data-base="$base"><div id="app"></div><noscript>Activează JavaScript pentru a folosi Contur.</noscript></body></html>
     HTML;
     exit;
 }
@@ -106,7 +161,7 @@ try {
     $config = connectionConfig();
     $state = $config === null ? 'setup' : (empty($_SESSION['authenticated']) ? 'login' : 'app');
     if (!$action) {
-        shellPage($state);
+        shellPage($state, $config);
     }
     $method = $_SERVER['REQUEST_METHOD'];
     $input = [];
@@ -267,14 +322,6 @@ try {
         session_destroy();
         respond(['ok' => true]);
     }
-    if ($action === 'lookup' && $method === 'GET') {
-        $kind = $_GET['kind'] ?? '';
-        $search = $_GET['q'] ?? '';
-        if (!is_string($kind) || !is_string($search) || mb_strlen($search) > 150) {
-            throw new DomainException('Introdu un termen de căutare valid.');
-        }
-        respond(['options' => lookupOptions($db, $kind, $search)]);
-    }
     if ($action === 'data' && $method === 'GET') {
         // Recurring drafts are created here too, so they appear even when the cron job is not set up.
         try { runRecurring($db); } catch (Throwable) {}
@@ -282,10 +329,33 @@ try {
         $rows = records($db);
         respond(['rows' => $rows, 'modules' => MODULES, 'hiring' => HIRING, 'guides' => GUIDES,
             'profile' => json_decode(setting($db, 'profile') ?: '{}', true), 'summary' => summary($rows, date('Y')),
-            'today' => date('Y-m-d'), 'calendar' => calendarItems($rows), 'twoFactor' => setting($db, 'totp') !== null, 'lastCron' => setting($db, 'last_cron'),
+            'today' => date('Y-m-d'), 'now' => time(), 'calendar' => calendarItems($rows), 'twoFactor' => setting($db, 'totp') !== null, 'lastCron' => setting($db, 'last_cron'),
             'todoDone' => (object) (json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
             'efactura' => efPublic($db), 'efacturaMessages' => efMessages($db), 'logo' => logoSettings($db), 'recurring' => (object) recurringSettings($db),
-            'notify' => notifyPublic($db) + ['error' => setting($db, 'alert_error') ?? '']]);
+            'notify' => notifyPublic($db) + ['error' => setting($db, 'alert_error') ?? ''],
+            'scout' => scoutPublic($db), 'theme' => theme($db), 'themes' => THEMES, 'app' => ['version' => APP_VERSION, 'updated' => appUpdated()],
+            'countries' => json_decode(file_get_contents(ROOT . '/src/countries.json'), true, 512, JSON_THROW_ON_ERROR)]);
+    }
+    if (str_starts_with((string) $action, 'time-') && $method === 'POST') {
+        $db->beginTransaction();
+        $result = timeAction($db, $action, $input);
+        $db->commit();
+        respond($result);
+    }
+    if ($action === 'scout-settings' && $method === 'POST') {
+        respond(['scout' => saveScoutSettings($db, $input)]);
+    }
+    if ($action === 'scout-run' && $method === 'POST') {
+        set_time_limit(900);
+        $result = scoutRun($db, new DateTimeImmutable(), true);
+        respond(['result' => $result, 'scout' => scoutPublic($db)]);
+    }
+    if ($action === 'scout-status' && $method === 'POST') {
+        respond(['scout' => scoutUpdate($db, (string) ($input['id'] ?? ''), (string) ($input['status'] ?? ''))]);
+    }
+    if ($action === 'scout-contact' && $method === 'POST') {
+        scoutSend($db, scoutOpportunity($db, (string) ($input['id'] ?? '')), (string) ($input['subject'] ?? ''), (string) ($input['message'] ?? ''));
+        respond(['scout' => scoutPublic($db)]);
     }
     if ($action === 'mailersend' && $method === 'POST') {
         respond(['notify' => saveMailerSend($db, $input) + ['error' => setting($db, 'alert_error') ?? '']]);
@@ -293,7 +363,7 @@ try {
     if ($action === 'notify-test' && $method === 'POST') {
         $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
         $mail = emailTemplate('E-mail de test', 'Notificările Contur funcționează. Vei primi un e-mail când apare o factură nouă în e-Factura și când ai ceva de făcut.',
-            [['title' => 'Exemplu', 'items' => [['title' => 'Furnizor SRL · F-123', 'detail' => 'emisă 2026-12-01 · 119,00 RON', 'url' => '?page=efactura', 'action' => 'Adaugă la achiziții']]]],
+            [['title' => 'Exemplu', 'items' => [['title' => 'Furnizor SRL · F-123', 'detail' => 'emisă 2026-12-01 · 119,00 RON', 'url' => 'efactura', 'action' => 'Adaugă la achiziții']]]],
             (string) setting($db, 'app_url'));
         $via = sendOwnerEmail($db, $profile, ['to' => (string) ($profile['notification_email'] ?? ''), 'subject' => 'Contur - e-mail de test'] + $mail);
         respond(['via' => $via]);
@@ -356,7 +426,7 @@ try {
             efStore($db, $config);
             $result = 'error';
         }
-        header('Location: ./?' . http_build_query(['page' => 'efactura', 'oauth' => $result]), true, 302);
+        header('Location: ' . basePath() . 'efactura?' . http_build_query(['oauth' => $result]), true, 302);
         exit;
     }
     if ($action === 'efactura-sync' && $method === 'POST') {
@@ -569,6 +639,17 @@ try {
     if ($action === 'recurring' && $method === 'POST') {
         respond(['recurring' => (object) saveRecurring($db, $input)]);
     }
+    if ($action === 'theme' && $method === 'POST') {
+        $theme = is_string($input['theme'] ?? null) ? $input['theme'] : '';
+        if (!isset(THEMES[$theme])) {
+            throw new DomainException('Alege o temă din listă.');
+        }
+        $db->beginTransaction();
+        query($db, 'DELETE FROM settings WHERE name = ?', ['theme']);
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['theme', $theme]);
+        $db->commit();
+        respond(['theme' => $theme]);
+    }
     if ($action === 'logo' && $method === 'POST') {
         respond(['logo' => saveLogo($db, $input)]);
     }
@@ -653,7 +734,8 @@ try {
             }
             chmod($dir . '/' . $fileId, 0600);
             $values = array_diff_key($existing, array_flip(['id', 'kind', 'revision']));
-            $values['attachments'][] = ['id' => $fileId, 'name' => mb_substr(basename($file['name']), 0, 240), 'mime' => $mime];
+            $values['attachments'][] = ['id' => $fileId, 'name' => mb_substr(basename($file['name']), 0, 240), 'mime' => $mime]
+                + ($kind === 'documents' && !empty($input['signed']) ? ['signed' => true, 'added' => date('Y-m-d')] : []);
             $saved = writeRecord($db, $kind, $values, $existing);
         } elseif ($action === 'storno') {
             if (($existing['status'] ?? '') !== 'Emisă') {
@@ -734,20 +816,14 @@ try {
             throw new DomainException('Alege anul.');
         }
         $items = array_filter(records($db, 'transactions'), static fn(array $row): bool => str_starts_with($row['date'], $year . '-'));
-        usort($items, static fn(array $a, array $b): int => [$a['date'], $a['id']] <=> [$b['date'], $b['id']]);
         header('Content-Type: text/csv; charset=utf-8');
         header('Content-Disposition: attachment; filename="registru-incasari-plati-' . $year . '.csv"');
         $out = fopen('php://output', 'w');
         fwrite($out, "\xEF\xBB\xBF");
-        fputcsv($out, ['Nr.', 'Data', 'Document', 'Explicații', 'Încasări numerar', 'Încasări bancă', 'Plăți numerar', 'Plăți bancă'], ';', '"', '');
-        $index = 0;
-        foreach ($items as $item) {
-            $deposit = $item['type'] === 'Încasare';
-            $cash = $item['method'] === 'Numerar';
-            $safe = static fn(string $value): string => preg_match('/^\s*[=+\-@\t\r]/u', $value) ? "'" . $value : $value;
-            fputcsv($out, [++$index, $item['date'], $safe($item['reference']), $safe($item['title']),
-                $deposit && $cash ? $item['ron'] : '', $deposit && !$cash ? $item['ron'] : '',
-                !$deposit && $cash ? $item['ron'] : '', !$deposit && !$cash ? $item['ron'] : ''], ';', '"', '');
+        fputcsv($out, REGISTER_HEADER, ';', '"', '');
+        $safe = static fn($value): string => preg_match('/^\s*[=+\-@\t\r]/u', (string) $value) && !preg_match('/^-?\d+(\.\d+)?$/D', (string) $value) ? "'" . $value : (string) $value;
+        foreach (registerLines(array_values($items)) as $line) {
+            fputcsv($out, array_map($safe, $line), ';', '"', '');
         }
         exit;
     }

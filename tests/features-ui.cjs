@@ -72,7 +72,7 @@ assert.match(history, /Facturat EUR · 2026/);
 assert.match(history, /totul încasat/);
 assert.match(history, /plătește în medie cu 4 zile întârziere/, 'WEB-1 due 2026-03-29, paid 2026-04-02');
 assert.match(history, /＋ Factură pentru Kunde GmbH/);
-assert.match(history, /&amp;client=c1&amp;from=i1|&client=c1&from=i1/);
+assert.match(history, /\/invoices\/new\?client=c1&from=i1/);
 // IBAN suggested from the last invoice in the same currency
 assert.equal(run("ibanForCurrency('EUR')"), 'RO49AAAA1B31007593840000');
 assert.equal(run("ibanForCurrency('PLN')"), '');

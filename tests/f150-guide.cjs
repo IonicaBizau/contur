@@ -23,7 +23,7 @@ assert.match(guide, /12345678/);
 
 const list = vm.runInContext("guides('')",context);
 assert.match(list, /Pas inițial/);
-assert.match(list, /id=f150/);
+assert.match(list, /\/guides\/f150/);
 
 assert.match(vm.runInContext('gettingStarted()',context), /formularul 150 →/);
 vm.runInContext("data.rows.push({id:'f1',kind:'filings',type:'F150',status:'Depusă'})",context);

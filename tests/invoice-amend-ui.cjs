@@ -17,7 +17,7 @@ context.invoice = invoice;
 vm.runInContext("data = {profile:{name:'PFA',taxid:'1',address:'A'}, today:'2026-03-15', rows:[invoice]}",context);
 
 const view = vm.runInContext('invoiceView(data.rows[0])',context);
-assert.match(view, /href="\?page=invoices&amp;id=i1&amp;edit=1"|href="\?page=invoices&id=i1&edit=1"/);
+assert.match(view, /href="\/invoices\/i1\?edit=1"/);
 assert.match(view, /✎ Modifică factura/);
 
 // Without ?edit=1 the issued invoice is shown read-only.

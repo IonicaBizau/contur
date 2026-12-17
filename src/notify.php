@@ -44,7 +44,7 @@ function rememberAppUrl(PDO $db): void
         return;
     }
     $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-    $url = $scheme . '://' . $host . (strtok($_SERVER['REQUEST_URI'] ?? '/', '?') ?: '/');
+    $url = $scheme . '://' . $host . basePath();
     if (setting($db, 'app_url') !== $url) {
         query($db, 'DELETE FROM settings WHERE name = ?', ['app_url']);
         query($db, 'INSERT INTO settings VALUES (?, ?)', ['app_url', $url]);
@@ -95,7 +95,8 @@ function emailTemplate(string $heading, string $intro, array $groups, string $ap
 
 // ---------- Sending ----------
 
-// Sends one message to the owner. $message: to, subject, html, text, attachments ([filename, content]).
+// Sends one message. $message: to, subject, html, text, attachments ([filename, content]); optional from_name
+// (defaults to "Contur · <PFA>"), reply_to and tag (for messages to other people, such as outreach).
 // MailerSend when a token is saved (the sender must be on a domain verified there), otherwise PHP mail().
 function sendOwnerEmail(PDO $db, array $profile, array $message, ?callable $http = null): string
 {
@@ -105,10 +106,13 @@ function sendOwnerEmail(PDO $db, array $profile, array $message, ?callable $http
     }
     $subject = trim(preg_replace('/[\r\n]+/', ' ', (string) $message['subject']));
     $name = trim(preg_replace('/[\r\n]+/', ' ', (string) ($profile['name'] ?? ''))) ?: 'Contur';
+    $fromName = trim(preg_replace('/[\r\n]+/', ' ', (string) ($message['from_name'] ?? ''))) ?: 'Contur · ' . $name;
+    $replyTo = filter_var($message['reply_to'] ?? '', FILTER_VALIDATE_EMAIL) ? (string) $message['reply_to'] : '';
     $token = mailerSendToken($db);
     if ($token !== '') {
-        $payload = ['from' => ['email' => $from, 'name' => 'Contur · ' . $name], 'to' => [['email' => $message['to']]],
-            'subject' => $subject, 'html' => $message['html'], 'text' => $message['text'], 'tags' => ['contur-alert']];
+        $payload = ['from' => ['email' => $from, 'name' => $fromName], 'to' => [['email' => $message['to']]],
+            'subject' => $subject, 'html' => $message['html'], 'text' => $message['text'], 'tags' => [$message['tag'] ?? 'contur-alert']]
+            + ($replyTo !== '' ? ['reply_to' => ['email' => $replyTo]] : []);
         foreach ($message['attachments'] ?? [] as [$file, $content]) {
             $payload['attachments'][] = ['filename' => $file, 'content' => base64_encode($content), 'disposition' => 'attachment'];
         }
@@ -134,7 +138,8 @@ function sendOwnerEmail(PDO $db, array $profile, array $message, ?callable $http
             . 'Content-Disposition: attachment; filename="' . $file . "\"\r\n\r\n" . chunk_split(base64_encode($content));
     }
     $body .= '--' . $boundary . "--\r\n";
-    $headers = "MIME-Version: 1.0\r\nFrom: =?UTF-8?B?" . base64_encode('Contur · ' . $name) . '?= <' . $from . ">\r\nContent-Type: multipart/mixed; boundary=\"" . $boundary . "\"\r\nX-Mailer: Contur";
+    $headers = "MIME-Version: 1.0\r\nFrom: =?UTF-8?B?" . base64_encode($fromName) . '?= <' . $from . ">\r\n" . ($replyTo !== '' ? 'Reply-To: ' . $replyTo . "\r\n" : '')
+        . "Content-Type: multipart/mixed; boundary=\"" . $boundary . "\"\r\nX-Mailer: Contur";
     if (!mail($message['to'], '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $headers, '-f' . $from)) {
         throw new DomainException('Serverul nu a acceptat e-mailul.');
     }
@@ -161,7 +166,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
             'title' => ($sm['supplier'] ?? ('CIF ' . $message['cif'])) . (isset($sm['number']) ? ' · ' . $sm['number'] : ''),
             'detail' => implode(' · ', array_filter([isset($sm['date']) ? 'emisă ' . $sm['date'] : '', isset($sm['total']) ? $money($sm['total'], $sm['currency'] ?? '') : '',
                 isset($sm['due']) ? 'scadentă ' . $sm['due'] : ''])),
-            'url' => '?page=efactura', 'action' => 'Adaugă la achiziții'];
+            'url' => 'efactura', 'action' => 'Adaugă la achiziții'];
     }
 
     // Own invoices rejected by ANAF.
@@ -170,7 +175,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
             $alerts[] = ['key' => 'ef-rejected:' . $row['id'] . ':' . ($row['efactura']['checked_at'] ?? ''), 'group' => 'todo',
                 'title' => 'Factura ' . $row['title'] . ' a fost respinsă în e-Factura',
                 'detail' => mb_substr((string) ($row['efactura']['message'] ?? ''), 0, 300) ?: 'Corectează datele și transmite din nou.',
-                'url' => '?page=invoices&id=' . rawurlencode($row['id']), 'action' => 'Corectează factura'];
+                'url' => 'invoices/' . rawurlencode($row['id']), 'action' => 'Corectează factura'];
         }
     }
 
@@ -181,12 +186,12 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
             $alerts[] = ['key' => 'ef-reconnect:' . $ef['refresh_expires_at'] . ':' . ($left < 0 ? 'expired' : 'soon'), 'group' => 'todo',
                 'title' => $left < 0 ? 'Accesul la e-Factura a expirat' : 'Accesul la e-Factura expiră în ' . max($left, 0) . ' zile',
                 'detail' => 'Apasă „Reconectează” și autentifică-te cu certificatul digital, altfel facturile nu mai pot fi transmise sau descărcate.',
-                'url' => '?page=efactura', 'action' => 'Reconectează'];
+                'url' => 'efactura', 'action' => 'Reconectează'];
         }
     }
     if (($ef['last_error'] ?? '') !== '') {
         $alerts[] = ['key' => 'ef-error:' . $day, 'group' => 'todo', 'title' => 'Sincronizarea cu SPV nu a reușit',
-            'detail' => mb_substr((string) $ef['last_error'], 0, 300), 'url' => '?page=efactura', 'action' => 'Verifică e-Factura'];
+            'detail' => mb_substr((string) $ef['last_error'], 0, 300), 'url' => 'efactura', 'action' => 'Verifică e-Factura'];
     }
 
     // Mandatory deadlines: a week before, the day before and once overdue.
@@ -202,7 +207,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
         $alerts[] = ['key' => 'due:' . ($item['id'] ?? $item['title']) . ':' . $item['title'] . ':' . $item['date'] . ':' . $stage, 'group' => 'todo',
             'title' => $item['title'],
             'detail' => match ($stage) { 'overdue' => 'Termen depășit: ' . $item['date'], 'now' => ($days === 0 ? 'Termen azi: ' : 'Termen mâine: ') . $item['date'], default => 'Termen: ' . $item['date'] . ' (în ' . $days . ' zile)' },
-            'url' => isset($item['target_kind'], $item['id']) ? '?page=' . $item['target_kind'] . '&id=' . rawurlencode((string) $item['id']) : '?page=calendar',
+            'url' => isset($item['target_kind'], $item['id']) ? $item['target_kind'] . '/' . rawurlencode((string) $item['id']) : 'calendar',
             'action' => str_starts_with($item['title'], 'Transmite în e-Factura') ? 'Transmite factura' : 'Deschide'];
     }
 
@@ -220,7 +225,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
             $alerts[] = ['key' => 'unpaid:' . $row['id'] . ':' . $row['due'], 'group' => 'todo',
                 'title' => 'Factura ' . $row['title'] . ' nu a fost încasată',
                 'detail' => ($row['client_name'] ?? '') . ' · scadentă ' . $row['due'] . ' · rest ' . $money($left, (string) ($row['currency'] ?? '')),
-                'url' => '?page=invoices&id=' . rawurlencode($row['id']) . '&remind=1', 'action' => 'Trimite un reminder'];
+                'url' => 'invoices/' . rawurlencode($row['id']) . '?remind=1', 'action' => 'Trimite un reminder'];
         }
     }
 
@@ -229,7 +234,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
         if ($row['kind'] === 'invoices' && ($row['status'] ?? '') === 'Ciornă' && !empty($row['recurring_from'])) {
             $alerts[] = ['key' => 'draft:' . $row['id'], 'group' => 'todo', 'title' => 'Factură recurentă pregătită pentru ' . ($row['client_name'] ?? 'client'),
                 'detail' => 'Ciornă din ' . ($row['date'] ?? '') . ' · ' . $money($row['total'] ?? 0, (string) ($row['currency'] ?? '')) . '. Verific-o și emite-o.',
-                'url' => '?page=invoices&id=' . rawurlencode($row['id']), 'action' => 'Verifică și emite'];
+                'url' => 'invoices/' . rawurlencode($row['id']), 'action' => 'Verifică și emite'];
         }
     }
     return $alerts;

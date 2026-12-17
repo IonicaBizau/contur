@@ -6,7 +6,7 @@ function fieldValues(array $input, array $fields): array
     $values = [];
     foreach ($fields as $key => $label) {
         $value = $input[$key] ?? '';
-        if (!is_string($value) || mb_strlen($value) > 12000) {
+        if (!is_string($value) || mb_strlen($value) > ($key === 'body' ? 30000 : 12000)) {
             throw new DomainException('Un câmp depășește dimensiunea permisă.');
         }
         $value = trim($value);
@@ -128,6 +128,24 @@ function saveStandard(PDO $db, string $kind, array $input, ?array $existing): ar
         }
         $values['budget'] = bcadd(bcsub($values['gross'], $values['net'], 2), bcadd($values['cam'], $values['extra'], 2), 2);
         $values['total'] = bcadd($values['net'], $values['budget'], 2);
+    }
+    if ($kind === 'documents') {
+        // The answers given in the template's form, kept so the document can be generated again and reused for the next one.
+        $details = $input['details'] ?? $existing['details'] ?? [];
+        if (!is_array($details) || count($details) > 60) {
+            throw new DomainException('Datele documentului sunt invalide.');
+        }
+        foreach ($details as $key => $value) {
+            if (!preg_match('/^[a-z_]{1,30}$/D', (string) $key) || !is_string($value) || mb_strlen($value) > 3000) {
+                throw new DomainException('Un câmp al documentului depășește dimensiunea permisă.');
+            }
+        }
+        $values['details'] = $details ?: null;
+        $values['custom'] = (string) ($input['custom'] ?? $existing['custom'] ?? '') === '1' ? '1' : '0';
+        // The whole record has to fit in a MySQL TEXT column.
+        if (strlen(json($values)) > 58000) {
+            throw new DomainException('Documentul este prea lung. Scurtează textul.');
+        }
     }
     $saved = writeRecord($db, $kind, $values + ['attachments' => $existing['attachments'] ?? []]
         + (isset($existing['efactura_message']) ? ['efactura_message' => $existing['efactura_message']] : []), $existing);
@@ -599,59 +617,6 @@ function lookupText(string $value): string
     ]);
 }
 
-function lookupOptions(PDO $db, string $kind, string $search): array
-{
-    $term = lookupText($search);
-    $matches = static fn(string $label): bool => str_contains(lookupText($label), $term);
-    $options = [];
-    if ($kind === 'countries') {
-        $countries = json_decode(file_get_contents(__DIR__ . '/countries.json'), true, 512, JSON_THROW_ON_ERROR);
-        if ($term === '') {
-            $countries = array_merge([['id'=>'RO','label'=>'România']], array_values(array_filter($countries,
-                static fn(array $country): bool => $country['id'] !== 'RO')));
-        }
-        foreach ($countries as $country) {
-            if ($matches($country['label']) || strtolower($country['id']) === $term) {
-                $options[] = $country;
-            }
-        }
-        return array_slice($options, 0, $term === '' ? 250 : 30);
-    }
-    if ($kind === 'series') {
-        $configured = array_column(records($db, 'series'), 'title');
-        $existing = query($db, 'SELECT DISTINCT series FROM invoice_numbers ORDER BY series')->fetchAll(PDO::FETCH_COLUMN);
-        foreach (array_unique([...$configured, 'PFA', ...$existing]) as $code) {
-            if ($matches($code)) {
-                $options[] = ['id'=>$code, 'label'=>$code];
-            }
-        }
-        return array_slice($options, 0, 30);
-    }
-    if (!in_array($kind, ['clients','suppliers','employees','vehicles','invoices','products','purchases'], true)) {
-        throw new DomainException('Categoria de căutare nu este disponibilă.');
-    }
-    $rows = query($db, 'SELECT id, payload FROM records WHERE kind = ? ORDER BY updated_at DESC, id DESC', [$kind]);
-    while ($row = $rows->fetch()) {
-        $item = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR);
-        $label = $item['title'];
-        $detail = $kind === 'purchases' ? implode(' · ', array_filter([$item['reference'] ?? '', $item['date'] ?? '', ($item['amount'] ?? '') . ' ' . ($item['currency'] ?? '')]))
-            : ($item['taxid'] ?? $item['registration'] ?? ($kind === 'products' && ($item['title_en'] ?? '') !== '' ? $item['title_en'] : null) ?? $item['type'] ?? '');
-        if (!$matches($label) && !$matches($detail) && !$matches(substr($row['id'], 0, 6))) {
-            continue;
-        }
-        $option = ['id'=>$row['id'], 'label'=>$label, 'detail'=>$detail];
-        if ($kind === 'products') {
-            $option['product'] = ['title'=>$label, 'title_en'=>$item['title_en'] ?? '', 'description'=>$item['description'] ?? '',
-                'description_en'=>$item['description_en'] ?? '', 'unit'=>$item['unit'], 'unit_en'=>$item['unit_en'] ?? '', 'price'=>$item['price'], 'currency'=>$item['currency'] ?? ''];
-        }
-        $options[] = $option;
-        if (count($options) === 30) {
-            break;
-        }
-    }
-    return $options;
-}
-
 // Invoice logo: the PFA initial (default), an uploaded image, or nothing.
 // The browser resizes the image; it must fit in a MySQL TEXT column together with the JSON wrapper.
 const LOGO_MAX = 60000;
@@ -902,6 +867,24 @@ function parseVies(array $response, string $country): ?array
     ];
 }
 
+// ---------- Register of receipts and payments ----------
+// Rows in the official layout: cash and bank columns, one line per transaction, sorted by date.
+function registerLines(array $transactions): array
+{
+    usort($transactions, static fn(array $a, array $b): int => [$a['date'], $a['id']] <=> [$b['date'], $b['id']]);
+    $lines = [];
+    foreach ($transactions as $index => $item) {
+        $deposit = $item['type'] === 'Încasare';
+        $cash = ($item['method'] ?? '') === 'Numerar';
+        $value = (string) ($item['ron'] ?? '');
+        $lines[] = [$index + 1, $item['date'], (string) ($item['reference'] ?? ''), (string) ($item['title'] ?? ''),
+            $deposit && $cash ? $value : '', $deposit && !$cash ? $value : '', !$deposit && $cash ? $value : '', !$deposit && !$cash ? $value : ''];
+    }
+    return $lines;
+}
+
+const REGISTER_HEADER = ['Nr.', 'Data', 'Document', 'Explicații', 'Încasări numerar', 'Încasări bancă', 'Plăți numerar', 'Plăți bancă'];
+
 // ---------- Package for the accountant ----------
 // A ZIP with CSV registers, e-Factura XML files and attached documents for a month (YYYY-MM) or a year (YYYY).
 function accountantExport(PDO $db, string $period, string $zipPath): array
@@ -944,6 +927,7 @@ function accountantExport(PDO $db, string $period, string $zipPath): array
     $zip->addFromString('incasari-plati.csv', $csv(['Data', 'Tip', 'Explicație', 'Document', 'Sumă', 'Monedă', 'Curs', 'Lei', 'Mijloc', 'Categorie', 'Deductibil %', 'Factură'],
         array_map(static fn(array $row): array => [$row['date'], $row['type'], $row['title'], $row['reference'] ?? '', $row['amount'], $row['currency'], $row['rate'] ?? '',
             $row['ron'] ?? '', $row['method'] ?? '', $row['category'] ?? '', $row['deductible'] ?? '', isset($byId[$row['invoice'] ?? '']) ? $byId[$row['invoice']]['title'] : ''], $transactions)));
+    $zip->addFromString('registru-incasari-plati.csv', $csv(REGISTER_HEADER, registerLines($transactions)));
     $zip->addFromString('achizitii.csv', $csv(['Data', 'Furnizor', 'Țară', 'Cod TVA', 'Număr factură', 'Explicație', 'Sumă', 'Monedă', 'Curs', 'Lei'],
         array_map(static function (array $row) use ($byId): array {
             $supplier = $byId[$row['supplier'] ?? ''] ?? [];
@@ -979,10 +963,32 @@ function accountantExport(PDO $db, string $period, string $zipPath): array
         }
     }
     $summary = ['period' => $period, 'invoices' => count($invoices), 'transactions' => count($transactions), 'purchases' => count($purchases), 'assets' => count($assets), 'xml' => $xml, 'documents' => $documents];
-    $zip->addFromString('CITESTE-MA.txt', "Pachet Contur pentru perioada $period\r\n\r\n"
-        . "facturi-emise.csv      {$summary['invoices']} facturi\r\nincasari-plati.csv     {$summary['transactions']} tranzacții (registrul de încasări și plăți)\r\n"
-        . "achizitii.csv          {$summary['purchases']} facturi primite\r\nmijloace-fixe.csv      {$summary['assets']} mijloace fixe, cu amortizarea anului $year\r\n"
-        . "efactura/              {$summary['xml']} fișiere XML (UBL CIUS-RO)\r\ndocumente/             {$summary['documents']} documente atașate\r\n\r\nSumele în lei folosesc cursul BNR înregistrat pe fiecare document.\r\n");
+    $readme = "Pachet Contur pentru perioada $period\r\n\r\n"
+        . "CONȚINUT\r\n"
+        . "registru-incasari-plati.csv  {$summary['transactions']} înregistrări, în formatul registrului (numerar / bancă)\r\n"
+        . "incasari-plati.csv           aceleași tranzacții, cu categorie, procent deductibil și factura asociată\r\n"
+        . "facturi-emise.csv            {$summary['invoices']} facturi\r\n"
+        . "achizitii.csv                {$summary['purchases']} facturi primite\r\n"
+        . "mijloace-fixe.csv            {$summary['assets']} mijloace fixe, cu amortizarea anului $year\r\n"
+        . "efactura/                    {$summary['xml']} fișiere XML (UBL CIUS-RO)\r\n"
+        . "documente/                   {$summary['documents']} documente atașate\r\n\r\n"
+        . "Sumele în lei folosesc cursul BNR înregistrat pe fiecare document.\r\n";
+    if (strlen($period) === 4) {
+        $readme .= "\r\nLA SFÂRȘITUL ANULUI\r\n"
+            . "De tipărit și semnat (din Contur → Dosarul anului, gata formatate pe pagini):\r\n"
+            . "  [ ] Registrul de încasări și plăți $year\r\n"
+            . "  [ ] Registrul-inventar la 31.12.$year (mijloace fixe, stocuri, creanțe, datorii, disponibilități)\r\n"
+            . "  [ ] Fișele mijloacelor fixe\r\n"
+            . "  [ ] Situația veniturilor și cheltuielilor (baza pentru D212)\r\n"
+            . "De păstrat (nu e nevoie să tipărești):\r\n"
+            . "  [ ] Facturile emise: originalul este XML-ul din SPV (folderul efactura/)\r\n"
+            . "  [ ] Facturile primite și bonurile: originalele pe hârtie, în ordinea datei\r\n"
+            . "  [ ] Extrasele de cont pe $year, din internet banking\r\n"
+            . "  [ ] Declarațiile depuse și recipisele ANAF\r\n"
+            . "  [ ] Contractele și procesele-verbale semnate\r\n"
+            . "Păstrează dosarul cel puțin 10 ani. Confirmă cu contabilul ce cere pentru situația ta.\r\n";
+    }
+    $zip->addFromString('CITESTE-MA.txt', $readme);
     $zip->close();
     return $summary;
 }

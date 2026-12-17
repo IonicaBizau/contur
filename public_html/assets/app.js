@@ -7,8 +7,16 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
 }[char]));
 const format = value => new Intl.NumberFormat('ro-RO', {maximumFractionDigits: 2, minimumFractionDigits: 2}).format(Number(value) || 0);
-const href = (page, id = '') => '?' + new URLSearchParams({page, ...(id ? {id} : {})});
-const endpoint = (api, params = {}) => '?' + new URLSearchParams({api, ...params});
+// Addresses are <base><page>/<id>?…; the base is the folder the app is installed in, given by the server.
+const appBase = document.body?.dataset?.base || '/';
+const href = (page, id = '') => appBase + (page === 'home' ? '' : encodeURIComponent(page) + (id ? '/' + encodeURIComponent(id) : ''));
+const route = () => {
+    const params = new URLSearchParams(location.search), path = String(location.pathname || '');
+    const [page, id] = path.startsWith(appBase) ? path.slice(appBase.length).split('/') : [];
+    // ?page=…&id=… is the old form; the server redirects it, but it is still understood here.
+    return page && page !== 'index.php' ? {page, id:decodeURIComponent(id || ''), params} : {page:params.get('page') || 'home', id:params.get('id') || '', params};
+};
+const endpoint = (api, params = {}) => appBase + '?' + new URLSearchParams({api, ...params});
 let data;
 let invoiceQueue = Promise.resolve();
 let flushInvoice;
@@ -35,6 +43,7 @@ async function api(action, payload, params) {
         throw new Error('Răspunsul serverului nu a putut fi citit. Încearcă din nou.');
     }
     if (!response.ok) throw new Error(result.error || 'Cererea nu a putut fi finalizată.');
+    if (result.now) result.clockOffset = result.now - Date.now() / 1000;    // the timer follows the server clock
     return result;
 }
 
@@ -130,7 +139,11 @@ function createCatalogEntry(line, currency) {
             data.rows.unshift(product);
             if (line.isConnected) {
                 line.dataset.product = product.id;
-                q('[data-lookup]',line).dispatchEvent(new CustomEvent('lookup-set',{detail:{id:product.id,label:product.title,product}}));
+                const option = pickerText({label:product.title, detail:product.title_en});
+                line.closest('form')?.querySelectorAll('select[data-product]').forEach(control => {
+                    if (!Array.from(control.options).some(item => item.value === product.id)) control.add(new Option(option,product.id));
+                });
+                setPicker(q('select[data-product]',line),product.id,option);
                 refreshCatalogButtons(line.parentElement || line);
             }
             dialog.close();
@@ -143,7 +156,6 @@ function createInvoiceClient(form) {
         + clientFields({}) + '<p role="alert"></p><p class="form-status" data-form-status role="status"></p><div class="actions">'
         + '<button type="button" class="dialog-cancel">Anulează</button><button class="primary">Salvează și folosește</button></div></form>');
     const clientForm = q('form',dialog);
-    bindPickers(dialog);
     bindClientForm(clientForm);
     q('.dialog-cancel',dialog).onclick = () => { if (!clientForm.dataset.pending) dialog.close(); };
     dialog.addEventListener('cancel',event => { if (clientForm.dataset.pending) event.preventDefault(); });
@@ -154,7 +166,7 @@ function createInvoiceClient(form) {
             const client = result.record;
             data.rows.unshift(client);
             if (form.isConnected) {
-                q('[data-lookup=clients]',form).dispatchEvent(new CustomEvent('lookup-set',{detail:{id:client.id,label:client.title}}));
+                setPicker(form.elements.client,client.id,pickerText({label:client.title, detail:client.taxid}));
             }
             dialog.close();
         });
@@ -260,7 +272,7 @@ function setupWizard() {
                 st.step = 4;
             } else {
                 document.body.dataset.state = 'app';
-                history.replaceState(null,'','./');
+                history.replaceState(null,'',appBase);
                 await load();
                 return;
             }
@@ -308,7 +320,7 @@ function auth(state) {
 }
 
 const groups = {
-    'Activitate': [['home','Acasă','◈'], ['invoices','Facturi','▤'], ['clients','Clienți','◎'], ['transactions','Încasări și plăți','⇄'], ['purchases','Achiziții','⊞'], ['growth','Creștere','↗'], ['reports','Raport anual','▨'], ['tutorials','Tutoriale','✦']],
+    'Activitate': [['home','Acasă','◈'], ['invoices','Facturi','▤'], ['clients','Clienți','◎'], ['time','Timp lucrat','◷'], ['transactions','Încasări și plăți','⇄'], ['purchases','Achiziții','⊞'], ['growth','Creștere','↗'], ['scout','Asistent AI','✧'], ['reports','Raport anual','▨'], ['yearend','Dosarul anului','▦'], ['tutorials','Tutoriale','✦']],
     'Administrare': [['documents','Documente','▱'], ['employees','Angajați','◉'], ['payroll','Salarizare','▥'], ['guides','Declarații ANAF','◇'], ['vat','TVA UE · D390','€'], ['efactura','e-Factura','⇪'], ['filings','Depuneri și recipise','▢'], ['taxes','Taxe anuale','◐'], ['calendar','Calendar','▦']],
     'Evidență': [['suppliers','Furnizori','◌'], ['products','Catalog','⊡'], ['series','Serii facturi','№'], ['inventory','Stoc și inventar','▧'], ['assets','Mijloace fixe','▣'], ['vehicles','Vehicule','▰'], ['trips','Foaie de parcurs','⇢'], ['settings','Setări','⚙']],
 };
@@ -408,7 +420,7 @@ function list(page) {
     return '<header class="page-head"><h1>' + title + '</h1><div class="actions">'
         + (page === 'transactions' ? '<a class="secondary" data-nav href="' + href(page, 'import') + '">Import CSV</a><a class="secondary" href="' + endpoint('register') + '">Registru CSV</a>' : '')
         + (page === 'payroll' ? '<a class="secondary" data-nav href="' + href(page, 'estimate') + '">Simulează costul · Opțional</a>' : '')
-        + (page === 'purchases' ? '<a class="secondary" data-nav href="' + href(page, 'new') + '&bon=1">＋ Bon fiscal</a>' : '')
+        + (page === 'purchases' ? '<a class="secondary" data-nav href="' + href(page, 'new') + '?bon=1">＋ Bon fiscal</a>' : '')
         + '<a data-nav class="primary" href="' + href(page, 'new') + '">＋ ' + singular + '</a></div></header>' + explainer(page) + '<section class="card">'
         + (rows.length ? '<div class="list-tools"><input class="search" id="filter" type="search" placeholder="Caută în listă  ( / )" aria-label="Caută în listă">'
             + (page === 'invoices' ? '<div class="chips" role="group" aria-label="Filtrează facturile">' + [['all','Toate'],['Ciornă','Ciorne'],['open','De încasat'],['Restantă','Restante'],['Încasată','Încasate']]
@@ -437,7 +449,7 @@ function purchaseState(purchase) {
 
 // Link to a new payment for (the rest of) a purchase.
 function purchasePaymentLink(purchase, amount) {
-    return href('transactions','new') + '&' + new URLSearchParams(Object.fromEntries(Object.entries({type:'Plată', purchase:purchase.id, title:purchase.title,
+    return href('transactions','new') + '?' + new URLSearchParams(Object.fromEntries(Object.entries({type:'Plată', purchase:purchase.id, title:purchase.title,
         amount:Number(amount).toFixed(2), currency:purchase.currency, reference:purchase.reference || '', category:purchase.category || '', deductible:purchase.deductible || ''}).filter(([,value]) => value !== '')));
 }
 
@@ -466,155 +478,54 @@ function countryPicker(value) {
     return searchPicker('country','Țară','countries',value,label);
 }
 
-function searchPicker(key, label, kind, value = '', selected = '', freeText = false) {
-    const id = 'lookup-' + ++pickerSequence;
-    return '<div class="field country-picker" data-lookup="' + esc(kind) + '"' + (freeText ? ' data-free-text' : '') + '><label for="' + id + '">' + esc(label) + '</label>'
-        + '<div class="country-control"><input id="' + id + '" role="combobox" type="text" autocomplete="off"'
-        + (freeText ? ' name="title" aria-describedby="' + id + '-help"' : '') + ' aria-expanded="false" aria-controls="' + id + '-results" aria-autocomplete="list" placeholder="' + (freeText ? 'Scrie sau caută în nomenclator' : 'Caută și alege') + '" value="' + esc(selected) + '">'
-        + '<button type="button" class="country-toggle" tabindex="-1" aria-label="Deschide lista">⌄</button></div>'
-        + '<input type="hidden"' + (key ? ' name="' + esc(key) + '"' : ' data-product') + ' value="' + esc(value) + '">'
-        + '<div class="country-popup" hidden><ul id="' + id + '-results" role="listbox" aria-label="' + esc(label) + '"></ul>'
-        + '<p class="country-empty" role="status" hidden></p></div>'
-        + (freeText ? '<small class="field-help" id="' + id + '-help">Scrie o descriere nouă sau alege din nomenclator. Textul scris rămâne doar pe această factură.</small>' : '') + '</div>';
+// Choices for a searchable select, from the data already loaded in the browser.
+function pickerOptions(kind) {
+    const byTitle = (a,b) => String(a.label).localeCompare(String(b.label),'ro');
+    if (kind === 'countries') {
+        const countries = (data.countries || []).map(({id,label}) => ({id,label}));
+        return [...countries.filter(item => item.id === 'RO'), ...countries.filter(item => item.id !== 'RO')];
+    }
+    if (kind === 'series') {
+        const codes = [...data.rows.filter(row => row.kind === 'series').map(row => row.title), 'PFA',
+            ...data.rows.filter(row => row.kind === 'invoices' && row.series).map(row => row.series)];
+        return [...new Set(codes.map(code => String(code).trim()).filter(Boolean))].map(code => ({id:code, label:code}));
+    }
+    const rows = data.rows.filter(row => row.kind === kind);
+    if (kind === 'purchases' || kind === 'invoices') {
+        return rows.sort((a,b) => String(b.date || '').localeCompare(String(a.date || ''))).map(row => ({id:row.id, label:row.title,
+            detail:[kind === 'invoices' ? clientName(row) : row.reference, row.date, (row.amount ?? row.total ?? '') + ' ' + (row.currency || '')].map(value => String(value ?? '').trim()).filter(Boolean).join(' · ')}));
+    }
+    return rows.map(row => ({id:row.id, label:row.title, detail:kind === 'products' ? row.title_en || '' : row.taxid || row.registration || row.type || ''})).sort(byTitle);
 }
 
-function bindPickers(root) {
-    root.querySelectorAll('[data-lookup]:not([data-bound])').forEach(picker => {
-        picker.dataset.bound = '';
-        bindLookup(picker);
-    });
+const pickerText = option => option.label + (option.detail && option.detail !== option.label ? ' · ' + option.detail : '');
+
+function pickerSelect(name, kind, value = '', selected = '', attributes = '') {
+    const options = pickerOptions(kind);
+    // Keep a value that is no longer in the list (a deleted client, an old series) instead of losing it.
+    if (value && !options.some(option => option.id === value)) options.unshift({id:value, label:selected || value});
+    return '<select' + (name ? ' name="' + esc(name) + '"' : '') + ' data-kind="' + esc(kind) + '"' + attributes + '><option value="">' + (kind === 'products' ? '— Fără nomenclator —' : 'Alege') + '</option>'
+        + options.map(option => '<option value="' + esc(option.id) + '"' + (option.id === value ? ' selected' : '') + '>' + esc(pickerText(option)) + '</option>').join('') + '</select>';
 }
 
-function bindLookup(picker) {
-    const search = q('[role=combobox]',picker);
-    const value = q('[type=hidden]',picker);
-    const toggle = q('.country-toggle',picker);
-    const popup = q('.country-popup',picker);
-    const freeText = picker.hasAttribute('data-free-text');
-    const list = q('[role=listbox]',picker);
-    const empty = q('.country-empty',picker);
-    let options = [];
-    let active = -1;
-    let selectedLabel = search.value;
-    let timer;
-    let generation = 0;
+function searchPicker(key, label, kind, value = '', selected = '') {
+    return '<label class="field picker-field" data-lookup="' + esc(kind) + '"><span>' + esc(label) + '</span>' + pickerSelect(key,kind,value,selected) + '</label>';
+}
 
-    function highlight(index, scroll = false) {
-        list.children[active]?.classList.remove('active-country');
-        active = index;
-        const option = list.children[active];
-        if (!option) {
-            search.removeAttribute('aria-activedescendant');
-            return;
-        }
-        option.classList.add('active-country');
-        search.setAttribute('aria-activedescendant',option.id);
-        if (scroll) option.scrollIntoView({block:'nearest'});
-    }
+// Sets a picker's value from code (a record created in a dialog, an automatic match) and notifies listeners.
+function setPicker(control, id, label = id) {
+    if (!control) return;
+    if (id && !Array.from(control.options).some(option => option.value === id)) control.add(new Option(label,id));
+    control.value = id;
+    control.dispatchEvent(new Event('change',{bubbles:true}));
+}
 
-    function show(query = '', delay = 0) {
-        clearTimeout(timer);
-        const request = ++generation;
-        options = [];
-        active = -1;
-        list.innerHTML = '';
-        search.removeAttribute('aria-activedescendant');
-        popup.hidden = false;
-        empty.hidden = false;
-        empty.textContent = 'Se caută…';
-        search.setAttribute('aria-expanded','true');
-        toggle.setAttribute('aria-label','Închide lista');
-        timer = setTimeout(async () => {
-            try {
-                const result = await api('lookup',undefined,{kind:picker.dataset.lookup,q:query.trim()});
-                if (request !== generation || !picker.isConnected) return;
-                options = !freeText && !query.trim() && value.value && picker.dataset.lookup !== 'series'
-                    ? [{id:'',label:'Elimină selecția'}, ...result.options] : result.options;
-                list.innerHTML = options.map(({id,label,detail},index) => '<li role="option" id="' + list.id + '-' + index
-                    + '" aria-selected="' + (id === value.value) + '" data-index="' + index + '">' + esc(label)
-                    + (detail ? '<small>' + esc(detail) + '</small>' : '') + '</li>').join('');
-                empty.hidden = options.length > 0;
-                empty.textContent = freeText && query.trim() ? 'Poți folosi descrierea scrisă pe factură.' : 'Niciun rezultat.';
-                const current = options.findIndex(option => option.id === value.value);
-                highlight(freeText ? -1 : current >= 0 ? current : options.length ? 0 : -1,true);
-            } catch {
-                if (request === generation) empty.textContent = 'Lista nu s-a putut încărca. Încearcă din nou.';
-            }
-        },delay);
-    }
-
-    function close() {
-        clearTimeout(timer);
-        generation++;
-        popup.hidden = true;
-        search.value = selectedLabel;
-        search.setAttribute('aria-expanded','false');
-        search.removeAttribute('aria-activedescendant');
-        toggle.setAttribute('aria-label','Deschide lista');
-    }
-
-    function applyOption(option) {
-        value.value = option.id;
-        selectedLabel = option.id ? option.label : '';
-        close();
-        value.dispatchEvent(new CustomEvent('change',{bubbles:true,detail:option}));
-    }
-
-    function choose(index) {
-        if (options[index]) applyOption(options[index]);
-    }
-
-    picker.addEventListener('lookup-set',event => applyOption(event.detail));
-
-    function open() {
-        show();
-        if (!freeText) search.select();
-    }
-
-    search.addEventListener('click',() => { if (popup.hidden) { if (freeText) show(search.value); else open(); } });
-    search.addEventListener('input',() => {
-        if (freeText) {
-            selectedLabel = search.value;
-            value.value = '';
-        }
-        show(search.value,180);
-    });
-    search.addEventListener('keydown',event => {
-        if (event.isComposing) return;
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            if (popup.hidden) {
-                open();
-            } else if (options.length) {
-                const next = active + (event.key === 'ArrowDown' ? 1 : -1);
-                highlight(Math.max(0,Math.min(options.length - 1,next)),true);
-            }
-        } else if (event.key === 'Enter') {
-            event.preventDefault();
-            if (freeText && (popup.hidden || active < 0)) close();
-            else if (popup.hidden) open();
-            else choose(active);
-        } else if (!popup.hidden && event.key === 'Escape') {
-            event.preventDefault();
-            close();
-        }
-    });
-    search.addEventListener('focus',() => { if (!freeText) search.select(); });
-    picker.addEventListener('focusout',event => {
-        if (!picker.contains(event.relatedTarget)) close();
-    });
-    toggle.addEventListener('mousedown',event => event.preventDefault());
-    toggle.addEventListener('click',() => {
-        const wasOpen = !popup.hidden;
-        search.focus();
-        if (wasOpen) close();
-        else open();
-    });
-    list.addEventListener('mousedown',event => event.preventDefault());
-    list.addEventListener('click',event => {
-        const option = event.target.closest('[data-index]');
-        if (option) choose(Number(option.dataset.index));
-    });
+// Invoice line: free-text description, plus an optional pick from the catalog that fills the line.
+function linePicker(line) {
+    const title = lookupNormalize(String(line.title || '').trim());
+    const product = title ? data.rows.find(row => row.kind === 'products' && lookupNormalize(String(row.title).trim()) === title)?.id || '' : '';
+    return '<div class="line-title-row"><label class="field picker-field" data-lookup="products"><span>Din nomenclator · Opțional</span>' + pickerSelect('','products',product,line.title,' data-product') + '</label>'
+        + '<label class="field"><span>Descriere (română)</span><input name="title" value="' + esc(line.title || '') + '" placeholder="Scrie descrierea sau alege din nomenclator"></label></div>';
 }
 
 const counties = {AB:'Alba',AG:'Argeș',AR:'Arad',B:'București',BC:'Bacău',BH:'Bihor',BN:'Bistrița-Năsăud',BR:'Brăila',BT:'Botoșani',BV:'Brașov',BZ:'Buzău',CJ:'Cluj',CL:'Călărași',CS:'Caraș-Severin',CT:'Constanța',CV:'Covasna',DB:'Dâmbovița',DJ:'Dolj',GJ:'Gorj',GL:'Galați',GR:'Giurgiu',HD:'Hunedoara',HR:'Harghita',IF:'Ilfov',IL:'Ialomița',IS:'Iași',MH:'Mehedinți',MM:'Maramureș',MS:'Mureș',NT:'Neamț',OT:'Olt',PH:'Prahova',SB:'Sibiu',SJ:'Sălaj',SM:'Satu Mare',SV:'Suceava',TL:'Tulcea',TM:'Timiș',TR:'Teleorman',VL:'Vâlcea',VN:'Vrancea',VS:'Vaslui'};
@@ -714,12 +625,16 @@ function bindFinancialForm(form, page, row) {
     currency.placeholder = 'Ex.: RON sau EUR';
     amount.placeholder = 'Ex.: 125.50';
     rate.placeholder = 'Ex.: 4.9700';
-    const category = form.elements.category;
-    if (category && !q('#expense-categories')) {
-        category.setAttribute('list','expense-categories');
-        category.insertAdjacentHTML('afterend','<datalist id="expense-categories">' + expenseCategories.map(([name,share]) => '<option value="' + esc(name) + '">' + share + '% deductibil</option>').join('')
-            + '<option value="Venituri"></datalist>');
+    // Category: a searchable list of the usual categories, plus any you used before.
+    if (form.elements.category && !(form.elements.category instanceof HTMLSelectElement)) {
+        const current = form.elements.category.value;
+        const shares = Object.fromEntries(expenseCategories.map(([name,share]) => [name,share]));
+        const names = [...new Set([...expenseCategories.map(([name]) => name), 'Venituri',
+            ...data.rows.filter(item => ['transactions','purchases'].includes(item.kind) && item.category).map(item => String(item.category).trim()), current].filter(Boolean))];
+        form.elements.category.outerHTML = '<select name="category"><option value="">Fără categorie</option>' + names.map(name => '<option value="' + esc(name) + '"' + (name === current ? ' selected' : '') + '>'
+            + esc(name + (name in shares ? ' · ' + shares[name] + '% deductibil' : '')) + '</option>').join('') + '</select>';
     }
+    const category = form.elements.category;
     if (deductible) {
         deductible.placeholder = 'Ex.: 50';
         const helpId = 'field-help-' + ++pickerSequence;
@@ -804,7 +719,6 @@ const formGuides = {
     trips: 'Introdu scopul deplasării, apoi alege vehiculul și completează data, traseul și kilometrii.',
     employees: 'Introdu numele și completează datele contractului. După salvare poți urmări pașii pentru angajare.',
     payroll: 'Introdu denumirea și luna. Completează sumele salariale confirmate; câmpurile de sume lăsate goale sunt considerate zero.',
-    documents: 'Introdu un titlu și conținutul. Opțional, alege un model și apasă „Pornește de la model”, apoi completează textul.',
     filings: 'Introdu denumirea declarației și completează formularul, perioada, termenul și starea cunoscută. Înregistrează separat suma plătită.',
     calendar: 'Introdu sarcina, apoi completează termenul, aplicabilitatea și starea, dacă sunt cunoscute.',
 };
@@ -816,7 +730,6 @@ const optionalFields = {
     assets: ['reference','body'],
     trips: ['reference'],
     employees: ['address'],
-    documents: ['client','vehicle','employee','expires','language'],
     filings: ['amount','paid','reference','body'],
     calendar: ['body','status'],
 };
@@ -862,16 +775,15 @@ function standardForm(page, row) {
         + (row.id ? (page === 'clients' ? clientHistory(row) : '') : explainer(page)) + '<section class="card"><p class="form-help">' + esc(formGuides[page]) + ' Câmpurile marcate sunt obligatorii.'
         + (['transactions','purchases'].includes(page) ? ' Verifică data propusă; moneda implicită este RON.' : '')
         + (['transactions','purchases','payroll'].includes(page) ? ' Pentru zecimale folosește punctul, de exemplu 125.50.' : '') + '</p><form id="record-form">' + bonTypes + controls + remember + '<div class="actions">'
-        + (page === 'documents' ? button('Pornește de la model', 'template') : '')
         + '<button class="primary">' + (page === 'clients' ? 'Salvează clientul' : 'Salvează') + '</button>'
         + (page === 'purchases' && row.id ? button('Șterge achiziția','delete-purchase','class="danger-text"') : '')
-        + (page === 'clients' ? '<a class="secondary" data-nav href="' + href(page) + '">Anulează</a>' : '') + (page === 'documents' && row.id ? button('Tipărește / salvează PDF','print') : '')
+        + (page === 'clients' ? '<a class="secondary" data-nav href="' + href(page) + '">Anulează</a>' : '')
         + '</div><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>'
-        + (page === 'documents' && row.id ? '<article id="print-area" class="print-only"><h1>' + esc(row.title) + '</h1><p class="preserve">' + esc(row.body) + '</p></article>' : '')
         + (page === 'employees' && row.id ? hiring(row) : '')
         + (page === 'payroll' && row.id ? '<section class="card"><h2>Repartizarea plăților</h2><p>Net de virat <strong>' + format(row.net) + ' lei</strong></p><p>Obligații către buget <strong>' + format(row.budget) + ' lei</strong></p><p>Cost total <strong>' + format(row.total) + ' lei</strong></p></section>' : '')
         + (page === 'assets' && row.id ? depreciationCard(row) : '')
         + (page === 'purchases' && row.id ? efAttachCard(row) : '')
+        + (row.id && ['vehicles','clients','employees'].includes(page) ? relatedDocuments(row) : '')
         + (row.id ? attachments(row) : '');
 }
 
@@ -1021,7 +933,7 @@ async function updateCatalogEntry(line) {
 function invoiceLine(line = {}, showVat = false) {
     const extra = lineOptional.some(key => String(line[key] ?? '').trim());
     return '<div class="invoice-line"><div class="invoice-line-main">'
-        + searchPicker(null,'Descriere (română)','products','',line.title || '',true)
+        + linePicker(line)
         + '<details class="line-translation"' + (extra ? ' open' : '') + '><summary>🌐 Engleză și detalii · Opțional</summary><div class="fields">'
         + '<label class="field"><span>Denumire în engleză</span><input name="title_en" value="' + esc(line.title_en) + '" placeholder="Ex.: Website maintenance"></label>'
         + '<label class="field"><span>Unitate în engleză</span><input name="unit_en" value="' + esc(line.unit_en) + '" placeholder="' + esc(unitEnglish({unit:line.unit ?? 'buc'}) ? 'Automat: ' + unitEnglish({unit:line.unit ?? 'buc'}) : 'Ex.: month') + '"></label>'
@@ -1287,7 +1199,7 @@ function invoiceView(row) {
     const payments = data.rows.filter(item => item.kind === 'transactions' && item.invoice === row.id).sort((a,b) => a.date.localeCompare(b.date));
     return '<a data-nav class="back" href="' + href('invoices') + '">← Facturi</a><header class="page-head"><div class="title-row"><h1>' + esc(row.title) + '</h1>' + badge(state) + '</div><div class="actions">'
         + (canPay ? button('✓ Înregistrează încasarea','pay','class="primary"') : '')
-        + (invoiceLock(row) ? '' : '<a class="secondary" data-nav href="' + href('invoices',row.id) + '&edit=1">✎ Modifică factura</a>')
+        + (invoiceLock(row) ? '' : '<a class="secondary" data-nav href="' + href('invoices',row.id) + '?edit=1">✎ Modifică factura</a>')
         + button('✉ Trimite pe e-mail','email-invoice') + button('Tipărește / salvează PDF','print') + button('Duplică factura','duplicate') + button('Creează ciornă storno','storno') + '</div></header><p role="alert"></p>'
         + emailHistory(row)
         + (row.amended_at ? '<p class="muted small">Modificată ' + (row.amendments > 1 ? 'de ' + row.amendments + ' ori, ultima dată ' : '') + esc(String(row.amended_at).slice(0,16).replace('T',' ')) + '.</p>' : '')
@@ -1319,7 +1231,7 @@ function invoiceDraftFromForm(form, original = null) {
 }
 
 function previewInvoice(form) {
-    const original = form.dataset.amend === '1' ? data.rows.find(row => row.id === new URLSearchParams(location.search).get('id')) : null;
+    const original = form.dataset.amend === '1' ? data.rows.find(row => row.id === route().id) : null;
     const draft = invoiceDraftFromForm(form, original);
     const vatIds = invoiceVatIds(draft);
     const missing = [!draft.client && 'clientul', !draft.lines.length && 'cel puțin un serviciu', draft.currency !== 'RON' && !Number(draft.rate) && 'cursul valutar',
@@ -1460,7 +1372,6 @@ const formExamples = {
     trips: {title:'Ex.: Montaj la client Pixel Pirați', route:'Ex.: Cluj-Napoca → Turda → Cluj-Napoca', quantity:'Ex.: 64', reference:'Ex.: 6,5 l/100 km'},
     employees: {title:'Ex.: Maria Ionescu', role:'Ex.: Asistent manager · 334302', location:'Ex.: Sediul PFA, Cluj-Napoca', amount:'Ex.: 4325', address:'Ex.: Str. Lalelelor nr. 2, Cluj-Napoca'},
     payroll: {title:'Ex.: Salariu martie · Maria'},
-    documents: {title:'Ex.: Contract site web Pixel Pirați'},
     filings: {title:'Ex.: D212 pentru 2025', reference:'Ex.: 1234567890', body:'Ex.: Depusă din SPV, recipisa e atașată mai jos.'},
     calendar: {title:'Ex.: Plătesc impozitul pe clădire', body:'Ex.: Plătesc pe ghiseul.ro și atașez dovada.'},
 };
@@ -1479,12 +1390,12 @@ const explainers = {
     trips: ['🗺️','Foaia de parcurs este jurnalul mașinii: când, unde, de ce și câți km. Ea dovedește că bonurile de benzină țin de activitate.','14 martie · Cluj-Napoca → Turda → Cluj-Napoca · 64 km · montaj la client.','km'],
     employees: ['👋','Oamenii angajați cu contract de muncă la PFA. După salvare primești lista de pași pentru angajare.','Maria Ionescu, asistent manager, normă întreagă, de la 1 aprilie.'],
     payroll: ['🧮','Statul de plată lunar: cât primește omul și cât merge la stat.','Salariu martie · Maria · brut 4.325 lei.'],
-    documents: ['📝','Contracte, oferte și procese-verbale generate din modele. Le editezi și le salvezi ca PDF.','„Contract site web Pixel Pirați”, pornit din modelul „Contract de servicii”.'],
+    documents: ['📝','Contracte, oferte și procese-verbale completate automat din datele tale. Le salvezi ca PDF, le semnezi și încarci exemplarul semnat.','„Contract site web Pixel Pirați”, pornit din modelul „Contract de servicii”.'],
     filings: ['🗂️','Arhiva cu declarațiile depuse la ANAF: ce, când, indexul de încărcare și recipisa. Când întreabă cineva, ai răspunsul aici.','D212 pentru 2025 · Depusă · index 1234567890 · recipisa atașată.'],
     calendar: ['⏰','Sarcinile tale cu termen. Cele de rutină (declarații, extrase) apar automat; aici le adaugi pe ale tale.','„Plătesc impozitul pe clădire” · 31 martie · Obligatoriu.'],
 };
 
-const newRecord = (page, fields = {}) => '?' + new URLSearchParams({page, id:'new', ...fields});
+const newRecord = (page, fields = {}) => href(page,'new') + (Object.keys(fields).length ? '?' + new URLSearchParams(fields) : '');
 
 const tutorials = {
     km: {icon:'🚗', time:'3 min', title:'Decontez drumurile cu mașina',
@@ -1711,12 +1622,49 @@ function settings() {
         + field('notification_email','E-mail pentru notificări · Opțional',profile.notification_email,'email')
         + field('mail_from','Expeditor e-mail (facturi și notificări) · Opțional',profile.mail_from,'email')
         + '</div></div><button class="primary">Salvează profilul</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>'
+        + themeCard()
         + notifyCard()
         + logoCard()
         + '<section class="card"><h2>Sarcini programate</h2><p>Ultima rulare: ' + esc(data.lastCron || 'Nicio rulare confirmată') + '</p></section>'
         + '<section class="card" id="security"><h2>Autentificare în doi pași</h2>'
         + (data.twoFactor ? '<p>Activă</p>' : '<p>Adaugă o cheie de configurare în aplicația ta de autentificare. Păstrează cheia într-un loc sigur pentru recuperare.</p>'
         + button('Configurează','totp') + '<div id="totp-form"></div><p role="alert"></p>') + '</section>';
+}
+
+// Every sample carries its own data-theme, so it shows the real colours of that theme.
+function themeCard() {
+    return '<section class="card" id="theme-card"><h2>Aspect</h2><p class="form-help">Tema se aplică imediat, pe toate dispozitivele tale. Facturile, documentele și rapoartele pentru clienți își păstrează culorile.</p>'
+        + '<fieldset class="theme-options"><legend>Tema de culori</legend>' + Object.entries(data.themes || {}).map(([key,label]) =>
+            '<label class="theme-option" data-theme="' + esc(key) + '"><span class="theme-sample" aria-hidden="true"><i></i><b></b></span><span class="theme-name"><input type="radio" name="theme" value="' + esc(key) + '"'
+            + (key === data.theme ? ' checked' : '') + '>' + esc(label) + '</span></label>').join('')
+        + '</fieldset><p role="alert"></p></section>';
+}
+
+function bindThemeCard() {
+    const card = q('#theme-card');
+    let saving = Promise.resolve();
+    const show = theme => { document.documentElement.dataset.theme = theme; };
+    card.addEventListener('change',event => {
+        const theme = event.target.value;
+        show(theme);
+        q('[role=alert]',card).textContent = '';
+        // One at a time, so the last theme chosen is also the last one saved.
+        saving = saving.then(async () => {
+            try {
+                data.theme = (await api('theme',{theme})).theme;
+            } catch (failure) {
+                if (q('[name=theme]:checked',card).value !== theme) return;
+                show(data.theme);
+                q('[name=theme][value="' + data.theme + '"]',card).checked = true;
+                q('[role=alert]',card).textContent = failure.message;
+            }
+        });
+    });
+}
+
+function appFooter() {
+    const info = data.app || {};
+    return info.version ? '<footer class="app-footer">Contur · versiunea ' + esc(info.version) + (info.updated ? ' · actualizată la ' + esc(info.updated.split('-').reverse().join('.')) : '') + '</footer>' : '';
 }
 
 // Alerts by e-mail: new e-Factura invoices and anything that needs action, sent through MailerSend when a token is saved.
@@ -1841,7 +1789,7 @@ function vatPage(month) {
         + '<div class="actions">' + (report.rows.length ? '<a class="secondary" download="D390-' + current + '.csv" href="' + csv + '">⬇ Descarcă CSV</a>' : '')
         + '<a class="secondary" target="_blank" rel="noopener" href="https://static.anaf.ro/static/10/Anaf/Declaratii_R/390.html">Formular D390 oficial ↗</a>'
         + '<a class="secondary" href="' + endpoint('export',{period:current}) + '">⬇ Pachet pentru contabil · ' + esc(monthLabel(current)) + '</a>' + button('🖨 Tipărește','print')
-        + (report.rows.length && !filedD390 ? '<a class="primary" data-nav href="' + href('filings','new') + '&type=D390&title=' + encodeURIComponent('D390 ' + monthLabel(current)) + '&period=' + current + '&status=' + encodeURIComponent('Depusă') + '">Înregistrează depunerea</a>' : '')
+        + (report.rows.length && !filedD390 ? '<a class="primary" data-nav href="' + href('filings','new') + '?type=D390&title=' + encodeURIComponent('D390 ' + monthLabel(current)) + '&period=' + current + '&status=' + encodeURIComponent('Depusă') + '">Înregistrează depunerea</a>' : '')
         + (filedD390 ? badge('Depusă') : '') + '</div></section>'
         + '<section class="card"><h2>D301 · Decont special de TVA</h2>'
         + (report.d301Base ? '<p>Achiziții de servicii din străinătate în ' + esc(monthLabel(current)) + ': bază <strong>' + report.d301Base.toLocaleString('ro-RO') + ' lei</strong>'
@@ -1975,7 +1923,8 @@ function reportsPage(year) {
         .map(cells => cells.map(cell => '"' + String(cell).replace(/"/g,'""') + '"').join(';')).join('\r\n'));
     const share = value => report.totals.income ? Math.round(value / report.totals.income * 100) : 0;
     return '<header class="page-head"><h1>Raport anual · ' + current + '</h1><div class="actions">'
-        + '<a class="primary" href="' + endpoint('export',{period:current}) + '">⬇ Pachet pentru contabil · ' + current + '</a>' + button('🖨 Tipărește','print')
+        + '<a class="primary" data-nav href="' + href('yearend',current) + '">🗂 Dosarul anului · ce tipărești</a>'
+        + '<a class="secondary" href="' + endpoint('export',{period:current}) + '">⬇ Pachet pentru contabil · ' + current + '</a>' + button('🖨 Tipărește','print')
         + '<a class="secondary" data-nav href="' + href('reports',String(Number(current) - 1)) + '">← ' + (Number(current) - 1) + '</a>'
         + (current < data.today.slice(0,4) ? '<a class="secondary" data-nav href="' + href('reports',String(Number(current) + 1)) + '">' + (Number(current) + 1) + ' →</a>' : '') + '</div></header>'
         + '<div class="metrics">'
@@ -2000,6 +1949,195 @@ function reportsPage(year) {
             + '</tbody></table></div>' : '<p class="muted">Nicio plată înregistrată în ' + current + '.</p>') + '</section>'
         + (report.uncategorised ? '<p class="notice">' + report.uncategorised + ' plăți din ' + current + ' nu au categorie. <a data-nav href="' + href('transactions') + '">Completează-le</a> pentru un raport mai clar.</p>' : '')
         + '<p class="form-help">Pentru declarația unică (D212) vezi și <a data-nav href="' + href('taxes') + '">Taxe anuale</a>.</p>';
+}
+
+// ---------- Year-end file: what to print, what to keep ----------
+// One printable page per year: a checklist, checks before printing, and print-ready registers.
+const yearEndSections = [
+    ['cover','Copertă și cuprins','O pagină cu datele PFA și lista documentelor din dosar.',true],
+    ['register','Registrul de încasări și plăți','Toate încasările și plățile anului, cu totaluri lunare și cumulate.',true],
+    ['inventory','Registrul-inventar la 31 decembrie','Mijloace fixe, stocuri, facturi neîncasate, datorii și disponibilități.',true],
+    ['assets','Fișele mijloacelor fixe','Planul de amortizare pentru fiecare mijloc fix.',true],
+    ['summary','Situația anuală pentru D212','Venit brut, cheltuieli deductibile, amortizare și venit net, pe categorii.',true],
+    ['invoices','Lista facturilor emise','Opțional: un opis al facturilor, ca să le găsești ușor în arhivă.',false],
+    ['purchases','Lista achizițiilor','Opțional: un opis al facturilor primite și al bonurilor.',false],
+];
+
+function yearEndData(year) {
+    const end = year + '-12-31';
+    const inYear = row => String(row.date || '').startsWith(year);
+    const ron = row => Number(row.ron || 0) || Number(row.amount ?? row.total) * Number(row.rate || 1);
+    const transactions = data.rows.filter(row => row.kind === 'transactions' && inYear(row))
+        .sort((a,b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
+    const invoices = issuedInvoices().filter(inYear).sort((a,b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title)));
+    const purchases = data.rows.filter(row => row.kind === 'purchases' && inYear(row)).sort((a,b) => String(a.date).localeCompare(String(b.date)));
+    const assets = data.rows.filter(row => row.kind === 'assets' && String(row.date || '') <= end);
+    const corrected = new Set(issuedInvoices().map(row => row.correction).filter(Boolean));
+    // Receivables at 31.12: issued up to year end, minus payments received up to year end.
+    const receivables = issuedInvoices().filter(row => row.date <= end && Number(row.total) > 0 && !corrected.has(row.title)).map(row => {
+        const paid = data.rows.filter(item => item.kind === 'transactions' && item.type === 'Încasare' && item.invoice === row.id && item.currency === row.currency && item.date <= end)
+            .reduce((sum,item) => sum + Number(item.amount),0);
+        const left = Number(row.total) - paid;
+        return {row, left, ron:left * Number(row.rate || 1)};
+    }).filter(item => item.left > .005);
+    const payables = data.rows.filter(row => row.kind === 'purchases' && String(row.date || '') <= end).map(row => {
+        const paid = purchasePayments(row).filter(item => item.date <= end)
+            .reduce((sum,item) => sum + (item.currency === row.currency ? Number(item.amount) : Number(item.ron || 0) / Number(row.rate || 1)),0);
+        const left = Number(row.amount || 0) - paid;
+        return {row, left, ron:left * Number(row.rate || 1)};
+    }).filter(item => item.left > .005);
+    const stock = new Map();
+    data.rows.filter(row => row.kind === 'inventory' && String(row.date || '') <= end).sort((a,b) => String(a.date).localeCompare(String(b.date))).forEach(row => {
+        const key = String(row.title || '').trim();
+        const item = stock.get(key) || {title:key, quantity:0, value:0, counted:false, date:''};
+        const quantity = Number(row.quantity || 0);
+        if (row.type === 'Inventar') { item.quantity = quantity; item.value = Number(row.amount || item.value); item.counted = row.date === end || row.date >= year + '-12-01'; item.date = row.date; }
+        else if (row.type === 'Ieșire') item.quantity -= quantity;
+        else { item.quantity += quantity; item.value += Number(row.amount || 0); }
+        stock.set(key,item);
+    });
+    const cash = {in:0, out:0}, bank = {in:0, out:0};
+    transactions.forEach(row => { const target = row.method === 'Numerar' ? cash : bank; target[row.type === 'Încasare' ? 'in' : 'out'] += ron(row); });
+    const filings = data.rows.filter(row => row.kind === 'filings' && (String(row.period || '').includes(year) || inYear(row)));
+    const missingDocs = purchases.filter(row => !(row.attachments || []).length);
+    const checks = [
+        [transactions.filter(row => row.type === 'Încasare' && !row.invoice).length, 'încasări fără factură asociată', 'Leagă fiecare încasare de factura ei, ca registrul să arate documentul justificativ.', href('transactions')],
+        [transactions.filter(row => !String(row.reference || '').trim() && !row.invoice && !row.purchase).length, 'tranzacții fără document', 'Fiecare rând din registru trebuie să aibă un document (factură, bon, extras, chitanță).', href('transactions')],
+        [transactions.filter(row => row.type === 'Plată' && !row.category).length, 'plăți fără categorie', 'Fără categorie nu se vede cât e deductibil.', href('transactions')],
+        [missingDocs.length, 'achiziții fără documentul atașat', 'Atașează poza sau PDF-ul facturii; originalele pe hârtie le păstrezi în dosar.', href('purchases')],
+        [invoices.filter(row => (row.client_snapshot?.country || 'RO') === 'RO' && Number(row.total) > 0 && row.efactura?.status !== 'Validată').length, 'facturi către clienți din România fără confirmare e-Factura', 'Verifică starea în SPV înainte de închiderea anului.', href('efactura')],
+        [[...stock.values()].filter(item => item.quantity && !item.counted).length, 'articole de stoc fără inventar în decembrie', 'Numără ce e pe raft și adaugă un rând de tip Inventar la 31 decembrie.', href('inventory')],
+    ].filter(([count]) => count > 0);
+    return {year, end, transactions, invoices, purchases, assets, receivables, payables, stock:[...stock.values()].filter(item => item.quantity), cash, bank, filings, checks, missingDocs, report:annualReport(year),
+        open:data.today <= end};
+}
+
+function yearEndPage(year) {
+    const current = /^\d{4}$/.test(year) ? year : String(Number(data.today.slice(0,4)) - (data.today.slice(5) < '03-01' ? 1 : 0));
+    const y = yearEndData(current);
+    const money = value => format(value);
+    const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+    const pages = {cover:1, register:Math.max(1,Math.ceil((y.transactions.length + 24) / 32)), inventory:Math.max(1,Math.ceil((y.assets.length + y.receivables.length + y.payables.length + y.stock.length + 12) / 30)),
+        assets:Math.max(0,Math.ceil(y.assets.length / 3)), summary:1, invoices:Math.ceil(y.invoices.length / 35), purchases:Math.ceil(y.purchases.length / 35)};
+    const details = {cover:'1 pagină', register:count(y.transactions.length,'înregistrare','înregistrări'), inventory:count(y.receivables.length,'factură neîncasată','facturi neîncasate') + ', ' + count(y.assets.length,'mijloc fix','mijloace fixe'),
+        assets:y.assets.length ? count(y.assets.length,'fișă','fișe') : 'nu ai mijloace fixe', summary:'1 pagină', invoices:count(y.invoices.length,'factură','facturi'), purchases:count(y.purchases.length,'document','documente')};
+    const empty = {assets:!y.assets.length, invoices:!y.invoices.length, purchases:!y.purchases.length};
+    const sign = '<div class="sign-line"><span>Întocmit: ' + esc(data.profile.name || '') + '</span><span>Data: ____________</span><span>Semnătura: ____________</span></div>';
+    const sheet = (key, title, body) => '<section class="print-sheet" data-sheet="' + key + '"><header class="sheet-head"><div><strong>' + esc(data.profile.name || '') + '</strong>'
+        + (data.profile.taxid ? ' · CUI ' + esc(data.profile.taxid) : '') + '</div><div>Anul ' + current + '</div></header><h2>' + esc(title) + '</h2>' + body + '</section>';
+
+    // Register with monthly subtotals and running totals.
+    let index = 0;
+    const running = [0,0,0,0];
+    const months = [...new Set(y.transactions.map(row => monthOf(row.date)))];
+    const cell = value => '<td class="num">' + (value ? money(value) : '') + '</td>';
+    const registerRows = months.map(month => {
+        const totals = [0,0,0,0];
+        const lines = y.transactions.filter(row => monthOf(row.date) === month).map(row => {
+            const value = Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1);
+            const column = (row.type === 'Încasare' ? 0 : 2) + (row.method === 'Numerar' ? 0 : 1);
+            totals[column] += value; running[column] += value;
+            const invoice = row.invoice && data.rows.find(item => item.id === row.invoice);
+            const purchase = row.purchase && data.rows.find(item => item.id === row.purchase);
+            return '<tr><td>' + ++index + '</td><td>' + esc(row.date) + '</td><td>' + esc(row.reference || invoice?.title || purchase?.reference || '') + '</td><td>' + esc(row.title) + '</td>'
+                + [0,1,2,3].map(position => cell(position === column ? value : 0)).join('') + '</tr>';
+        }).join('');
+        return lines + '<tr class="subtotal"><td colspan="4">Total ' + esc(monthLabel(month)) + '</td>' + totals.map(cell).join('') + '</tr>'
+            + '<tr class="subtotal muted-row"><td colspan="4">Cumulat de la 1 ianuarie</td>' + running.map(cell).join('') + '</tr>';
+    }).join('');
+    const register = y.transactions.length ? '<div class="table-wrap"><table class="print-table"><thead><tr><th>Nr.</th><th>Data</th><th>Document</th><th>Explicații</th><th class="num">Încasări numerar</th><th class="num">Încasări bancă</th><th class="num">Plăți numerar</th><th class="num">Plăți bancă</th></tr></thead><tbody>'
+        + registerRows + '</tbody><tfoot><tr><th colspan="4">Total ' + current + '</th>' + running.map(value => '<th class="num">' + money(value) + '</th>').join('') + '</tr></tfoot></table></div>' + sign
+        : '<p class="muted">Nicio încasare sau plată în ' + current + '.</p>';
+
+    const assetLine = asset => {
+        const schedule = depreciationSchedule(asset);
+        const done = schedule.filter(item => item.year <= current).reduce((sum,item) => sum + item.amount,0);
+        return {done, left:Number(asset.amount) - done, year:schedule.find(item => item.year === current)?.amount || 0};
+    };
+    const table = (head, rows, foot = '') => '<div class="table-wrap"><table class="print-table"><thead><tr>' + head.map(([label,num]) => '<th' + (num ? ' class="num"' : '') + '>' + label + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody>' + foot + '</table></div>';
+    const none = text => '<p class="muted">' + text + '</p>';
+    const receivableTotal = y.receivables.reduce((sum,item) => sum + item.ron,0), payableTotal = y.payables.reduce((sum,item) => sum + item.ron,0);
+    const inventory = '<p class="form-help">Situația elementelor de activ și de pasiv la ' + shortDate(y.end) + ' ' + current + '. Sumele în valută sunt evaluate la cursul din document; contabilul le poate reevalua la cursul BNR din 31 decembrie.</p>'
+        + '<h3>1. Mijloace fixe</h3>' + (y.assets.length ? table([['Denumire'],['Pus în funcțiune'],['Valoare de intrare',1],['Amortizare cumulată',1],['Valoare rămasă',1]],
+            y.assets.map(asset => { const line = assetLine(asset); return '<tr><td>' + esc(asset.title) + '</td><td>' + esc(asset.date) + '</td>' + cell(Number(asset.amount)) + cell(line.done) + '<td class="num">' + money(line.left) + '</td></tr>'; }).join('')) : none('Nu există mijloace fixe.'))
+        + '<h3>2. Stocuri</h3>' + (y.stock.length ? table([['Articol'],['Cantitate',1],['Valoare (lei)',1],['Inventariat']],
+            y.stock.map(item => '<tr><td>' + esc(item.title) + '</td><td class="num">' + item.quantity + '</td>' + cell(item.value) + '<td>' + (item.counted ? esc(item.date) : '<strong>de numărat</strong>') + '</td></tr>').join('')) : none('Nu există stocuri.'))
+        + '<h3>3. Creanțe · facturi emise neîncasate</h3>' + (y.receivables.length ? table([['Factură'],['Data'],['Client'],['Rest de încasat',1],['Lei',1]],
+            y.receivables.map(item => '<tr><td>' + esc(item.row.title) + '</td><td>' + esc(item.row.date) + '</td><td>' + esc(clientName(item.row)) + '</td><td class="num">' + money(item.left) + ' ' + esc(item.row.currency) + '</td>' + cell(item.ron) + '</tr>').join(''),
+            '<tfoot><tr><th colspan="4">Total creanțe</th><th class="num">' + money(receivableTotal) + '</th></tr></tfoot>') : none('Toate facturile emise până la 31 decembrie sunt încasate.'))
+        + '<h3>4. Datorii · achiziții neplătite</h3>' + (y.payables.length ? table([['Document'],['Data'],['Furnizor'],['Rest de plată',1],['Lei',1]],
+            y.payables.map(item => '<tr><td>' + esc(item.row.reference || item.row.title) + '</td><td>' + esc(item.row.date) + '</td><td>' + esc(data.rows.find(row => row.id === item.row.supplier)?.title || item.row.title || '') + '</td><td class="num">' + money(item.left) + ' ' + esc(item.row.currency) + '</td>' + cell(item.ron) + '</tr>').join(''),
+            '<tfoot><tr><th colspan="4">Total datorii</th><th class="num">' + money(payableTotal) + '</th></tr></tfoot>') : none('Nicio achiziție neplătită la 31 decembrie.'))
+        + '<h3>5. Disponibilități</h3>' + table([['Cont'],['Încasări în an',1],['Plăți în an',1],['Sold la 31.12 conform extrasului / numărării',1]],
+            '<tr><td>Bancă (toate conturile)</td>' + cell(y.bank.in) + cell(y.bank.out) + '<td class="num fill-in">______________</td></tr><tr><td>Casierie (numerar)</td>' + cell(y.cash.in) + cell(y.cash.out) + '<td class="num fill-in">______________</td></tr>')
+        + '<p class="form-help">Completează de mână soldul din extrasul de cont la 31 decembrie și numerarul numărat.</p>' + sign;
+
+    const assetsSheets = y.assets.map(asset => '<div class="asset-card"><h3>' + esc(asset.title) + '</h3><p class="muted">Pus în funcțiune: ' + esc(asset.date) + ' · Valoare de intrare: ' + money(Number(asset.amount)) + ' lei · Durată: ' + esc(asset.life) + ' luni · Amortizare liniară'
+        + (asset.reference ? ' · Document: ' + esc(asset.reference) : '') + '</p>'
+        + table([['An'],['Luni',1],['Amortizare',1],['Valoare rămasă',1]], depreciationSchedule(asset).map(item => '<tr' + (item.year === current ? ' class="subtotal"' : '') + '><td>' + item.year + '</td><td class="num">' + item.months + '</td>' + cell(item.amount) + '<td class="num">' + money(item.remaining) + '</td></tr>').join('')) + '</div>').join('');
+
+    const r = y.report;
+    const summary = table([['Indicator'],['Lei',1]], [['Venit brut (încasări)',r.totals.income],['Plăți totale',r.totals.payments],['Cheltuieli deductibile',r.totals.deductible],['Amortizare fiscală',r.totals.depreciation],['Venit net estimat',r.totals.net]]
+            .map(([label,value],position) => '<tr' + (position === 4 ? ' class="subtotal"' : '') + '><td>' + label + '</td><td class="num">' + money(value) + '</td></tr>').join(''))
+        + (r.categories.length ? '<h3>Cheltuieli pe categorii</h3>' + table([['Categorie'],['Plătit',1],['Deductibil',1]], r.categories.map(item => '<tr><td>' + esc(item.name) + '</td>' + cell(item.ron) + cell(item.deductible) + '</tr>').join('')) : '')
+        + (r.clients.length ? '<h3>Încasări pe client</h3>' + table([['Client'],['Încasat',1]], r.clients.map(item => '<tr><td>' + esc(item.name) + '</td>' + cell(item.ron) + '</tr>').join('')) : '')
+        + '<p class="form-help">Estimare pentru declarația unică (D212). Verifică cifrele cu contabilul înainte de depunere.</p>' + sign;
+
+    const invoiceList = table([['Nr.'],['Număr'],['Data'],['Client'],['Total',1],['Lei',1],['e-Factura']], y.invoices.map((row,position) => '<tr><td>' + (position + 1) + '</td><td>' + esc(row.title) + '</td><td>' + esc(row.date) + '</td><td>' + esc(clientName(row)) + '</td><td class="num">' + money(row.total) + ' ' + esc(row.currency) + '</td>' + cell(ronOf(row)) + '<td>' + esc(row.efactura?.index || row.efactura?.status || '—') + '</td></tr>').join(''));
+    const purchaseList = table([['Nr.'],['Data'],['Furnizor'],['Document'],['Sumă',1],['Lei',1],['Atașat']], y.purchases.map((row,position) => '<tr><td>' + (position + 1) + '</td><td>' + esc(row.date) + '</td><td>' + esc(data.rows.find(item => item.id === row.supplier)?.title || '') + '</td><td>' + esc(row.reference || row.title || '') + '</td><td class="num">' + money(row.amount) + ' ' + esc(row.currency || 'RON') + '</td>' + cell(Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1)) + '<td>' + ((row.attachments || []).length ? 'da' : '<strong>nu</strong>') + '</td></tr>').join(''));
+
+    const included = yearEndSections.filter(([key,,,on]) => on && !empty[key]);
+    const cover = '<div class="cover"><p class="eyebrow">Dosarul anului</p><h1>' + current + '</h1><p><strong>' + esc(data.profile.name || '') + '</strong></p>'
+        + (data.profile.taxid ? '<p>CUI ' + esc(data.profile.taxid) + (data.profile.registration ? ' · ' + esc(data.profile.registration) : '') + '</p>' : '') + (data.profile.address ? '<p>' + esc(data.profile.address) + '</p>' : '')
+        + '<h3>Cuprins</h3><ol class="cover-toc">' + yearEndSections.filter(([key]) => key !== 'cover').map(([key,title]) => '<li data-toc="' + key + '">' + esc(title) + '</li>').join('')
+        + '<li>Anexe: facturile primite și bonurile originale, extrasele de cont, recipisele declarațiilor</li></ol><p class="muted">Generat cu Contur la ' + esc(data.today) + '.</p></div>';
+
+    const keepDigital = [
+        ['Facturile emise', count(y.invoices.length,'factură','facturi') + '. Originalul este XML-ul din SPV, deci nu e nevoie să le tipărești. Sunt în pachetul pentru contabil.', endpoint('export',{period:current}), '⬇ Pachet ZIP'],
+        ['Facturile primite și bonurile', count(y.purchases.length,'document','documente') + (y.purchases.length ? ', din care ' + count(y.missingDocs.length,'fără atașament','fără atașament') : '') + '. Păstrează originalele pe hârtie într-un dosar, în ordinea datei.', href('purchases'), 'Vezi achizițiile'],
+        ['Extrasele de cont', 'Descarcă din internet banking extrasele lunare (PDF) pentru ' + current + ', pentru toate conturile folosite de PFA.', '', ''],
+        ['Declarațiile și recipisele', y.filings.length ? count(y.filings.length,'depunere înregistrată','depuneri înregistrate') + ' pentru ' + current + '. Păstrează recipisele cu indexul de încărcare.' : 'Nicio depunere înregistrată pentru ' + current + '. Adaugă D212, D390 etc. cu recipisele.', href('filings'), 'Deschide depunerile'],
+        ['Contractele și procesele-verbale', 'Contractele cu clienții și furnizorii, semnate. Le găsești la Documente, dacă le-ai încărcat.', href('documents'), 'Vezi documentele'],
+    ];
+    return '<div class="yearend">'
+        + '<header class="page-head no-print"><div><p class="eyebrow">Închiderea anului</p><h1>Dosarul anului · ' + current + '</h1><p class="muted">Ce tipărești, ce păstrezi digital și ce verifici înainte. Bifează ce vrei să tipărești și apasă butonul: fiecare document începe pe o pagină nouă.</p></div>'
+        + '<div class="actions">' + button('🖨 Tipărește selecția','print') + '<a class="secondary" href="' + endpoint('export',{period:current}) + '">⬇ Pachet pentru contabil</a>'
+        + '<a class="secondary" data-nav href="' + href('yearend',String(Number(current) - 1)) + '">← ' + (Number(current) - 1) + '</a>'
+        + (current < data.today.slice(0,4) ? '<a class="secondary" data-nav href="' + href('yearend',String(Number(current) + 1)) + '">' + (Number(current) + 1) + ' →</a>' : '') + '</div></header>'
+        + (y.open ? '<p class="notice warn no-print">Anul ' + current + ' nu s-a încheiat. Documentele sunt provizorii: tipărește-le definitiv după 31 decembrie, după ce înregistrezi toate încasările și plățile.</p>' : '')
+        + '<div class="split no-print"><section class="card"><h2>1. Tipărește și semnează</h2><p class="form-help">Recomandat: numerotează paginile, semnează ultima pagină din fiecare registru și păstrează dosarul cel puțin 10 ani. Confirmă cu contabilul ce cere pentru situația ta.</p>'
+        + '<ul class="print-picks">' + yearEndSections.map(([key,title,text,on]) => '<li><label class="check"><input type="checkbox" data-sheet-toggle="' + key + '"' + (on && !empty[key] ? ' checked' : '') + (empty[key] ? ' disabled' : '') + '>'
+            + '<span><strong>' + esc(title) + '</strong><small>' + esc(text) + '</small></span></label><span class="pick-meta">' + esc(details[key]) + (pages[key] ? ' · ~' + count(pages[key],'pagină','pagini') : '') + '</span></li>').join('')
+        + '</ul><p class="muted small" data-print-total>Selectat: ~' + count(included.reduce((sum,[key]) => sum + pages[key],0),'pagină','pagini') + '</p></section>'
+        + '<section class="card"><h2>2. Verifică înainte</h2>' + (y.checks.length ? '<ul class="insight-list">' + y.checks.map(([n,label,text,link]) => '<li class="insight warn"><strong>' + n + ' ' + esc(label) + '</strong><p>' + esc(text) + '</p><a data-nav href="' + link + '">Rezolvă →</a></li>').join('') + '</ul>'
+            : '<p class="notice">Totul arată în ordine pentru ' + current + '.</p>') + '</section></div>'
+        + '<section class="card no-print"><h2>3. Păstrează digital (fără să tipărești)</h2><ul class="keep-list">' + keepDigital.map(([title,text,link,cta]) => '<li><div><strong>' + esc(title) + '</strong><p>' + esc(text) + '</p></div>'
+            + (link ? '<a ' + (link.includes('api=') ? '' : 'data-nav ') + 'href="' + link + '">' + esc(cta) + (link.includes('api=') ? '' : ' →') + '</a>' : '') + '</li>').join('') + '</ul></section>'
+        + '<h2 class="section-title no-print">Previzualizare</h2>'
+        + '<div class="print-pack">'
+        + sheet('cover','',cover).replace('<h2></h2>','')
+        + sheet('register','Registrul de încasări și plăți · ' + current,register)
+        + sheet('inventory','Registrul-inventar · 31 decembrie ' + current,inventory)
+        + (y.assets.length ? sheet('assets','Fișele mijloacelor fixe',assetsSheets) : '')
+        + sheet('summary','Situația veniturilor și cheltuielilor · ' + current,summary)
+        + (y.invoices.length ? sheet('invoices','Opisul facturilor emise · ' + current,invoiceList) : '')
+        + (y.purchases.length ? sheet('purchases','Opisul achizițiilor · ' + current,purchaseList) : '')
+        + '</div></div>';
+}
+
+function syncYearEndSheets() {
+    const pack = q('.print-pack');
+    if (!pack) return;
+    let total = 0;
+    app.querySelectorAll('[data-sheet-toggle]').forEach(input => {
+        const key = input.dataset.sheetToggle;
+        const on = input.checked && !input.disabled;
+        pack.querySelectorAll('[data-sheet="' + key + '"]').forEach(sheet => sheet.classList.toggle('skip-print',!on));
+        pack.querySelectorAll('[data-toc="' + key + '"]').forEach(item => item.hidden = !on);
+        if (on) total += Number((input.closest('li').querySelector('.pick-meta').textContent.match(/~(\d+)/) || [])[1] || 0);
+    });
+    const note = q('[data-print-total]');
+    if (note) note.textContent = 'Selectat: ~' + total + (total === 1 ? ' pagină' : ' pagini');
 }
 
 // ---------- Sending invoices by e-mail ----------
@@ -2060,8 +2198,8 @@ function fillClientFromCompany(form, company) {
     set('address',company.address);
     set('city',company.city);
     if (company.county && form.elements.county) form.elements.county.value = company.county;
-    const picker = q('[data-lookup=countries]',form);
-    if (picker && company.country) picker.dispatchEvent(new CustomEvent('lookup-set',{detail:{id:company.country, label:regionNames.of(company.country)}}));
+    const country = form.elements.country;
+    if (country instanceof HTMLSelectElement && company.country) setPicker(country,company.country,regionNames.of(company.country));
     else set('country',company.country);    // suppliers: plain ISO code field
 }
 
@@ -2091,7 +2229,7 @@ async function lookupCompany(form, trigger) {
         // Warn about an existing client or supplier with the same tax ID (ignoring the RO prefix).
         const digits = value => String(value || '').toUpperCase().replace(/^RO/,'').replace(/[^A-Z0-9]/g,'');
         const kind = q('[data-lookup=countries]',form) ? 'clients' : 'suppliers';
-        const current = new URLSearchParams(location.search).get('id');
+        const current = route().id;
         const twin = data.rows.find(row => row.kind === kind && row.id !== current && digits(row.taxid) && digits(row.taxid) === digits(company.taxid));
         status.className = 'company-status ' + (twin ? 'warn' : level);
         status.textContent = text + (twin ? ' Atenție: există deja ' + twin.title + ' cu același cod; evită dublurile.' : '');
@@ -2120,7 +2258,7 @@ function clientHistory(client) {
     }).filter(days => days !== null);
     const average = paidLate.length ? Math.round(paidLate.reduce((sum,days) => sum + days,0) / paidLate.length) : null;
     const recurring = Object.entries(data.recurring || {}).find(([,entry]) => entry.client === client.id);
-    return '<section class="card client-history"><header class="card-head"><h2>Istoric facturare</h2><a class="primary" data-nav href="' + href('invoices','new') + '&client=' + client.id
+    return '<section class="card client-history"><header class="card-head"><h2>Istoric facturare</h2><a class="primary" data-nav href="' + href('invoices','new') + '?client=' + client.id
         + (invoices[0] ? '&from=' + invoices[0].id : '') + '">＋ Factură pentru ' + esc(client.title) + '</a></header>'
         + (invoices.length
             ? '<div class="metrics">' + Object.values(totals).map(item => '<article class="metric"><p>Facturat ' + esc(item.currency) + ' · ' + year + '</p><strong>' + format(item.year) + ' <small>' + esc(item.currency) + '</small></strong>'
@@ -2559,7 +2697,7 @@ function todos() {
         detail:'Rest de încasat ' + format(outstandingOf(row)) + ' ' + row.currency + '. '
             + ((row.emails || []).filter(item => item.kind === 'reminder').length ? 'Ultimul reminder: ' + String((row.emails || []).filter(item => item.kind === 'reminder').pop().date).slice(0,10) + '. ' : '')
             + 'Trimite un reminder sau înregistrează încasarea.',
-        due:row.due, href:href('invoices',row.id) + '&remind=1', cta:'Trimite reminder',
+        due:row.due, href:href('invoices',row.id) + '?remind=1', cta:'Trimite reminder',
     }));
 
     // RO e-Factura upload for domestic clients (5 calendar days)
@@ -2639,10 +2777,14 @@ function todos() {
         key:'inventory:' + year, group:'Evidență', title:'Inventarierea anuală · ' + year,
         detail:'Verifică stocurile, mijloacele fixe și soldurile la 31 decembrie.', due:year + '-12-31', href:href('inventory'), cta:'Deschide inventarul',
     });
+    if (today.slice(5) >= '12-01') add({
+        key:'yearend:' + year, group:'Evidență', title:'Pregătește dosarul anului ' + year,
+        detail:'Vezi ce tipărești (registrul de încasări și plăți, registrul-inventar, fișele mijloacelor fixe) și ce verifici înainte.', due:year + '-12-31', href:href('yearend',year), cta:'Deschide dosarul',
+    });
     if (today.slice(5) <= '01-31') add({
         key:'register:' + lastYear, group:'Evidență', title:'Descarcă și arhivează registrul de încasări și plăți ' + lastYear,
-        detail:'Exportă registrul pentru anul încheiat și păstrează-l împreună cu documentele.', due:year + '-01-31',
-        download:endpoint('register',{year:lastYear}), cta:'Descarcă registrul',
+        detail:'Tipărește dosarul anului încheiat: registrul, registrul-inventar și fișele mijloacelor fixe, apoi păstrează-l împreună cu documentele.', due:year + '-01-31',
+        href:href('yearend',lastYear), cta:'Deschide dosarul anului',
     });
 
     // Monthly backup
@@ -2749,11 +2891,11 @@ function growthInsights(g) {
     const share = top && g.revenue12 ? top.total / g.revenue12 : 0;
     if (top && share >= .5) insights.push({tone:'warn', title:'Depinzi de ' + top.name + ' pentru ' + Math.round(share * 100) + '% din venit',
         text:'Un singur client mare este un risc. Obiectiv: niciun client peste 40%. Rezervă 2–3 ore pe săptămână pentru prospectare până adaugi încă 1–2 clienți stabili.',
-        href:href('clients','new'), cta:'Adaugă un prospect'});
+        href:href('growth') + '#analiza', cta:'Vezi analiza clienților'});
     g.ranking.filter(entry => entry.months.size >= 3).slice(0,2).forEach(entry => insights.push({tone:'good',
         title:entry.name + ' te plătește constant (' + entry.months.size + ' luni)',
         text:'Propune un abonament lunar (retainer) cu un volum fix de ore sau livrabile. Îți stabilizează venitul și justifică un preț mai bun pentru disponibilitate garantată.',
-        href:href('documents','new') + '&type=' + encodeURIComponent('Ofertă') + '&client=' + entry.id, cta:'Scrie oferta de retainer'}));
+        href:href('documents','new') + '?type=' + encodeURIComponent('Ofertă') + '&client=' + entry.id, cta:'Scrie oferta de retainer'}));
     g.dormant.slice(0,3).forEach(row => insights.push({tone:'idea', title:'Reactivează ' + clientName(row),
         text:'Ultima factură acum ' + daysBetween(row.date,data.today) + ' zile (' + row.title + '). Un mesaj scurt — „Cum merge proiectul? Am o idee pentru…” — aduce adesea un proiect nou. Clienții existenți cumpără mai ușor decât cei noi.',
         href:href('clients',row.client), cta:'Deschide clientul'}));
@@ -2762,7 +2904,7 @@ function growthInsights(g) {
         href:href('documents',doc.id), cta:'Vezi oferta'}));
     g.neverBilled.slice(0,2).forEach(client => insights.push({tone:'idea', title:client.title + ' nu a fost facturat niciodată',
         text:'Transformă contactul într-un proiect: trimite o ofertă mică, cu termen clar (un audit, un prototip, o zi de lucru).',
-        href:href('documents','new') + '&type=' + encodeURIComponent('Ofertă') + '&client=' + client.id, cta:'Creează ofertă'}));
+        href:href('documents','new') + '?type=' + encodeURIComponent('Ofertă') + '&client=' + client.id, cta:'Creează ofertă'}));
     g.steadyPrice.slice(0,2).forEach(entry => insights.push({tone:'idea', title:'Același preț pentru ' + entry.name + ' de peste 10 luni',
         text:'Anunță o ajustare anuală de 8–15% cu 30 de zile înainte, legată de inflație și de rezultatele livrate. Clienții mulțumiți acceptă de obicei.',
         href:href('clients',entry.id), cta:'Deschide clientul'}));
@@ -2795,8 +2937,294 @@ const playbook = [
     ['Crește tarifele anual','În ianuarie anunță noile tarife pentru clienții existenți. Pentru clienții noi folosește direct tariful nou.'],
 ];
 
+// ---------- Client analytics ----------
+const chartPalette = ['#285138','#c6a779','#5f8fa3','#a4584a','#8aa37a','#7a6a9a'];
+const chartOther = '#cfd6cc';
+// An SVG, because the security policy blocks inline styles.
+const swatch = color => '<svg class="swatch" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2.5" fill="' + color + '"/></svg>';
+const regionName = code => { try { return new Intl.DisplayNames(['ro'],{type:'region'}).of(code === 'EL' ? 'GR' : code) || code; } catch { return code; } };
+const pct = (part, whole) => whole ? part / whole * 100 : 0;
+const shortMonth = month => new Intl.DateTimeFormat('ro-RO',{month:'short',timeZone:'UTC'}).format(new Date(month + '-01T00:00:00Z')).replace('.','');
+
+function pricingModel(unit) {
+    const value = String(unit || '').trim().toLowerCase();
+    if (/^(h|ore|or[ăa]|hour|hours|hr)$/.test(value)) return 'La oră';
+    if (/^(zi|zile|day|days)$/.test(value)) return 'La zi';
+    if (/^(lun[ăa]|luni|lunar|month|months|abonament)$/.test(value)) return 'Abonament lunar';
+    return 'Preț fix / bucată';
+}
+
+// Splits each invoice's RON value across its lines, so services and pricing models get their share.
+function invoiceLineShares(row) {
+    const lines = (row.lines || []).map(line => ({line, amount:Number(line.total) || Number(line.quantity || 1) * Number(line.price || 0)}));
+    const sum = lines.reduce((total,item) => total + item.amount,0);
+    return sum > 0 ? lines.filter(item => item.amount > 0).map(item => ({...item, ron:ronOf(row) * item.amount / sum}))
+        : [{line:{title:row.title, unit:''}, amount:0, ron:ronOf(row)}];
+}
+
+function clientAnalytics(g) {
+    const today = data.today;
+    const year = today.slice(0,4);
+    const minus = days => new Date(Date.parse(today + 'T00:00:00Z') - days * dayMs).toISOString().slice(0,10);
+    const from12 = minus(365), from24 = minus(730);
+    const last12 = g.issued.filter(row => row.date > from12 && row.date <= today);
+    const prev12 = g.issued.filter(row => row.date > from24 && row.date <= from12);
+    const clients = new Map();
+    g.issued.forEach(row => {
+        const entry = clients.get(row.client) || {id:row.client, name:clientName(row), country:(row.client_snapshot?.country || clientOf(row).country || 'RO').toUpperCase(),
+            revenue12:0, revenueAll:0, invoices:0, invoices12:0, first:row.date, last:row.date, payDays:[], outstanding:0, overdue:0, services:new Set(), months:new Set()};
+        const ron = ronOf(row);
+        entry.revenueAll += ron; entry.invoices++;
+        if (row.date < entry.first) entry.first = row.date;
+        if (row.date > entry.last) { entry.last = row.date; entry.name = clientName(row); }
+        if (row.date > from12) { entry.revenue12 += ron; entry.invoices12++; entry.months.add(monthOf(row.date)); }
+        const paid = data.rows.filter(item => item.kind === 'transactions' && item.invoice === row.id && item.type === 'Încasare').map(item => item.date).sort()[0];
+        if (paid) entry.payDays.push(daysBetween(row.date,paid));
+        const open = outstandingOf(row) * Number(row.rate || 1);
+        entry.outstanding += open;
+        if (row.due && row.due < today) entry.overdue += open;
+        (row.lines || []).forEach(line => { const title = String(line.title || '').trim().toLowerCase(); if (title) entry.services.add(title); });
+        clients.set(row.client,entry);
+    });
+    const list = [...clients.values()].map(entry => {
+        const silent = daysBetween(entry.last,today);
+        const status = daysBetween(entry.first,today) <= 90 ? 'Nou' : silent > 180 ? 'Pierdut' : silent > 75 ? 'Adormit' : 'Activ';
+        // What the client brought in the 12 months before their last invoice: the value at stake if they come back.
+        const before = g.issued.filter(row => row.client === entry.id && row.date > new Date(Date.parse(entry.last + 'T00:00:00Z') - 365 * dayMs).toISOString().slice(0,10))
+            .reduce((total,row) => total + ronOf(row),0);
+        return {...entry, status, silent, yearBefore:before,
+            payAverage:entry.payDays.length ? entry.payDays.reduce((a,b) => a + b,0) / entry.payDays.length : null};
+    }).sort((a,b) => b.revenue12 - a.revenue12 || b.revenueAll - a.revenueAll);
+
+    const revenue12 = last12.reduce((total,row) => total + ronOf(row),0);
+    const active = list.filter(entry => entry.revenue12 > 0);
+    const hhi = revenue12 ? active.reduce((total,entry) => total + (entry.revenue12 / revenue12) ** 2,0) : 0;
+    const prevClients = new Set(prev12.map(row => row.client));
+    const kept = [...prevClients].filter(id => last12.some(row => row.client === id)).length;
+
+    const services = new Map(), models = new Map(), countries = new Map();
+    last12.forEach(row => {
+        const country = (row.client_snapshot?.country || clientOf(row).country || 'RO').toUpperCase();
+        countries.set(country,(countries.get(country) || 0) + ronOf(row));
+        invoiceLineShares(row).forEach(({line,ron}) => {
+            const key = String(line.title || 'Fără denumire').trim().toLowerCase();
+            const service = services.get(key) || {label:String(line.title || 'Fără denumire').trim(), value:0, clients:new Set(), units:new Map(), quantity:0};
+            service.value += ron; service.clients.add(row.client);
+            service.units.set(String(line.unit || '').trim(),(service.units.get(String(line.unit || '').trim()) || 0) + Number(line.quantity || 0));
+            services.set(key,service);
+            const model = pricingModel(line.unit);
+            models.set(model,(models.get(model) || 0) + ron);
+        });
+    });
+    const months = Array.from({length:12},(_,index) => shiftMonth(monthOf(today),index - 11));
+    return {list, active, revenue12, months, last12,
+        effective:hhi ? 1 / hhi : 0,
+        top3:pct(active.slice(0,3).reduce((total,entry) => total + entry.revenue12,0),revenue12),
+        newThisYear:list.filter(entry => entry.first.startsWith(year)).length,
+        retention:prevClients.size ? pct(kept,prevClients.size) : null, previousClients:prevClients.size,
+        services:[...services.values()].sort((a,b) => b.value - a.value),
+        models:[...models.entries()].map(([label,value]) => ({label,value})).sort((a,b) => b.value - a.value),
+        countries:[...countries.entries()].map(([code,value]) => ({label:regionName(code), code, value})).sort((a,b) => b.value - a.value)};
+}
+
+function groupTop(entries, limit = 5) {
+    const sorted = entries.filter(entry => entry.value > 0).sort((a,b) => b.value - a.value);
+    if (sorted.length <= limit + 1) return sorted;
+    return [...sorted.slice(0,limit), {label:'Alții (' + (sorted.length - limit) + ')', value:sorted.slice(limit).reduce((total,entry) => total + entry.value,0), other:true}];
+}
+
+function donutChart(title, subtitle, entries, center) {
+    const total = entries.reduce((sum,entry) => sum + entry.value,0);
+    if (!total) return '<section class="card donut-card"><h3>' + esc(title) + '</h3><p class="muted">Apare după primele facturi emise.</p></section>';
+    let offset = 0;
+    const parts = entries.map((entry,index) => {
+        const share = entry.value / total * 100;
+        const color = entry.other ? chartOther : chartPalette[index % chartPalette.length];
+        const arc = '<circle r="15.9155" cx="21" cy="21" fill="none" stroke="' + color + '" stroke-width="5.5" stroke-dasharray="' + share.toFixed(3) + ' ' + (100 - share).toFixed(3)
+            + '" stroke-dashoffset="' + (25 - offset).toFixed(3) + '"><title>' + esc(entry.label) + ' · ' + format(entry.value) + ' lei · ' + share.toFixed(0) + '%</title></circle>';
+        offset += share;
+        return {arc, color, share, entry};
+    });
+    return '<section class="card donut-card"><h3>' + esc(title) + '</h3><p class="muted small">' + esc(subtitle) + '</p><div class="donut">'
+        + '<svg viewBox="0 0 42 42" role="img" aria-label="' + esc(title + ': ' + parts.map(part => part.entry.label + ' ' + part.share.toFixed(0) + '%').join(', ')) + '">'
+        + '<circle r="15.9155" cx="21" cy="21" fill="none" stroke="#edf1ea" stroke-width="5.5"/>' + parts.map(part => part.arc).join('')
+        + '<text x="21" y="20.5" text-anchor="middle" class="donut-value">' + esc(center[0]) + '</text><text x="21" y="25.5" text-anchor="middle" class="donut-label">' + esc(center[1]) + '</text></svg>'
+        + '<ul class="donut-legend">' + parts.map(part => '<li>' + swatch(part.color) + '<span>' + esc(part.entry.label) + '</span><strong>' + part.share.toFixed(0) + '%</strong></li>').join('') + '</ul>'
+        + '</div></section>';
+}
+
+function clientMonthsChart(a) {
+    const top = a.active.slice(0,4);
+    const keys = [...top.map(entry => entry.id),'other'];
+    const values = a.months.map(month => {
+        const totals = {};
+        a.last12.filter(row => monthOf(row.date) === month).forEach(row => {
+            const key = top.some(entry => entry.id === row.client) ? row.client : 'other';
+            totals[key] = (totals[key] || 0) + ronOf(row);
+        });
+        return totals;
+    });
+    const peak = Math.max(1,...values.map(totals => Object.values(totals).reduce((sum,value) => sum + value,0)));
+    const color = key => key === 'other' ? chartOther : chartPalette[top.findIndex(entry => entry.id === key)];
+    const name = key => key === 'other' ? 'Alți clienți' : top.find(entry => entry.id === key).name;
+    const bars = a.months.map((month,index) => {
+        let y = 165;
+        const stack = keys.filter(key => values[index][key]).map(key => {
+            const height = 150 * values[index][key] / peak;
+            y -= height;
+            return '<rect x="' + (index * 52 + 11) + '" y="' + y.toFixed(1) + '" width="30" height="' + Math.max(.5,height).toFixed(1) + '" fill="' + color(key) + '"><title>'
+                + esc(shortMonth(month) + ' · ' + name(key) + ' · ' + format(values[index][key]) + ' lei') + '</title></rect>';
+        }).join('');
+        return '<g' + (index === 11 ? ' class="current"' : '') + '>' + stack + '<text x="' + (index * 52 + 26) + '" y="191" text-anchor="middle">' + esc(shortMonth(month)) + '</text></g>';
+    }).join('');
+    const legend = keys.filter(key => key !== 'other' || values.some(totals => totals.other))
+        .map(key => '<span>' + swatch(color(key)) + esc(name(key)) + '</span>').join('');
+    return '<section class="card chart"><header><div><h2>Facturat pe lună, pe clienți</h2><p class="muted">Ultimele 12 luni, în lei · vezi cine aduce venitul în fiecare lună</p></div></header>'
+        + '<svg viewBox="0 0 624 203" role="img" aria-label="Venit lunar pe clienți"><path d="M0 165H624 M0 115H624 M0 65H624 M0 15H624" class="grid-line"/>' + bars + '</svg>'
+        + '<div class="chart-legend">' + legend + '</div></section>';
+}
+
+function clientTable(a) {
+    if (!a.list.length) return '';
+    const tone = {Activ:'success', Nou:'optional', Adormit:'', Pierdut:'required'};
+    const rows = a.list.slice(0,15).map(entry => '<tr><td data-label="Client"><a data-nav href="' + href('clients',entry.id) + '">' + esc(entry.name) + '</a><span class="muted small">' + esc(regionName(entry.country)) + ' · din ' + esc(shortDate(entry.first)) + ' ' + entry.first.slice(0,4) + '</span></td>'
+        + '<td data-label="Venit 12 luni" class="num">' + format(entry.revenue12) + '<span class="muted small">' + pct(entry.revenue12,a.revenue12).toFixed(0) + '% din total</span></td>'
+        + '<td data-label="Facturi" class="num">' + entry.invoices12 + ' <span class="muted">/ ' + entry.invoices + '</span></td>'
+        + '<td data-label="Factură medie" class="num">' + format(entry.revenueAll / entry.invoices) + '</td>'
+        + '<td data-label="Plătește în" class="num">' + (entry.payAverage === null ? '—' : Math.round(entry.payAverage) + ' zile') + '</td>'
+        + '<td data-label="De încasat" class="num">' + (entry.outstanding > .005 ? format(entry.outstanding) + (entry.overdue > .005 ? '<span class="small overdue-text">' + format(entry.overdue) + ' restant</span>' : '') : '—') + '</td>'
+        + '<td data-label="Ultima factură">' + esc(relativePast(entry.silent)) + '</td>'
+        + '<td data-label="Stare"><span class="badge ' + tone[entry.status] + '">' + entry.status + '</span></td></tr>').join('');
+    return '<section class="card"><header class="card-head"><h2>Fișa clienților</h2><span class="muted small">Facturi: ultimele 12 luni / total · sume în lei</span></header>'
+        + '<div class="table-wrap"><table class="records-table client-stats"><thead><tr><th>Client</th><th class="num">Venit 12 luni</th><th class="num">Facturi</th><th class="num">Factură medie</th><th class="num">Plătește în</th><th class="num">De încasat</th><th>Ultima factură</th><th>Stare</th></tr></thead><tbody>'
+        + rows + '</tbody></table></div>' + (a.list.length > 15 ? '<p class="muted small">Primii 15 din ' + a.list.length + ' clienți.</p>' : '') + '</section>';
+}
+
+const relativePast = days => days <= 0 ? 'azi' : days === 1 ? 'ieri' : days < 60 ? 'acum ' + days + ' zile' : 'acum ' + Math.round(days / 30) + ' luni';
+
+// ---------- Step-by-step plan: understand the business, then pick new income ----------
+function moneyIdeas(g, a) {
+    const ideas = [];
+    const topService = a.services[0];
+    const sellers = a.services.filter(service => service.value > 0);
+    const steady = a.list.filter(entry => g.steadyPrice.some(item => item.id === entry.id));
+    const raiseBase = (steady.length ? steady : a.active.slice(0,3)).reduce((total,entry) => total + entry.revenue12,0);
+    if (raiseBase > 0) ideas.push({impact:raiseBase * .1, title:'Crește tariful cu 10% la ' + (steady.length ? 'clienții cu același preț de peste 10 luni' : 'primii 3 clienți'),
+        text:'Cel mai rapid bani noi: nu cer muncă în plus. Anunță cu 30 de zile înainte, legat de inflație și de rezultatele livrate.',
+        first:'Scrie azi un e-mail de 5 rânduri cu noul tarif, aplicabil de luna viitoare.', href:href('clients',(steady[0] || a.active[0]).id), cta:'Deschide clientul'});
+    const dormant = a.list.filter(entry => ['Adormit','Pierdut'].includes(entry.status) && entry.yearBefore > 0).slice(0,5);
+    const dormantValue = dormant.reduce((total,entry) => total + entry.yearBefore,0);
+    if (dormant.length) ideas.push({impact:dormantValue * .3, title:'Reactivează ' + dormant.length + (dormant.length === 1 ? ' client vechi' : ' clienți vechi'),
+        text:dormant.map(entry => entry.name).join(', ') + ' au adus împreună ' + format(dormantValue) + ' lei în anul dinaintea pauzei. Estimarea presupune că revine cam o treime din acest venit.',
+        first:'Trimite fiecăruia un mesaj personal: „Cum merge proiectul? Am o idee pentru…”', href:href('clients',dormant[0].id), cta:'Deschide primul client'});
+    const loyal = a.active.filter(entry => entry.months.size >= 3);
+    if (loyal.length) ideas.push({impact:loyal.reduce((total,entry) => total + entry.revenue12,0) * .1, title:'Transformă ' + loyal.length + (loyal.length === 1 ? ' client constant' : ' clienți constanți') + ' în abonamente lunare',
+        text:'Un retainer (ore sau livrabile fixe pe lună) îți stabilizează venitul și justifică un preț cu ~10% mai mare pentru disponibilitate garantată.',
+        first:'Propune un pachet lunar egal cu media lor lunară, plus o oră de prioritate.', href:href('documents','new') + '?type=' + encodeURIComponent('Ofertă') + '&client=' + loyal[0].id, cta:'Scrie oferta'});
+    const oneOff = a.list.filter(entry => entry.invoices === 1 && entry.status !== 'Nou');
+    if (oneOff.length) ideas.push({impact:oneOff.reduce((total,entry) => total + entry.revenueAll,0) * .15, title:oneOff.length + (oneOff.length === 1 ? ' client a cumpărat' : ' clienți au cumpărat') + ' o singură dată',
+        text:'După un proiect încheiat, oferă mentenanță, suport sau o a doua etapă. Estimarea: 15% din valoarea primului proiect, recurent.',
+        first:'Creează în catalog un serviciu „Mentenanță lunară” cu preț fix și trimite-l acestor clienți.', href:href('products','new'), cta:'Adaugă serviciul'});
+    if (sellers.length >= 2) {
+        const single = a.active.filter(entry => entry.services.size === 1);
+        if (single.length) ideas.push({impact:single.reduce((total,entry) => total + entry.revenue12,0) * .1, title:single.length + (single.length === 1 ? ' client folosește' : ' clienți folosesc') + ' un singur serviciu de-al tău',
+            text:'Vinzi ' + sellers.length + ' servicii diferite, dar unii clienți cunosc doar unul. Vânzarea încrucișată către clienți existenți e mult mai ușoară decât un client nou.',
+            first:'Trimite-le lista serviciilor tale, cu un exemplu concret pentru fiecare.', href:href('clients',single[0].id), cta:'Deschide clientul'});
+    }
+    const overdue = a.list.reduce((total,entry) => total + entry.overdue,0);
+    if (overdue > .005) ideas.push({impact:overdue, once:true, title:'Încasează ' + format(overdue) + ' lei restanți',
+        text:'Bani deja câștigați, dar neîncasați. Cere avans de 30–50% la proiectele noi și scurtează termenul de plată.',
+        first:'Trimite reminder pentru fiecare factură restantă, azi.', href:href('invoices'), cta:'Vezi facturile'});
+    ideas.sort((x,y) => y.impact - x.impact);
+    const skill = topService ? '„' + topService.label + '”' : 'serviciul tău principal';
+    const foreignShare = pct(a.countries.filter(entry => entry.code !== 'RO').reduce((total,entry) => total + entry.value,0),a.revenue12);
+    const extra = [
+        {title:'Împachetează ' + skill + ' într-un produs cu preț fix', text:'Un pachet cu nume, livrabile și preț clar („Audit în 5 zile”, „Mentenanță lunară”) se vinde mai ușor și te scoate din plafonul orelor facturate.',
+            first:'Scrie pe o pagină: pentru cine e, ce primește, în cât timp și cât costă.', href:href('products','new'), cta:'Creează pachetul'},
+        foreignShare < 25
+            ? {title:'Vinde și în afara României', text:'Doar ' + foreignShare.toFixed(0) + '% din venit vine din alte țări. Clienții din UE plătesc frecvent tarife mai mari, iar facturarea cu taxare inversă e deja pregătită în aplicație.',
+                first:'Creează un profil pe Malt sau Contra și traduce 2 studii de caz în engleză.', href:href('vat'), cta:'Vezi TVA UE'}
+            : {title:'Extinde-te pe o piață nouă', text:foreignShare.toFixed(0) + '% din venit vine deja din străinătate. Țintește o țară nouă sau o nișă în care ai deja un client mulțumit ca referință.',
+                first:'Alege o țară și o industrie, apoi contactează 10 firme similare cu cel mai bun client al tău.', href:href('clients','new'), cta:'Adaugă un prospect'},
+        {title:'Predă ce știi', text:'Workshopuri, mentorat sau un curs scurt despre ' + skill + '. Același know-how, vândut de mai multe ori, fără să depinzi de un singur client.',
+            first:'Anunță un workshop online de 2 ore pentru 5–10 persoane și vezi câți se înscriu.', href:href('documents','new') + '?type=' + encodeURIComponent('Ofertă'), cta:'Schițează oferta'},
+        {title:'Creează un produs digital', text:'Șabloane, checklist-uri, pluginuri sau ghiduri din munca pe care o repeți. Se vând fără timpul tău și aduc și clienți noi.',
+            first:'Notează ce ai făcut de cel puțin 3 ori anul acesta: acela e primul produs.', href:href('products','new'), cta:'Adaugă în catalog'},
+        {title:'Parteneriate și comisioane de recomandare', text:'Freelancerii și agențiile complementare (design, marketing, contabilitate) au clienți care au nevoie de tine. Oferă 10% comision pentru recomandări.',
+            first:'Fă o listă cu 5 oameni cu servicii complementare și propune-le un schimb de recomandări.', href:href('clients','new'), cta:'Adaugă un partener'},
+    ];
+    return [...ideas, ...extra];
+}
+
+function planSteps(g, a) {
+    const top = a.active[0];
+    const service = a.services[0];
+    const services3 = pct(a.services.slice(0,3).reduce((total,entry) => total + entry.value,0),a.revenue12);
+    const model = a.models[0];
+    const recurring = a.active.filter(entry => entry.months.size >= 3).length;
+    const payDays = g.payDays.length ? Math.round(g.payDays.reduce((x,y) => x + y,0) / g.payDays.length) : null;
+    const foreign = pct(a.countries.filter(entry => entry.code !== 'RO').reduce((total,entry) => total + entry.value,0),a.revenue12);
+    const overdue = a.list.reduce((total,entry) => total + entry.overdue,0);
+    const dormant = a.list.filter(entry => ['Adormit','Pierdut'].includes(entry.status));
+    const verdict = a.effective >= 4 ? ['success','Diversificat'] : a.effective >= 2.5 ? ['','Moderat'] : ['required','Concentrat'];
+    const ideas = moneyIdeas(g,a);
+    const steps = [
+        ['Înțelege ce vinzi', 'Primul pas e să știi din ce faci bani, nu din ce crezi că faci bani.',
+            service ? '<p><strong>' + pct(service.value,a.revenue12).toFixed(0) + '%</strong> din venitul ultimelor 12 luni vine din „' + esc(service.label) + '”'
+                + (a.services.length > 1 ? '; primele ' + Math.min(3,a.services.length) + ' servicii aduc <strong>' + services3.toFixed(0) + '%</strong>.' : '.') + '</p>'
+                + '<ol class="plan-facts">' + a.services.slice(0,3).map(entry => '<li>' + esc(entry.label) + ' · <strong>' + format(entry.value) + ' lei</strong> · ' + entry.clients.size + (entry.clients.size === 1 ? ' client' : ' clienți') + '</li>').join('') + '</ol>'
+            : '<p class="muted">Emite facturi cu denumiri clare pe rânduri (din catalog) ca să vezi ce servicii aduc banii.</p>',
+            'Întreabă-te: serviciul care aduce cei mai mulți bani e și cel pe care vrei să-l faci? Dacă nu, acolo începe schimbarea.', href('products'), 'Vezi catalogul'],
+        ['Vezi cui vinzi', 'Clienții și piețele tale arată cât de stabil e venitul.',
+            top ? '<p>Ai <strong>' + a.active.length + (a.active.length === 1 ? ' client activ' : ' clienți activi') + '</strong> în ultimele 12 luni. Cel mai mare, ' + esc(top.name) + ', aduce <strong>' + pct(top.revenue12,a.revenue12).toFixed(0)
+                + '%</strong>. Diversificare: <span class="badge ' + verdict[0] + '">' + verdict[1] + '</span> (echivalentul a ' + a.effective.toFixed(1) + ' clienți egali; țintă: 4+).</p>'
+                + '<p>' + foreign.toFixed(0) + '% din venit vine din afara României' + (a.retention === null ? '.' : '; ai păstrat <strong>' + a.retention.toFixed(0) + '%</strong> din clienții de anul trecut.') + '</p>'
+            : '<p class="muted">Nicio factură în ultimele 12 luni.</p>',
+            'Regulă simplă: niciun client peste 40% din venit. Dacă îl pierzi mâine, cât timp rezisti?', href('clients'), 'Vezi clienții'],
+        ['Verifică cum ești plătit', 'Modul de facturare decide cât de mult poți crește.',
+            model ? '<p>' + a.models.map(entry => esc(entry.label) + ': <strong>' + pct(entry.value,a.revenue12).toFixed(0) + '%</strong>').join(' · ') + '</p>'
+                + '<p>' + recurring + (recurring === 1 ? ' client te plătește' : ' clienți te plătesc') + ' în cel puțin 3 luni diferite' + (payDays === null ? '.' : '; încasezi în medie în <strong>' + payDays + ' zile</strong>.') + '</p>'
+            : '<p class="muted">Apare după primele facturi.</p>',
+            'Venitul la oră e plafonat de ore. Pachetele cu preț fix și abonamentele lunare cresc fără să muncești mai mult.', href('settings'), 'Termen de plată implicit'],
+        ['Găsește banii lăsați pe masă', 'Înainte de clienți noi, recuperează ce e deja aproape.',
+            '<ul class="plan-facts">'
+                + '<li>' + (overdue > .005 ? '<strong>' + format(overdue) + ' lei</strong> restanți de încasat' : 'Nicio factură restantă') + '</li>'
+                + '<li>' + (dormant.length ? '<strong>' + dormant.length + '</strong> ' + (dormant.length === 1 ? 'client inactiv' : 'clienți inactivi') + ' de peste 75 de zile: ' + esc(dormant.slice(0,3).map(entry => entry.name).join(', ')) : 'Toți clienții sunt activi') + '</li>'
+                + '<li>' + (g.steadyPrice.length ? '<strong>' + g.steadyPrice.length + '</strong> ' + (g.steadyPrice.length === 1 ? 'client cu același preț' : 'clienți cu același preț') + ' de peste 10 luni' : 'Prețurile au fost actualizate în ultimul an') + '</li>'
+                + '<li>' + (g.offers.length ? '<strong>' + g.offers.length + '</strong> ' + (g.offers.length === 1 ? 'ofertă fără răspuns' : 'oferte fără răspuns') : 'Nicio ofertă în așteptare') + '</li></ul>',
+            'Fiecare rând de mai sus se rezolvă cu un singur e-mail. Fă-le pe toate săptămâna aceasta.', href('invoices'), 'Vezi facturile'],
+        ['Alege 1–2 surse noi de venit', 'Ordonate după impactul estimat din datele tale. Începe cu prima, nu cu toate.',
+            '<ol class="money-ideas">' + ideas.map(idea => '<li><div class="idea-head"><strong>' + esc(idea.title) + '</strong>' + (idea.impact ? '<span class="delta up">≈ +' + format(Math.round(idea.impact)) + (idea.once ? ' lei, o dată' : ' lei/an') + '</span>' : '') + '</div>'
+                + '<p>' + esc(idea.text) + '</p><p class="idea-first"><span>Primul pas:</span> ' + esc(idea.first) + '</p>'
+                + '<a data-nav href="' + idea.href + '">' + esc(idea.cta) + ' →</a></li>').join('') + '</ol>',
+            'Pune prima idee în calendar ca sarcină săptămânală și revino aici peste o lună să vezi ce s-a schimbat în cifre.', href('calendar','new'), 'Programează în calendar'],
+    ];
+    return '<section class="card plan" id="plan"><header class="card-head"><div><p class="eyebrow">Plan în 5 pași</p><h2>Ce faci acum și cum poți câștiga mai mult</h2></div></header>'
+        + steps.map(([title,lead,body,tip,link,cta],index) => '<article class="step"><span class="step-number">' + (index + 1) + '</span><div><div class="step-title"><h3>' + esc(title) + '</h3></div>'
+            + '<p class="muted">' + esc(lead) + '</p>' + body + '<p class="plan-tip">' + esc(tip) + '</p><a data-nav href="' + link + '">' + esc(cta) + ' →</a></div></article>').join('') + '</section>';
+}
+
+function clientAnalyticsSection(g) {
+    const a = clientAnalytics(g);
+    if (!a.list.length) return '<section class="card"><h2>Analiza clienților</h2><p class="muted">Graficele și planul apar după ce emiți primele facturi.</p></section>';
+    const top = a.active[0];
+    return '<h2 class="section-title" id="analiza">Analiza clienților</h2>'
+        + '<div class="metrics">'
+        + '<article class="card metric"><p>Clienți activi</p><strong>' + a.active.length + '</strong><span class="muted small">' + a.newThisYear + ' noi în ' + data.today.slice(0,4) + '</span></article>'
+        + '<article class="card metric"><p>Top 3 clienți</p><strong>' + a.top3.toFixed(0) + '%</strong><span class="muted small">din venitul pe 12 luni</span></article>'
+        + '<article class="card metric"><p>Diversificare</p><strong>' + a.effective.toFixed(1) + '</strong><span class="muted small">clienți „egali” echivalenți · țintă 4+</span></article>'
+        + '<article class="card metric"><p>Clienți păstrați</p><strong>' + (a.retention === null ? '—' : a.retention.toFixed(0) + '%') + '</strong><span class="muted small">' + (a.previousClients ? 'din ' + a.previousClients + ' clienți din anul anterior' : 'fără date pentru anul anterior') + '</span></article>'
+        + '</div><div class="donut-grid">'
+        + donutChart('Venit pe clienți','Ultimele 12 luni',groupTop(a.active.map(entry => ({label:entry.name, value:entry.revenue12}))),[top ? pct(top.revenue12,a.revenue12).toFixed(0) + '%' : '—','cel mai mare'])
+        + donutChart('Venit pe servicii','Rândurile facturilor, ultimele 12 luni',groupTop(a.services.map(entry => ({label:entry.label, value:entry.value}))),[String(a.services.length),a.services.length === 1 ? 'serviciu' : 'servicii'])
+        + donutChart('Venit pe țări','După țara clientului',groupTop(a.countries.map(entry => ({label:entry.label, value:entry.value})),4),[String(a.countries.length),a.countries.length === 1 ? 'țară' : 'țări'])
+        + donutChart('Mod de facturare','Oră, zi, abonament sau preț fix',a.models,[a.models[0] ? pct(a.models[0].value,a.revenue12).toFixed(0) + '%' : '—','cel mai folosit'])
+        + '</div>' + clientMonthsChart(a) + clientTable(a) + planSteps(g,a);
+}
+
 function growthPage() {
     const g = growthData();
+    const newOpportunities = (data.scout?.opportunities || []).filter(item => item.status === 'Nou').length;
     const insights = growthInsights(g);
     const concentration = g.ranking.slice(0,5).map(entry => {
         const pct = g.revenue12 ? entry.total / g.revenue12 * 100 : 0;
@@ -2805,7 +3233,8 @@ function growthPage() {
     }).join('');
     const average = g.payDays.length ? Math.round(g.payDays.reduce((a,b) => a + b,0) / g.payDays.length) + ' zile' : '—';
     return '<header class="page-head"><div><p class="eyebrow">Creștere</p><h1>Proiecte noi și clienți</h1><p class="muted">Recomandări calculate din facturile și clienții tăi, plus tactici dovedite pentru freelanceri.</p></div>'
-        + '<a class="primary" data-nav href="' + href('documents','new') + '&type=' + encodeURIComponent('Ofertă') + '">＋ Ofertă nouă</a></header>'
+        + '<div class="actions"><a class="secondary" data-nav href="' + href('scout') + '">✧ Asistent AI' + (newOpportunities ? ' · ' + newOpportunities + (newOpportunities === 1 ? ' nouă' : ' noi') : '') + '</a>'
+        + '<a class="primary" data-nav href="' + href('documents','new') + '?type=' + encodeURIComponent('Ofertă') + '">＋ Ofertă nouă</a></div></header>'
         + '<div class="metrics">'
         + '<article class="card metric"><p>Facturat ultimele 12 luni</p><strong>' + format(g.revenue12) + ' <small>lei</small></strong>' + change(g.revenue12,g.prev12) + '</article>'
         + '<article class="card metric"><p>Ultimele 3 luni</p><strong>' + format(g.revenue3) + ' <small>lei</small></strong>' + change(g.revenue3,g.prev3) + '</article>'
@@ -2816,7 +3245,7 @@ function growthPage() {
             + (item.href ? '<a data-nav href="' + item.href + '">' + esc(item.cta) + ' →</a>' : '') + '</li>').join('') + '</ul>'
             : '<p class="muted">Emite câteva facturi și înregistrează încasările; recomandările personalizate apar automat.</p>') + '</section>'
         + '<section class="card"><h2>Venit pe clienți</h2><p class="muted">Ultimele 12 luni, în lei</p>' + (concentration ? '<ul class="bars">' + concentration + '</ul>' : '<p class="muted">Nicio factură emisă în ultimele 12 luni.</p>') + '</section>'
-        + '</div><section class="card"><h2>Tactici pentru proiecte noi</h2><div class="playbook">' + playbook.map(([title,text],index) => '<article><span>' + (index + 1) + '</span><div><h3>' + esc(title) + '</h3><p>' + esc(text) + '</p></div></article>').join('') + '</div></section>';
+        + '</div>' + clientAnalyticsSection(g) + '<section class="card"><h2>Tactici pentru proiecte noi</h2><div class="playbook">' + playbook.map(([title,text],index) => '<article><span>' + (index + 1) + '</span><div><h3>' + esc(title) + '</h3><p>' + esc(text) + '</p></div></article>').join('') + '</div></section>';
 }
 
 function growthPreview() {
@@ -2828,6 +3257,438 @@ function growthPreview() {
             + (item.href ? ' <a data-nav href="' + item.href + '">' + esc(item.cta) + ' →</a>' : '') + '</li>').join('') + '</ul>'
             : '<p class="muted">' + esc(playbook[new Date(data.today).getUTCDate() % playbook.length][1]) + '</p>') + '</section>';
 }
+
+// ---------- AI assistant: opportunities found online, settings, outreach ----------
+function scoutSuggestion() {
+    const a = clientAnalytics(growthData());
+    const services = a.services.slice(0,5).map(service => service.label).join(', ');
+    const countries = a.countries.slice(0,3).map(entry => entry.label).join(', ');
+    return services ? 'Servicii: ' + services + '.' + (countries ? ' Clienți din: ' + countries + '.' : '') : '';
+}
+
+function scoutOpportunity(item) {
+    const tone = item.score >= 8 ? 'success' : item.score >= 6 ? 'pending' : '';
+    return '<article class="opportunity' + (item.status === 'Nou' ? ' is-new' : '') + '" id="' + esc(item.id) + '" data-status="' + esc(item.status) + '">'
+        + '<header><span class="badge ' + tone + '" title="Potrivire">' + item.score + '/10</span><span class="muted small">' + esc(item.type) + ' · găsit ' + esc(item.found) + '</span></header>'
+        + '<h3><a href="' + esc(item.url) + '" target="_blank" rel="noopener noreferrer">' + esc(item.title) + ' ↗</a></h3>'
+        + '<p class="muted small">' + esc([item.organization, item.location, item.source, item.value, item.deadline ? 'termen ' + item.deadline : ''].filter(Boolean).join(' · ')) + '</p>'
+        + (item.why ? '<p>' + esc(item.why) + '</p>' : '') + (item.next_step ? '<p class="idea-first"><span>Pasul următor:</span> ' + esc(item.next_step) + '</p>' : '')
+        + (item.contacted ? '<p class="muted small">Contactat: ' + esc(item.contacted) + '</p>' : '')
+        + '<div class="opportunity-actions"><label class="field compact"><span class="visually-hidden">Stare</span><select data-scout-status="' + esc(item.id) + '">'
+        + data.scout.statuses.map(status => '<option' + (status === item.status ? ' selected' : '') + '>' + esc(status) + '</option>').join('') + '</select></label>'
+        + (item.contact_email ? '<button type="button" data-scout="write" data-id="' + esc(item.id) + '">✉ Scrie lui ' + esc(item.contact_name || item.contact_email) + '</button>'
+            : '<span class="muted small">Fără e-mail public: aplică direct din anunț.</span>') + '</div></article>';
+}
+
+function scoutPage() {
+    const s = data.scout || {settings:{}, providers:{}, opportunities:[], ideas:[], types:[], statuses:[]};
+    const o = s.settings;
+    const active = s.opportunities.filter(item => item.status !== 'Ignorat');
+    const ignored = s.opportunities.length - active.length;
+    const fresh = active.filter(item => item.status === 'Nou').length;
+    const provider = s.providers[o.provider] || {};
+    const option = (value, label, current) => '<option value="' + esc(value) + '"' + (String(current) === String(value) ? ' selected' : '') + '>' + esc(label) + '</option>';
+    const number = (key, label, min, max, help = '') => '<label class="field"><span>' + esc(label) + '</span><input name="' + key + '" type="number" min="' + min + '" max="' + max + '" step="1" required value="' + esc(o[key]) + '">'
+        + (help ? '<small class="field-help">' + esc(help) + '</small>' : '') + '</label>';
+    const check = (key, label) => '<input type="hidden" name="' + key + '" value="0"><label class="check"><input type="checkbox" name="' + key + '" value="1"' + (o[key] === '1' ? ' checked' : '') + '> ' + esc(label) + '</label>';
+    const area = (key, label, rows, help = '', placeholder = '') => '<label class="field wide"><span>' + esc(label) + '</span><textarea name="' + key + '" rows="' + rows + '"' + (placeholder ? ' placeholder="' + esc(placeholder) + '"' : '') + '>' + esc(o[key]) + '</textarea>'
+        + (help ? '<small class="field-help">' + esc(help) + '</small>' : '') + '</label>';
+    const schedule = {off:'oprit', instant:'la fiecare ' + o.interval + ' ore, cu e-mail imediat', daily:'zilnic după ora ' + o.hour, weekly:'săptămânal'}[o.frequency] || 'oprit';
+    const usage = s.usage && s.usage.at ? 'Ultima căutare: ' + (s.usage.searches || 0) + ' căutări web, ' + format((s.usage.input || 0) / 1000).replace(/,00$/,'') + 'k tokeni intrare, '
+        + format((s.usage.output || 0) / 1000).replace(/,00$/,'') + 'k ieșire · ' + esc(s.usage.model || '') : '';
+
+    return '<header class="page-head"><div><p class="eyebrow">Creștere · asistent AI</p><h1>Oportunități găsite online</h1><p class="muted">Asistentul citește un rezumat al activității tale, caută pe internet proiecte, licitații, joburi, granturi și clienți potriviți '
+        + 'și îți trimite pe e-mail ce merită. Tu decizi ce faci cu ele.</p></div><div class="actions">'
+        + '<button type="button" class="primary" data-scout="run"' + (s.hasKey ? '' : ' disabled') + '>⌕ Caută acum</button><button type="button" data-scout="settings">⚙ Setări</button></div></header>'
+        + '<p class="muted small" data-scout-status-line>' + (s.hasKey ? 'Conectat la ' + esc(provider.label || o.provider) + ' · rulează ' + esc(schedule) + (s.lastRun ? ' · ultima rulare ' + esc(s.lastRun.slice(0,16).replace('T',' ')) : ' · nu a rulat încă') : 'Adaugă o cheie API în setările de mai jos ca să pornești asistentul.')
+        + (usage ? '<br>' + usage : '') + '</p><p role="alert"></p>'
+        + (s.error ? '<p class="notice warn">Ultima rulare a eșuat: ' + esc(s.error) + '</p>' : '')
+        + (!s.hasKey ? '<section class="card"><h2>Cum îl pornești</h2><ol class="plan-facts">'
+            + '<li>Creează o cheie API: <strong>Claude</strong> în <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> sau <strong>OpenAI</strong> în <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a>. Plata se face direct la furnizor, după utilizare.</li>'
+            + '<li>Descrie-ți activitatea, locația și sursele în setări. Rezumatul din facturi pleacă fără numele, CUI-urile sau adresele clienților.</li>'
+            + '<li>Alege cât de des caută și pragul de la care primești e-mail. Căutarea rulează din sarcina programată (cron); o poți porni și manual.</li></ol></section>' : '')
+        + (s.summary || s.ideas.length ? '<section class="card"><h2>Rezumatul ultimei căutări</h2>' + (s.summary ? '<p>' + esc(s.summary) + '</p>' : '')
+            + (s.ideas.length ? '<ul class="insight-list">' + s.ideas.map(idea => '<li class="insight idea"><strong>' + esc(idea.title) + '</strong><p>' + esc(idea.text) + '</p></li>').join('') + '</ul>' : '') + '</section>' : '')
+        + '<section class="card"><header class="card-head"><h2>Oportunități' + (fresh ? ' · ' + fresh + (fresh === 1 ? ' nouă' : ' noi') : '') + '</h2><span class="muted small">Verifică fiecare anunț la sursă înainte să aplici.</span></header>'
+        + (active.length ? '<div class="opportunity-list">' + active.map(scoutOpportunity).join('') + '</div>' : '<p class="muted">' + (s.hasKey ? 'Nicio oportunitate încă. Apasă „Caută acum”.' : 'Apar aici după prima căutare.') + '</p>')
+        + (ignored ? '<details class="todo-more"><summary>Ignorate (' + ignored + ')</summary><div class="opportunity-list">' + s.opportunities.filter(item => item.status === 'Ignorat').map(scoutOpportunity).join('') + '</div></details>' : '')
+        + '</section>'
+        + '<section class="card" id="scout-settings"><h2>Setări asistent</h2><form id="scout-form">'
+        + '<div class="profile-section"><h3>1. Conexiune AI</h3><div class="fields">'
+        + '<label class="field"><span>Furnizor</span><select name="provider">' + Object.entries(s.providers).map(([key,value]) => option(key,value.label,o.provider)).join('') + '</select></label>'
+        + '<label class="field"><span>Cheie API' + (s.hasKey ? ' · salvată, lasă gol pentru a o păstra' : '') + '</span><input name="api_key" type="password" autocomplete="off" spellcheck="false" placeholder="' + (o.provider === 'openai' ? 'sk-proj-…' : 'sk-ant-…') + '"></label>'
+        + '<label class="field"><span>Model · Opțional</span><input name="model" value="' + esc(o.model) + '" placeholder="Implicit: ' + esc(provider.model || '') + '"><small class="field-help">Lasă gol pentru modelul recomandat.</small></label>'
+        + '</div>' + (s.hasKey ? '<button type="button" class="text-button danger-text" data-scout="remove-key">Șterge cheia</button>' : '')
+        + '<p class="form-help">Cheia rămâne pe serverul tău și nu este afișată în pagină. Cost orientativ cu Claude: 10 USD la 1.000 de căutări web, plus tokenii; o rulare cu 8 căutări costă de obicei sub 1 USD.</p></div>'
+        + '<div class="profile-section"><h3>2. Când caută și când îți scrie</h3><div class="fields">'
+        + '<label class="field"><span>Frecvență</span><select name="frequency">' + [['off','Oprit'],['instant','Imediat · caută la câteva ore, e-mail pe loc'],['daily','Zilnic'],['weekly','Săptămânal']].map(([v,l]) => option(v,l,o.frequency)).join('') + '</select></label>'
+        + number('hour','Ora (pentru zilnic / săptămânal)',0,23)
+        + '<label class="field"><span>Ziua (pentru săptămânal)</span><select name="weekday">' + ['Luni','Marți','Miercuri','Joi','Vineri','Sâmbătă','Duminică'].map((day,index) => option(index + 1,day,o.weekday)).join('') + '</select></label>'
+        + number('interval','La câte ore (pentru „Imediat”)',1,168)
+        + number('min_score','Trimite e-mail de la scorul',1,10,'Din 10. Primești doar oportunitățile cu potrivire cel puțin atât de bună.')
+        + '</div><p class="form-help">E-mailurile pleacă la ' + esc(data.profile.notification_email || 'adresa pentru notificări din Setări') + '. Sarcina programată (cron) trebuie să ruleze cel puțin o dată pe oră.</p></div>'
+        + '<div class="profile-section"><h3>3. Ce caută</h3><div class="fields">'
+        + area('activity','Ce faci, pe scurt',3,'Domeniu, servicii, tipul de clienți pe care îi vrei, ce nu vrei.', scoutSuggestion() || 'Ex.: dezvoltare web și magazine online pentru firme mici; mentenanță lunară')
+        + '<div class="field wide"><button type="button" class="text-button" data-scout="suggest">↺ Completează din facturile mele</button></div>'
+        + '<label class="field"><span>Cuvinte-cheie și competențe</span><input name="keywords" value="' + esc(o.keywords) + '" placeholder="Ex.: WordPress, Shopify, React, SEO"></label>'
+        + '<label class="field"><span>Oraș</span><input name="city" value="' + esc(o.city || data.profile.city || '') + '" placeholder="Ex.: Cluj-Napoca"></label>'
+        + searchPicker('country','Țară','countries',o.country || 'RO')
+        + '<label class="field"><span>Piețe țintă</span><input name="markets" value="' + esc(o.markets) + '" placeholder="Ex.: România, Germania, remote UE"></label>'
+        + '<div class="field wide">' + check('remote','Acceptă și proiecte de la distanță') + '</div>'
+        + '<fieldset class="field wide type-picks"><legend>Tipuri de oportunități</legend>' + s.types.map(type => '<label class="check"><input type="checkbox" name="types" value="' + esc(type) + '"' + ((o.types || []).includes(type) ? ' checked' : '') + '> ' + esc(type) + '</label>').join('') + '</fieldset>'
+        + area('sources','Surse (una pe rând)',6,'Site-uri, platforme sau tipuri de surse. Asistentul le verifică pe acestea și caută și în altele relevante.')
+        + area('exclude','Exclude · Opțional',2,'Firme, site-uri sau cuvinte de evitat, separate prin virgulă.')
+        + number('max_results','Oportunități pe rulare (maximum)',1,20) + number('searches','Căutări web pe rulare (maximum)',1,30,'Mai multe căutări înseamnă rezultate mai bune, dar cost mai mare.')
+        + '</div></div>'
+        + '<div class="profile-section"><h3>4. Contactare</h3><div class="fields">'
+        + '<label class="field"><span>Limba mesajelor</span><select name="language">' + option('ro','Română (engleză pentru firmele din afară)',o.language) + option('en','Engleză',o.language) + '</select></label>'
+        + area('pitch','Despre tine, pentru mesaje',3,'Experiență, rezultate, linkuri către portofoliu. Asistentul le folosește în mesajele de prezentare.')
+        + area('signature','Semnătură',3,'Nume, telefon, site. Apare sub fiecare mesaj trimis.')
+        + '<div class="field wide">' + check('auto_contact','Contactează automat oportunitățile potrivite') + '<small class="field-help">Trimite mesajul propus doar când anunțul are o adresă de e-mail publică și scorul e cel puțin cel de mai jos; '
+        + 'niciodată de două ori aceleiași adrese sau firme și cel mult numărul zilnic ales. Fiecare mesaj are semnătura ta și o opțiune de dezabonare, iar răspunsurile vin la adresa ta de notificări. '
+        + 'Mesajele nesolicitate trebuie să respecte GDPR: scrie doar firmelor, pe subiectul anunțului lor.</small></div>'
+        + number('contact_score','Contactează automat de la scorul',1,10) + number('daily_limit','Mesaje automate pe zi (maximum)',0,20)
+        + '</div><p class="muted small">Trimise automat azi: ' + (s.contactedToday || 0) + '.</p></div>'
+        + '<div class="actions"><button class="primary">Salvează setările</button></div><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>';
+}
+
+function bindScoutPage() {
+    const form = q('#scout-form');
+    if (!form) return;
+    const refreshScout = scout => { data.scout = scout; render(); };
+    // Links from the e-mail open the page at one opportunity (scout#id).
+    const target = location.hash && document.getElementById(location.hash.slice(1));
+    if (target && !form.dataset.scrolled) { form.dataset.scrolled = '1'; target.scrollIntoView({block:'center'}); target.classList.add('highlight'); }
+    form.onsubmit = async event => {
+        event.preventDefault();
+        await submitForm(form,async () => {
+            const fields = values(form);
+            fields.types = new FormData(form).getAll('types');
+            refreshScout((await api('scout-settings',fields)).scout);
+            toast('Setările asistentului au fost salvate');
+        });
+    };
+    const page = q('#content');
+    page.addEventListener('change',async event => {
+        const control = event.target.closest('[data-scout-status]');
+        if (!control) return;
+        try { refreshScout((await api('scout-status',{id:control.dataset.scoutStatus, status:control.value})).scout); toast('Stare actualizată'); }
+        catch (failure) { error(failure.message); }
+    });
+    page.addEventListener('click',async event => {
+        const trigger = event.target.closest('[data-scout]');
+        if (!trigger) return;
+        const action = trigger.dataset.scout;
+        if (action === 'settings') q('#scout-settings').scrollIntoView({block:'start', behavior:'smooth'});
+        else if (action === 'suggest') {
+            const suggestion = scoutSuggestion();
+            if (suggestion) form.elements.activity.value = suggestion;
+            else toast('Emite câteva facturi ca să pot descrie activitatea.','error');
+        } else if (action === 'remove-key' && await confirmAction('Ștergi cheia API?','Asistentul se oprește până adaugi o cheie nouă.','Șterge')) {
+            await submitForm(form,async () => refreshScout((await api('scout-settings',{remove_key:true})).scout));
+        } else if (action === 'run') {
+            trigger.disabled = true;
+            const line = q('[data-scout-status-line]');
+            line.textContent = 'Caută pe internet… durează de obicei 1–3 minute. Poți lăsa pagina deschisă.';
+            try {
+                const result = await api('scout-run',{});
+                refreshScout(result.scout);
+                toast(result.result.added ? result.result.added + (result.result.added === 1 ? ' oportunitate nouă' : ' oportunități noi') : 'Nicio oportunitate nouă de data aceasta');
+            } catch (failure) {
+                trigger.disabled = false;
+                line.textContent = '';
+                error(failure.message);
+            }
+        } else if (action === 'write') {
+            const item = data.scout.opportunities.find(entry => entry.id === trigger.dataset.id);
+            if (!item) return;
+            const dialog = openDialog('Scrie lui ' + (item.contact_name || item.contact_email),'<form><p class="form-help">Către <strong>' + esc(item.contact_email) + '</strong> · despre <a href="' + esc(item.url) + '" target="_blank" rel="noopener noreferrer">' + esc(item.title) + '</a>. '
+                + 'Semnătura și opțiunea de dezabonare se adaugă automat; răspunsurile vin la ' + esc(data.profile.notification_email || 'adresa ta') + '.</p>'
+                + '<div class="fields">' + field('subject','Subiect',item.subject,'text',true) + '</div>'
+                + '<label class="field wide"><span>Mesaj</span><textarea name="message" rows="10" required>' + esc(item.message) + '</textarea></label>'
+                + '<p role="alert"></p><p class="form-status" data-form-status role="status"></p><div class="actions"><button type="button" class="dialog-cancel">Anulează</button><button class="primary">Trimite</button></div></form>');
+            const message = q('form',dialog);
+            q('.dialog-cancel',dialog).onclick = () => { if (!message.dataset.pending) dialog.close(); };
+            message.onsubmit = async submit => {
+                submit.preventDefault();
+                await submitForm(message,async () => {
+                    const result = await api('scout-contact',{id:item.id, ...values(message)});
+                    dialog.close();
+                    refreshScout(result.scout);
+                    toast('Mesaj trimis către ' + item.contact_email);
+                });
+            };
+        }
+    });
+}
+
+// ---------- Time tracking: projects, timer, entries and the live report shared with a client ----------
+const timeProjects = () => data.rows.filter(row => row.kind === 'projects').sort((a,b) => a.title.localeCompare(b.title,'ro'));
+const timeEntries = project => data.rows.filter(row => row.kind === 'time' && (!project || row.project === project))
+    .sort((a,b) => b.date.localeCompare(a.date) || b.created - a.created);
+const runningEntry = () => data.rows.find(row => row.kind === 'time' && row.running);
+const projectOf = entry => data.rows.find(row => row.kind === 'projects' && row.id === entry.project) || {title:'Proiect șters', rate:'', currency:'RON'};
+const timeClient = project => data.rows.find(row => row.kind === 'clients' && row.id === project.client)?.title || '';
+const elapsedSeconds = started => Math.max(0,Math.floor(Date.now() / 1000 + (data.clockOffset || 0)) - Number(started));
+const entryMinutes = entry => entry.running ? Math.floor(elapsedSeconds(entry.started) / 60) : Number(entry.minutes || 0);
+const timeTotal = entries => entries.reduce((sum,entry) => sum + entryMinutes(entry),0);
+const duration = minutes => minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h ' + String(minutes % 60).padStart(2,'0') + 'm';
+const stopwatch = seconds => Math.floor(seconds / 3600) + ':' + String(Math.floor(seconds / 60) % 60).padStart(2,'0') + ':' + String(seconds % 60).padStart(2,'0');
+const reportLink = project => location.origin + appBase + 'report/' + project.share;
+
+function weekStart(date) {
+    const day = new Date(date + 'T00:00:00Z');
+    day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
+    return day.toISOString().slice(0,10);
+}
+
+// Billable value of some entries, per currency: "1.200,00 EUR + 300,00 RON".
+function timeValue(entries) {
+    const totals = {};
+    for (const entry of entries) {
+        const project = projectOf(entry);
+        if (entry.billable === '1' && Number(project.rate)) totals[project.currency] = (totals[project.currency] || 0) + entryMinutes(entry) / 60 * Number(project.rate);
+    }
+    return Object.entries(totals).map(([currency,total]) => format(total) + ' ' + esc(currency)).join(' + ');
+}
+
+// Shown in the top bar on every page while the timer runs.
+function timerChip() {
+    const entry = runningEntry();
+    return entry ? '<a class="timer-chip" data-nav href="' + href('time') + '" title="' + esc(projectOf(entry).title) + '"><i class="live-dot"></i><span data-elapsed="' + entry.started + '">' + stopwatch(elapsedSeconds(entry.started)) + '</span></a>' : '';
+}
+
+function timerCard(project) {
+    const entry = runningEntry();
+    if (entry) {
+        const current = projectOf(entry);
+        return '<section class="card timer is-running"><div class="timer-main"><p class="eyebrow"><i class="live-dot"></i> Lucrezi la <a data-nav href="' + href('time',entry.project) + '">' + esc(current.title) + '</a></p>'
+            + '<input id="timer-title" data-running="' + esc(entry.id) + '" maxlength="500" value="' + esc(entry.title) + '" placeholder="La ce lucrezi acum?" aria-label="La ce lucrezi acum"></div>'
+            + '<strong class="timer-clock" data-elapsed="' + entry.started + '">' + stopwatch(elapsedSeconds(entry.started)) + '</strong>'
+            + '<button type="button" class="timer-stop" data-time="stop" data-id="' + esc(entry.id) + '">■ Oprește</button><p role="alert"></p></section>';
+    }
+    const projects = timeProjects().filter(item => item.archived !== '1');
+    if (!projects.length || project?.archived === '1') return '';
+    const last = project?.id || timeEntries()[0]?.project;
+    return '<section class="card timer"><div class="timer-main"><input id="timer-title" maxlength="500" placeholder="La ce lucrezi?" aria-label="La ce lucrezi"></div>'
+        + (project ? '<input type="hidden" id="timer-project" value="' + esc(project.id) + '">'
+            : '<label class="timer-project"><span class="visually-hidden">Proiect</span><select id="timer-project">' + projects.map(item => '<option value="' + esc(item.id) + '"' + (item.id === last ? ' selected' : '') + '>' + esc(item.title) + '</option>').join('') + '</select></label>')
+        + '<button type="button" class="primary timer-start" data-time="start">▶ Pornește</button><p role="alert"></p></section>';
+}
+
+function timeMetrics(entries) {
+    const month = entries.filter(entry => monthOf(entry.date) === monthOf(data.today));
+    const tiles = [['Azi',entries.filter(entry => entry.date === data.today)], ['Săptămâna aceasta',entries.filter(entry => entry.date >= weekStart(data.today))], ['Luna aceasta',month], ['Total',entries]];
+    return '<div class="metrics">' + tiles.map(([label,rows]) => '<article class="card metric"><p>' + label + '</p><strong>' + duration(timeTotal(rows)) + '</strong><span class="muted small">' + (timeValue(rows) || '&nbsp;') + '</span></article>').join('') + '</div>';
+}
+
+function timeEntryList(entries, withProject) {
+    const days = {};
+    for (const entry of entries) (days[entry.date] ||= []).push(entry);
+    const dayLabel = date => new Intl.DateTimeFormat('ro-RO',{weekday:'long', day:'numeric', month:'long', year:'numeric', timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z'));
+    return Object.entries(days).map(([date,rows]) => '<section class="time-day"><header><h3>' + dayLabel(date) + '</h3><strong>' + duration(timeTotal(rows)) + '</strong></header><ul>'
+        + rows.map(entry => '<li><div class="time-text">' + (entry.title ? esc(entry.title) : '<span class="muted">Fără descriere</span>')
+            + (withProject ? '<a class="small" data-nav href="' + href('time',entry.project) + '">' + esc(projectOf(entry).title) + '</a>' : '') + (entry.billable === '1' ? '' : ' <span class="badge optional">Nefacturabil</span>') + '</div>'
+            + (entry.running ? '<span class="time-length"><i class="live-dot"></i> în curs</span>'
+                : '<span class="time-length">' + duration(entryMinutes(entry)) + '</span><button type="button" class="text-button" data-time="edit" data-id="' + esc(entry.id) + '" aria-label="Modifică intervalul">✎</button>'
+                    + '<button type="button" class="text-button" data-time="delete" data-id="' + esc(entry.id) + '" aria-label="Șterge intervalul">✕</button>') + '</li>').join('') + '</ul></section>').join('');
+}
+
+function budgetBar(project, minutes) {
+    if (!Number(project.budget)) return '';
+    const used = minutes / 60 / Number(project.budget) * 100;
+    return '<div class="time-budget"><progress class="bar" max="100" value="' + Math.min(100,used) + '"></progress><span class="small' + (used > 100 ? ' overdue-text' : ' muted') + '">' + Math.round(used) + '% din ' + esc(Number(project.budget)) + ' ore</span></div>';
+}
+
+function projectCard(project) {
+    const entries = timeEntries(project.id);
+    const running = runningEntry()?.project === project.id;
+    return '<article class="card project-card' + (running ? ' is-running' : '') + '"><header><div><h3><a data-nav href="' + href('time',project.id) + '">' + esc(project.title) + '</a></h3><p class="muted small">' + (esc(timeClient(project)) || 'Fără client') + '</p></div>'
+        + (running ? '<span class="live-dot" title="Cronometrul merge"></span>' : project.archived === '1' ? badge('Arhivat') : '<button type="button" class="round-play" data-time="start" data-project="' + esc(project.id) + '" aria-label="Pornește cronometrul pentru ' + esc(project.title) + '">▶</button>') + '</header>'
+        + '<p class="project-hours"><strong>' + duration(timeTotal(entries)) + '</strong> <span class="muted">' + duration(timeTotal(entries.filter(entry => monthOf(entry.date) === monthOf(data.today)))) + ' luna aceasta</span></p>'
+        + budgetBar(project,timeTotal(entries)) + '<footer class="small muted">' + (project.share ? '🔗 Raport partajat' : 'Nepartajat') + '</footer></article>';
+}
+
+function shareCard(project) {
+    if (!project.share) {
+        return '<section class="card share-card"><h2>Raport live pentru client</h2><p>Creează un link unic pe care îl trimiți clientului. Vede orele pe acest proiect, actualizate în timp real, fără cont și fără parolă.</p>'
+            + '<div class="actions"><button type="button" class="primary" data-time="share" data-mode="on">🔗 Creează linkul</button></div><p role="alert"></p></section>';
+    }
+    const visible = ['orele și descrierile', project.show_invoices === '1' && project.client ? 'toate facturile emise către ' + timeClient(project) : '', project.show_amounts === '1' && project.rate ? 'tariful și valoarea orelor' : '',
+        project.show_budget === '1' && project.budget ? 'bugetul de ore' : ''].filter(Boolean).join(', ');
+    return '<section class="card share-card is-shared"><header class="card-head"><h2>Raport live pentru client</h2>' + '<span class="badge success">Activ din ' + esc(shortDate(project.shared_at)) + '</span></header>'
+        + '<div class="share-link"><input id="share-url" readonly value="' + esc(reportLink(project)) + '" aria-label="Linkul raportului"><button type="button" class="primary" data-time="copy">Copiază</button>'
+        + '<a class="secondary" href="' + esc(reportLink(project)) + '" target="_blank" rel="noopener">Deschide ↗</a></div>'
+        + '<p class="form-help">Oricine are linkul vede: ' + esc(visible) + '. Se deschide în ' + (project.language === 'Engleză' ? 'engleză' : 'română') + (project.language_switch === '1' ? ', iar clientul poate schimba limba din pagină' : '') + '. Alegi limba și ce apare din „Modifică proiectul”.</p>'
+        + '<div class="actions"><button type="button" class="text-button" data-time="share" data-mode="renew">↻ Înlocuiește linkul</button><button type="button" class="text-button danger-text" data-time="share" data-mode="off">Oprește partajarea</button></div><p role="alert"></p></section>';
+}
+
+function timePage(id) {
+    const projects = timeProjects();
+    const project = projects.find(item => item.id === id);
+    if (id && !project) return '<h1>Proiectul nu există</h1><p><a data-nav href="' + href('time') + '">← Timp lucrat</a></p>';
+    if (project) {
+        const entries = timeEntries(project.id);
+        return '<a class="back" data-nav href="' + href('time') + '">← Timp lucrat</a><header class="page-head"><div><h1>' + esc(project.title) + '</h1><p class="muted">'
+            + [timeClient(project) ? '<a data-nav href="' + href('clients',project.client) + '">' + esc(timeClient(project)) + '</a>' : 'Fără client', Number(project.rate) ? format(project.rate) + ' ' + esc(project.currency) + ' / oră' : ''].filter(Boolean).join(' · ')
+            + (project.archived === '1' ? ' ' + badge('Arhivat') : '') + '</p></div><div class="actions"><button type="button" data-time="project" data-id="' + esc(project.id) + '">✎ Modifică proiectul</button>'
+            + '<button type="button" data-time="add" data-project="' + esc(project.id) + '">＋ Interval manual</button></div></header>'
+            + timerCard(project) + timeMetrics(entries) + (Number(project.budget) ? '<section class="card"><h2>Buget de ore</h2>' + budgetBar(project,timeTotal(entries)) + '</section>' : '') + shareCard(project)
+            + '<section class="card"><h2>Ore lucrate</h2>' + (timeEntryList(entries,false) || '<p class="muted">Pornește cronometrul sau adaugă un interval manual.</p>') + '</section>'
+            + '<button type="button" class="text-button danger-text" data-time="project-delete" data-id="' + esc(project.id) + '">Șterge proiectul</button>';
+    }
+    const entries = timeEntries();
+    const active = projects.filter(item => item.archived !== '1'), archived = projects.filter(item => item.archived === '1');
+    return '<header class="page-head"><div><h1>Timp lucrat</h1><p class="muted">Cronometrează munca pe proiecte și trimite clientului un raport live.</p></div><div class="actions">'
+        + (active.length ? '<button type="button" data-time="add">＋ Interval manual</button>' : '') + '<button type="button" class="' + (active.length ? '' : 'primary') + '" data-time="project">＋ Proiect</button></div></header>'
+        + (!projects.length ? '<section class="card empty"><h2>Adaugă primul proiect</h2><p class="muted">Alege clientul și, dacă vrei, tariful pe oră. Apoi pornești cronometrul dintr-un click și îi trimiți clientului un link cu orele lucrate și facturile lui.</p><button type="button" class="primary" data-time="project">＋ Proiect</button></section>' : '')
+        + timerCard() + (projects.length ? timeMetrics(entries) : '')
+        + (active.length ? '<div class="project-grid">' + active.map(projectCard).join('') + '</div>' : '')
+        + (archived.length ? '<details class="todo-more"><summary>Proiecte arhivate (' + archived.length + ')</summary><div class="project-grid">' + archived.map(projectCard).join('') + '</div></details>' : '')
+        + (entries.length ? '<section class="card"><h2>Intervale recente</h2>' + timeEntryList(entries.slice(0,30),true) + '</section>' : '');
+}
+
+function timeDialog(title, content, submit, work) {
+    const dialog = openDialog(title,'<form>' + content + '<p role="alert"></p><p class="form-status" data-form-status role="status"></p><div class="actions"><button type="button" class="dialog-cancel">Anulează</button><button class="primary">' + submit + '</button></div></form>');
+    const form = q('form',dialog);
+    q('.dialog-cancel',dialog).onclick = () => { if (!form.dataset.pending) dialog.close(); };
+    form.onsubmit = async event => {
+        event.preventDefault();
+        await submitForm(form,async () => { await work(values(form)); dialog.close(); });
+    };
+    return form;
+}
+
+async function refreshTime(id) {
+    data = await api('data');
+    if (id !== undefined) history.pushState(null,'',href('time',id));
+    render();
+}
+
+function projectDialog(project = {}) {
+    const isNew = !project.id;
+    const check = (key, label, on) => '<label class="check"><input type="checkbox" name="' + key + '" value="1"' + (on ? ' checked' : '') + '> ' + label + '</label>';
+    const form = timeDialog(isNew ? 'Proiect nou' : 'Modifică proiectul','<div class="fields">' + field('title','Nume proiect',project.title,'text',true) + searchPicker('client','Client','clients',project.client || '')
+        + field('rate','Tarif pe oră · Opțional',project.rate) + currencyInput(project.currency || 'EUR') + field('budget','Buget de ore · Opțional',project.budget)
+        + '<label class="field"><span>Limba raportului</span><select name="language">' + ['Română','Engleză'].map(item => '<option' + (item === project.language ? ' selected' : '') + '>' + item + '</option>').join('') + '</select></label></div>'
+        + '<div class="profile-section"><h3>Ce vede clientul în raport</h3><p class="form-help">Orele și descrierile apar mereu. În plus:</p>'
+        + check('language_switch','Butonul EN / RO, ca să poată schimba limba. Nebifat: raportul este doar în limba aleasă mai sus',project.language_switch === '1')
+        + check('show_invoices','Istoricul facturilor: toate facturile emise către acest client, cu pozițiile și starea plății',isNew || project.show_invoices === '1')
+        + check('show_amounts','Tariful și valoarea orelor',project.show_amounts === '1') + check('show_budget','Bugetul de ore și cât s-a folosit',isNew || project.show_budget === '1') + '</div>'
+        + (isNew ? '' : '<div class="profile-section">' + check('archived','Arhivează proiectul (linkul rămâne activ)',project.archived === '1') + '</div>'),'Salvează',async fields => {
+        const result = await api('time-project',{...fields, id:project.id, revision:project.revision});
+        await refreshTime(result.record.id);
+        toast(isNew ? 'Proiect creat' : 'Proiect salvat');
+    });
+    // A new project takes the report language from the client's country.
+    if (isNew) form.elements.client.addEventListener('change',() => {
+        const client = data.rows.find(row => row.id === form.elements.client.value);
+        if (!client) return;
+        form.elements.language.value = (client.country || 'RO') === 'RO' ? 'Română' : 'Engleză';
+        form.elements.language.dispatchEvent(new Event('change',{bubbles:true}));
+    });
+}
+
+const currencyInput = current => '<label class="field"><span>Monedă</span><select name="currency">' + [...new Set([current, ...commonCurrencies, ...currencyCodes])].map(code => '<option' + (code === current ? ' selected' : '') + '>' + esc(code) + '</option>').join('') + '</select></label>';
+
+function entryDialog(entry = {}, projectId = '') {
+    const chosen = entry.project || projectId || timeEntries()[0]?.project;
+    const projects = timeProjects().filter(item => item.archived !== '1' || item.id === chosen);
+    timeDialog(entry.id ? 'Modifică intervalul' : 'Interval manual','<div class="fields"><label class="field"><span>Proiect</span><select name="project" required>'
+        + projects.map(item => '<option value="' + esc(item.id) + '"' + (item.id === chosen ? ' selected' : '') + '>' + esc(item.title) + '</option>').join('') + '</select></label>'
+        + field('date','Data',entry.date || data.today,'date',true)
+        + '<label class="field"><span>Durată</span><input name="duration" required placeholder="1:30, 1.5 sau 45m" value="' + (entry.id ? Math.floor(entry.minutes / 60) + ':' + String(entry.minutes % 60).padStart(2,'0') : '') + '"></label></div>'
+        + '<label class="field wide"><span>Ce ai lucrat</span><textarea name="title" rows="2" maxlength="500" placeholder="Clientul vede această descriere în raport">' + esc(entry.title) + '</textarea></label>'
+        + '<label class="check"><input type="checkbox" name="billable" value="1"' + (entry.billable === '0' ? '' : ' checked') + '> Facturabil</label>','Salvează',async fields => {
+        await api('time-save',{...fields, id:entry.id, revision:entry.revision});
+        await refreshTime();
+        toast(entry.id ? 'Interval modificat' : 'Interval adăugat');
+    });
+}
+
+// The description of the running timer is saved as soon as you leave the field, so the live report shows it.
+let timerNote = Promise.resolve();
+function bindTimePage() {
+    const title = q('#timer-title');
+    if (!title) return;
+    if (title.dataset.running) title.addEventListener('change',() => {
+        const row = data.rows.find(item => item.id === title.dataset.running);
+        timerNote = timerNote.then(async () => { Object.assign(row,(await api('time-note',{id:row.id, title:title.value})).record); }).catch(failure => toast(failure.message,'error'));
+    });
+    title.addEventListener('keydown',event => {
+        if (event.key !== 'Enter') return;
+        if (title.dataset.running) title.blur(); else q('.timer-start').click();
+    });
+}
+
+async function copyText(input) {
+    try { await navigator.clipboard.writeText(input.value); }
+    catch { input.select(); if (!document.execCommand('copy')) throw new Error('Selectează linkul și copiază-l manual.'); }
+}
+
+app.addEventListener('click',async event => {
+    const trigger = event.target.closest('[data-time]');
+    if (!trigger || trigger.disabled) return;
+    const action = trigger.dataset.time;
+    const row = data.rows.find(item => item.id === trigger.dataset.id);
+    const project = data.rows.find(item => item.kind === 'projects' && item.id === route().id);
+    if (action === 'project') return projectDialog(row);
+    if (action === 'add') return entryDialog({},trigger.dataset.project);
+    if (action === 'edit') return entryDialog(row);
+    trigger.disabled = true;
+    try {
+        if (action === 'start') {
+            const id = trigger.dataset.project || q('#timer-project').value;
+            await timerNote;
+            await api('time-start',{project:id, title:trigger.dataset.project ? '' : q('#timer-title').value});
+            await refreshTime();
+            q('#timer-title')?.focus({preventScroll:true});
+        }
+        if (action === 'stop') {
+            const title = q('#timer-title').value;
+            await timerNote;
+            const {record:stopped} = await api('time-stop',{id:row.id, title});
+            await refreshTime();
+            if (stopped.minutes > 600) {
+                toast('Cronometrul a mers ' + duration(stopped.minutes) + '. Verifică durata.','error');
+                entryDialog(stopped);
+            } else toast(duration(stopped.minutes) + ' salvate la ' + projectOf(stopped).title);
+        }
+        if (action === 'delete' && await confirmAction('Ștergi intervalul?',duration(entryMinutes(row)) + ' din ' + row.date + (row.title ? ' · ' + row.title : '') + '. Dispare și din raportul clientului.','Șterge')) {
+            await api('time-delete',{id:row.id});
+            await refreshTime();
+            toast('Interval șters');
+        }
+        if (action === 'project-delete') {
+            const entries = timeEntries(row.id);
+            if (await confirmAction('Ștergi proiectul?','„' + row.title + '” și ' + (entries.length === 1 ? 'un interval' : entries.length + ' intervale') + ' (' + duration(timeTotal(entries)) + ') vor fi șterse definitiv, iar linkul clientului nu va mai funcționa.','Șterge proiectul')) {
+                await api('time-project-delete',{id:row.id, revision:row.revision});
+                await refreshTime('');
+                toast('Proiect șters');
+            }
+        }
+        if (action === 'share') {
+            const mode = trigger.dataset.mode;
+            if (mode === 'renew' && !await confirmAction('Înlocuiești linkul?','Linkul actual nu va mai funcționa. Va trebui să trimiți clientului linkul nou.','Înlocuiește')) return;
+            if (mode === 'off' && !await confirmAction('Oprești partajarea?','Clientul nu va mai putea deschide raportul.','Oprește')) return;
+            await api('time-share',{id:project.id, mode});
+            await refreshTime();
+            toast(mode === 'off' ? 'Partajarea a fost oprită' : 'Linkul este gata de trimis');
+        }
+        if (action === 'copy') {
+            await copyText(q('#share-url'));
+            toast('Link copiat');
+        }
+    } catch (failure) {
+        toast(failure.message,'error');
+    } finally {
+        trigger.disabled = false;
+    }
+});
+
+if (typeof setInterval === 'function') setInterval(() => {
+    if (data) document.querySelectorAll('[data-elapsed]').forEach(item => { item.textContent = stopwatch(elapsedSeconds(item.dataset.elapsed)); });
+},1000);
 
 // ---------- Toasts ----------
 function toast(message, tone = 'success') {
@@ -3075,12 +3936,13 @@ const stripTags = value => String(value ?? '').replace(/<[^>]*>/g,' ').replace(/
 const pageKeywords = {
     home:'acasa dashboard rezumat sarcini', invoices:'factura facturi emise ciorne storno incasari restante', clients:'client clienti cumparator beneficiar',
     transactions:'banca extras plata incasare registru numerar csv', purchases:'cheltuieli achizitii furnizor bon factura primita',
-    growth:'crestere oferte prospect retainer', reports:'raport anual venit client moneda diferente de curs d212 statistici', tutorials:'ajutor help ghid cum fac', documents:'contract oferta proces verbal comodat model',
+    time:'pontaj cronometru timer ore lucrate proiecte proiect raport client link partajare timp time tracking',
+    growth:'crestere oferte prospect retainer', scout:'asistent ai claude openai codex chatgpt oportunitati proiecte licitatii joburi granturi clienti noi cautare internet contactare automata', reports:'raport anual venit client moneda diferente de curs d212 statistici', yearend:'dosar inchidere an tiparire printare registru incasari plati registru inventar fise mijloace fixe arhiva sfarsit de an', tutorials:'ajutor help ghid cum fac', documents:'contract oferta proces verbal comodat model',
     employees:'angajat salariat reges', payroll:'salariu stat de plata', guides:'declaratii anaf d212 d301 d390 d700 d112 formular 150 spv',
     efactura:'efactura e-factura spv anaf xml upload oauth', filings:'recipisa depuneri index incarcare', taxes:'impozit cas cass d212 calcul taxe',
     calendar:'termene sarcini', vat:'d390 d301 tva intracomunitar recapitulativa taxare inversa achizitii servicii ue vies', suppliers:'furnizori', products:'catalog nomenclator servicii produse traducere engleza unitate',
     series:'serie numerotare numar factura', assets:'mijloace fixe amortizare laptop echipament durata', inventory:'stoc inventar marfa', vehicles:'masina auto vehicul comodat', trips:'foaie de parcurs km deplasare',
-    settings:'setari profil cui iban tva cod special parola autentificare 2fa totp notificari sediu judet',
+    settings:'setari tema culori aspect profil cui iban tva cod special parola autentificare 2fa totp notificari sediu judet',
 };
 const settingsTopics = [
     ['Profil PFA: denumire, CUI, sediu, județ','cui cod fiscal adresa sediu localitate judet registrul comertului'],
@@ -3088,6 +3950,7 @@ const settingsTopics = [
     ['Cod special TVA și plătitor de TVA','tva cod special art 317 intracomunitar vies platitor'],
     ['Scadența implicită a facturilor','scadenta zile termen plata'],
     ['Notificări pe e-mail','email notificari'],
+    ['Aspect: tema de culori','tema teme culori aspect pastel fundal verde roz mov albastru lavanda'],
     ['Logo pe factură','logo sigla imagine antet elimina sterge'],
     ['Expeditor pentru facturi trimise pe e-mail','email expeditor trimitere factura smtp mail from'],
     ['Autentificare în doi pași (2FA)','2fa totp autentificare securitate parola'],
@@ -3100,9 +3963,9 @@ function searchIndex() {
     // Actions
     for (const [label,url,words] of [
         ['＋ Factură nouă',href('invoices','new'),'emite factura'], ['＋ Client nou',href('clients','new'),''], ['＋ Încasare sau plată',href('transactions','new'),'tranzactie'],
-        ['＋ Achiziție / cheltuială',href('purchases','new'),'bon cheltuiala'], ['＋ Bon fiscal (carburant, mașină)',href('purchases','new') + '&bon=1','bon benzina motorina carburant masina parcare'], ['＋ Ofertă nouă',href('documents','new') + '&type=' + encodeURIComponent('Ofertă'),''],
+        ['＋ Achiziție / cheltuială',href('purchases','new'),'bon cheltuiala'], ['＋ Bon fiscal (carburant, mașină)',href('purchases','new') + '?bon=1','bon benzina motorina carburant masina parcare'], ['＋ Ofertă nouă',href('documents','new') + '?type=' + encodeURIComponent('Ofertă'),''],
         ['＋ Serviciu în catalog',href('products','new'),'nomenclator produs'], ['＋ Deplasare (foaie de parcurs)',href('trips','new'),'km masina'],
-        ['Import extras CSV',href('transactions','import'),'banca'], ['Sincronizează e-Factura',href('efactura'),'spv'],
+        ['Import extras CSV',href('transactions','import'),'banca'], ['▶ Pornește cronometrul',href('time'),'timp lucrat pontaj ore proiect'], ['Sincronizează e-Factura',href('efactura'),'spv'],
     ]) add('Acțiuni',label,'Acțiune',url,[words]);
     // Pages
     for (const [key,label] of Object.values(groups).flat()) add('Pagini',label,'Pagină',href(key),[pageKeywords[key], explainers[key]?.[1]]);
@@ -3122,6 +3985,8 @@ function searchIndex() {
         const detail = [module[1], row.date || row.period, row.amount || row.price ? format(row.amount || row.price) + ' ' + (row.currency || 'lei') : '', row.status].filter(Boolean).join(' · ');
         add(module[0],row.title || module[1],detail,href(row.kind,row.id),[...fields, ...linked, ...money(row.amount,row.currency), ...(row.attachments || []).map(file => file.name)]);
     }
+    for (const project of timeProjects()) add('Proiecte',project.title,['Proiect', timeClient(project), duration(timeTotal(timeEntries(project.id)))].filter(Boolean).join(' · '),href('time',project.id),
+        timeEntries(project.id).map(entry => entry.title));
     // Received e-Factura invoices
     for (const message of data.efacturaMessages || []) {
         const summary = message.summary || {};
@@ -3221,7 +4086,7 @@ function commandPalette() {
         const query = input.value;
         const found = query.trim() ? searchItems(index,query) : starters;
         results = found.slice(0,10);
-        if (query.trim() && found.length) results.push({label:'Vezi toate cele ' + found.length + ' rezultate pentru „' + query.trim() + '”', detail:'Toate', url:href('search') + '&q=' + encodeURIComponent(query.trim()), all:true});
+        if (query.trim() && found.length) results.push({label:'Vezi toate cele ' + found.length + ' rezultate pentru „' + query.trim() + '”', detail:'Toate', url:href('search') + '?q=' + encodeURIComponent(query.trim()), all:true});
         active = Math.min(active,Math.max(0,results.length - 1));
         list.innerHTML = results.map((item,i) => '<li role="option" id="palette-option-' + i + '" data-index="' + i + '" aria-selected="' + (i === active) + '"' + (item.all ? ' class="palette-all"' : '') + '><div><span>' + (item.all ? esc(item.label) : highlight(item.label,query)) + '</span>'
             + (item.snippet ? '<em>' + highlight(item.snippet,query) + '</em>' : '') + '</div><small>' + esc(item.group && !item.all ? item.group : item.detail) + '</small></li>').join('')
@@ -3254,9 +4119,7 @@ function commandPalette() {
 
 function render() {
     flushInvoice = undefined;
-    const params = new URLSearchParams(location.search);
-    const page = params.get('page') || 'home';
-    const id = params.get('id') || '';
+    const {page, id, params} = route();
     let row = data.rows.find(item => item.id === id && item.kind === page)
         || (page === 'filings' && id === 'new-d700' ? {title:'Cod special de TVA',type:'D700',status:'Depusă'}
             : page === 'filings' && id === 'new-f150' ? {title:'Înregistrare PFA în SPV',type:'F150',status:'Depusă',date:data.today} : {});
@@ -3276,17 +4139,20 @@ function render() {
     const nav = Object.entries(groups).map(([group,links]) => '<section><p>' + group + '</p>' + links.map(([key,label,icon]) =>
         '<a data-nav href="' + href(key) + '"' + (page === key ? ' aria-current="page"' : '') + '><span>' + icon + '</span>' + label
         + (counts[key] ? '<em class="nav-count ' + counts[key][1] + '">' + counts[key][0] + '</em>' : '') + '</a>').join('') + '</section>').join('');
-    const content = page === 'home' ? dashboard() : page === 'growth' ? growthPage() : page === 'guides' ? guides(id) : page === 'tutorials' ? tutorialsPage(id) : page === 'vat' ? vatPage(id) : page === 'reports' ? reportsPage(id) : page === 'search' ? searchPage(params.get('q') || '') : page === 'taxes' ? taxScreen() : page === 'settings' ? settings() : page === 'efactura' ? efacturaPage()
+    const content = page === 'home' ? dashboard() : page === 'growth' ? growthPage() : page === 'scout' ? scoutPage() : page === 'time' ? timePage(id) : page === 'documents' ? (id ? documentForm(row) : documentsPage()) : page === 'guides' ? guides(id) : page === 'tutorials' ? tutorialsPage(id) : page === 'vat' ? vatPage(id) : page === 'reports' ? reportsPage(id) : page === 'yearend' ? yearEndPage(id) : page === 'search' ? searchPage(params.get('q') || '') : page === 'taxes' ? taxScreen() : page === 'settings' ? settings() : page === 'efactura' ? efacturaPage()
         : data.modules[page] ? (id === 'import' && page === 'transactions' ? importForm() : id === 'estimate' && page === 'payroll' ? payrollEstimate() : id ? (page === 'invoices' ? invoiceForm(row) : standardForm(page,row)) : list(page))
         : '<h1>Pagina nu există</h1>';
     app.innerHTML = '<div class="layout"><aside id="main-navigation"><button type="button" data-action="menu" class="menu-close" aria-label="Închide meniul" aria-controls="main-navigation" aria-expanded="false">✕</button><a class="brand" data-nav href="' + href('home') + '"><span class="logo">C</span> Contur</a><nav>' + nav
         + '</nav></aside><div class="workspace"><button type="button" data-action="menu" class="menu-backdrop" aria-label="Închide meniul" tabindex="-1"></button><header class="topbar"><button type="button" data-action="menu" class="menu" aria-label="Meniu" aria-controls="main-navigation" aria-expanded="false">☰</button>'
         + '<button type="button" class="palette-trigger" data-action="palette" aria-keyshortcuts="Control+K Meta+K"><span>⌕ Caută sau sari la…</span><kbd>' + (/Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl') + ' K</kbd></button>'
-        + '<div class="topbar-actions"><a class="primary small-button" data-nav href="' + href('invoices','new') + '">＋ Factură</a><span class="topbar-name">' + esc(data.profile.name) + '</span>'
-        + button('Ieși','logout','class="text-button"') + '</div></header><main id="content" tabindex="-1">' + content + '</main></div></div>';
+        + '<div class="topbar-actions">' + timerChip() + '<a class="primary small-button" data-nav href="' + href('invoices','new') + '">＋ Factură</a><span class="topbar-name">' + esc(data.profile.name) + '</span>'
+        + button('Ieși','logout','class="text-button"') + '</div></header><main id="content" tabindex="-1">' + content + '</main>' + appFooter() + '</div></div>';
     if (q('#filter')) q('#filter').oninput = () => filterList(page);
     if (q('#year-filter')) q('#year-filter').onchange = () => { invoiceYear = q('#year-filter').value; filterList(page); };
-    bindPickers(app);
+    if (page === 'yearend') syncYearEndSheets();
+    if (page === 'scout') bindScoutPage();
+    if (page === 'time') bindTimePage();
+    if (page === 'documents') bindDocuments(row);
     if (page === 'clients' && q('#record-form')) bindClientForm(q('#record-form'));
     if (page === 'transactions' && q('#record-form')) {
         const form = q('#record-form');
@@ -3304,15 +4170,15 @@ function render() {
             const matches = amount > 0 ? data.rows.filter(item => item.kind === 'purchases' && item.currency === currency
                 && purchaseState(item).state !== 'Plătită' && Math.abs(purchaseState(item).left - amount) < 0.005) : [];
             if (matches.length === 1) {
-                picker.dispatchEvent(new CustomEvent('lookup-set',{detail:{id:matches[0].id, label:matches[0].title}}));
+                setPicker(purchase,matches[0].id);
                 note.textContent = 'Aleasă automat: singura achiziție neplătită cu această sumă. Schimb-o dacă nu e cea corectă.';
             }
         };
         // Choosing a purchase fills in what is still empty: explanation, amount left, currency, document.
         purchase?.addEventListener('change',event => {
             const chosen = data.rows.find(item => item.kind === 'purchases' && item.id === purchase.value);
-            if (!event.detail || !chosen) return;
-            if (!event.detail.automatic) note.textContent = '';
+            note.textContent = '';
+            if (!chosen) return;
             const set = (name, value) => { if (form.elements[name] && !form.elements[name].value.trim() && value) form.elements[name].value = value; };
             set('title', chosen.title);
             set('amount', purchaseState(chosen).left.toFixed(2));
@@ -3403,9 +4269,10 @@ function render() {
     }
     if (q('#search-form')) q('#search-form').onsubmit = event => {
         event.preventDefault();
-        history.pushState(null,'',href('search') + '&q=' + encodeURIComponent(event.currentTarget.elements.q.value.trim()));
+        history.pushState(null,'',href('search') + '?q=' + encodeURIComponent(event.currentTarget.elements.q.value.trim()));
         render();
     };
+    if (q('#theme-card')) bindThemeCard();
     if (q('#profile')) q('#profile').onsubmit = async event => {
         event.preventDefault();
         const form = event.currentTarget;
@@ -3539,7 +4406,7 @@ function validateInvoice(form) {
     };
     const decimal = /^-?\d{1,12}(?:\.\d{1,8})?$/;
     if (!data.profile.taxid || !data.profile.address) return fail(null,'Completează CUI-ul și adresa emitentului în Setări înainte de emitere.');
-    if (!form.elements.client.value) return fail(q('[data-lookup=clients] [role=combobox]',form),'Alege un client înainte de emitere.');
+    if (!form.elements.client.value) return fail(q('[data-lookup=clients] [role=combobox]',form) || form.elements.client,'Alege un client înainte de emitere.');
     if (!form.elements.date.value) return fail(form.elements.date,'Alege data emiterii.');
     if (!form.elements.due.value || form.elements.due.value < form.elements.date.value) return fail(form.elements.due,'Alege o scadență egală sau ulterioară datei emiterii.');
     const lines = form.querySelectorAll('.invoice-line');
@@ -3757,10 +4624,10 @@ function bindInvoice(row) {
             }
         }
         if (control.matches('[data-product]')) {
-            const product = event.detail?.product;
+            const product = data.rows.find(row => row.kind === 'products' && row.id === control.value);
+            const line = control.closest('.invoice-line');
+            line.dataset.product = control.value;
             if (product) {
-                const line = control.closest('.invoice-line');
-                if (event.detail?.id) line.dataset.product = event.detail.id;
                 q('[name=title]',line).value = product.title;
                 for (const key of lineOptional) q('[name=' + key + ']',line).value = product[key] || '';
                 if (lineOptional.some(key => product[key])) q('.line-translation',line).open = true;
@@ -3809,7 +4676,7 @@ function bindInvoice(row) {
         } else if (action === 'rate') {
             for (const key of ['rate','rate_date','rate_source']) form.elements[key].value = '';
             await fetchRate();
-        } else if (action === 'line') { q('#lines',form).insertAdjacentHTML('beforeend',invoiceLine({},showVat)); bindPickers(form); q('.invoice-line:last-child [name=title]',form).focus(); schedule(); }
+        } else if (action === 'line') { q('#lines',form).insertAdjacentHTML('beforeend',invoiceLine({},showVat)); q('.invoice-line:last-child [name=title]',form).focus(); schedule(); }
         else if (action === 'catalog-new') createCatalogEntry(active.closest('.invoice-line'),form.elements.currency.value);
         else if (action === 'preview') previewInvoice(form);
         else if (action === 'amend') {
@@ -3843,7 +4710,6 @@ function bindInvoice(row) {
             if (!previous) return error('Clientul nu are o factură emisă.',form);
             if (form.querySelector('.invoice-line [name=title]')?.value && !await confirmAction('Preiei serviciile și produsele?','Liniile actuale ale ciornei vor fi înlocuite cu cele din ultima factură.','Înlocuiește liniile')) return;
             q('#lines',form).innerHTML = previous.lines.map(line => invoiceLine(line,showVat)).join('');
-            bindPickers(form);
             refreshCatalogButtons(form);
             schedule();
         }
@@ -3853,35 +4719,7 @@ function bindInvoice(row) {
     refreshCatalogButtons(form);
 }
 
-async function documentTemplate(form) {
-    const fields = values(form);
-    const relatedName = id => data.rows.find(row => row.id === id)?.title || '________________';
-    const client = relatedName(fields.client);
-    const employee = relatedName(fields.employee);
-    const vehicle = data.rows.find(row => row.id === fields.vehicle);
-    const english = fields.language === 'Engleză';
-    const issuer = data.profile.name;
-    const content = {
-        'Contract de servicii': english ? 'Parties: ' + issuer + ' and ' + client + '\nServices and deliverables: ___\nFees and payment: ___\nTerm and termination: ___\nSignatures: ___'
-            : 'Părți: ' + issuer + ' și ' + client + '\nObiect și livrabile: ___\nPreț și plată: ___\nDurată și încetare: ___\nSemnături: ___',
-        'Anexă livrabile': english ? 'Customer: ' + client + '\nContract: ___\nDeliverables, milestones and acceptance: ___'
-            : 'Client: ' + client + '\nContract: ___\nLivrabile, termene și criterii de acceptare: ___',
-        'Proces-verbal de recepție': english ? 'Customer: ' + client + '\nWork accepted: ___\nRemarks and signatures: ___'
-            : 'Client: ' + client + '\nLucrări recepționate: ___\nObservații și semnături: ___',
-        'Ofertă': 'Client: ' + client + '\nProduse și cantități: ___\nPreț, valabilitate și livrare: ___',
-        'Confirmare comandă': 'Client: ' + client + '\nComandă: ___\nProduse, cantități, plată și livrare: ___',
-        'Comodat auto': 'Comodant: ' + (vehicle?.owner || '___') + '\nComodatar: ' + issuer + '\nVehicul: ' + (vehicle?.title || '___')
-            + ' · ' + (vehicle?.registration || '___') + ' · VIN ' + (vehicle?.vin || '___')
-            + '\nFolosință gratuită și scop: ___\nPerioadă și restituire: ___\nCheltuieli suportate de părți: ___\nSemnături: ___',
-        'Predare-primire auto': 'Vehicul: ' + (vehicle?.title || '___') + '\nData, kilometraj și stare: ___\nChei și documente predate: ___\nSemnături: ___',
-        'Contract individual de muncă': 'Angajator: ' + issuer + '\nSalariat: ' + employee + '\nConsultă modelul oficial REGES și completează toate clauzele aplicabile.',
-        'Fișa postului': 'Angajator: ' + issuer + '\nSalariat: ' + employee + '\nFuncție, obiective, atribuții și responsabilități: ___\nSemnături: ___',
-    }[fields.type];
-    if (!content) return error('Alege modelul de document.',form);
-    if (fields.body && !await confirmAction('Înlocuiești conținutul?', 'Textul actual va fi înlocuit cu modelul selectat.', 'Înlocuiește textul')) return;
-    form.elements.body.value = content;
-    if (!fields.title) form.elements.title.value = fields.type;
-}
+app.addEventListener('change',event => { if (event.target.matches('[data-sheet-toggle]')) syncYearEndSheets(); });
 
 app.addEventListener('click',async event => {
     const link = event.target.closest('a[data-nav]');
@@ -3891,15 +4729,14 @@ app.addEventListener('click',async event => {
         history.pushState(null,'',link.href);
         render();
         q('#content')?.focus({preventScroll:true});
-        window.scrollTo(0,0);
+        const target = location.hash && document.getElementById(location.hash.slice(1));
+        if (target) target.scrollIntoView({block:'start'}); else window.scrollTo(0,0);
         return;
     }
     const trigger = event.target.closest('[data-action]');
     if (!trigger) return;
     const action = trigger.dataset.action;
-    const url = new URL(location.href);
-    const page = url.searchParams.get('page');
-    const id = url.searchParams.get('id');
+    const {page, id} = route();
     const row = data?.rows.find(item => item.id === id);
     try {
         if (action === 'menu') {
@@ -3911,7 +4748,7 @@ app.addEventListener('click',async event => {
         if (action === 'logout') {
             if (flushInvoice && await flushInvoice() === false) return;
             await api('logout',{});
-            location.assign('./');
+            location.assign(appBase);
         }
         if (action === 'print') window.print();
         if (action === 'palette') commandPalette();
@@ -3963,7 +4800,7 @@ app.addEventListener('click',async event => {
         if (action === 'delete-draft') {
             if (!await confirmAction('Ștergi ciorna?','Ciorna va fi ștearsă definitiv. Facturile emise nu pot fi șterse.','Șterge ciorna')) return;
             if (flushInvoice && await flushInvoice() === false) return;
-            const current = data.rows.find(item => item.kind === 'invoices' && item.id === new URL(location.href).searchParams.get('id'));
+            const current = data.rows.find(item => item.kind === 'invoices' && item.id === route().id);
             if (!current) return;
             await api('delete',{id:current.id,revision:current.revision});
             flushInvoice = undefined;
@@ -3978,8 +4815,8 @@ app.addEventListener('click',async event => {
             trigger.disabled = true;
             try {
                 if (flushInvoice && await flushInvoice() === false) return;
-                if (!trigger.isConnected || new URL(location.href).searchParams.get('id') !== id) return;
-                const sourceId = new URL(location.href).searchParams.get('id');
+                if (!trigger.isConnected || route().id !== id) return;
+                const sourceId = route().id;
                 const source = data.rows.find(item => item.kind === 'invoices' && item.id === sourceId);
                 if (!source) throw new Error('Factura nu a fost găsită. Reîncarcă pagina și încearcă din nou.');
                 const sourceLocation = location.href;
@@ -4007,7 +4844,6 @@ app.addEventListener('click',async event => {
                 trigger.disabled = false;
             }
         }
-        if (action === 'template') await documentTemplate(q('#record-form'));
         if (action === 'ef-attach') {
             trigger.disabled = true;
             trigger.textContent = 'Se descarcă de la ANAF…';
@@ -4027,7 +4863,8 @@ app.addEventListener('click',async event => {
             trigger.textContent = 'Se citește factura…';
             const result = await api('efactura-purchase',{message:trigger.dataset.message});
             data = await api('data');
-            history.pushState(null,'','?' + new URLSearchParams(result.query));
+            const {page:target, id:targetId, ...fields} = result.query;
+            history.pushState(null,'',href(target,targetId) + (Object.keys(fields).length ? '?' + new URLSearchParams(fields) : ''));
             render();
         }
         if (action === 'totp') {

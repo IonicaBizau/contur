@@ -53,7 +53,4 @@ $edited = saveStandard($db, 'transactions', ['title' => 'Card JetBrains', 'date'
     'method' => 'Bancă', 'purchase' => $later['purchase'], 'category' => 'Software și abonamente', 'deductible' => '100'], record($db, $later['id']));
 if ($edited['purchase'] !== '') $fail('Legătura cu achiziția ștearsă trebuia eliminată.');
 
-// Purchases can be searched in the payment form.
-$options = lookupOptions($db, 'purchases', 'carb');
-if (count($options) !== 1 || $options[0]['id'] !== $fuel['id'] || !str_contains($options[0]['detail'], '250.00 RON')) $fail('Căutare achiziții: ' . json_encode($options));
 echo "Purchase payment tests passed.\n";

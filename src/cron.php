@@ -9,6 +9,7 @@ require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/service.php';
 require __DIR__ . '/efactura.php';
 require __DIR__ . '/notify.php';
+require __DIR__ . '/scout.php';
 
 try {
     $db = db(connectionConfig() ?? throw new RuntimeException('Aplicația nu este instalată.'));
@@ -34,6 +35,12 @@ try {
         query($db, 'DELETE FROM settings WHERE name = ?', ['alert_error']);
         query($db, 'INSERT INTO settings VALUES (?, ?)', ['alert_error', mb_substr($failure->getMessage(), 0, 500)]);
         fwrite(STDERR, $failure->getMessage() . "\n");
+    }
+    // AI growth assistant: searches for opportunities when its schedule says so (daily, weekly or every few hours).
+    try {
+        scoutRun($db, new DateTimeImmutable());
+    } catch (Throwable $failure) {
+        fwrite(STDERR, 'Asistent AI: ' . $failure->getMessage() . "\n");
     }
     // Monthly summary for the owner, once, in the first days of the month.
     $profile = json_decode(setting($db, 'profile') ?: '{}', true, 512, JSON_THROW_ON_ERROR);

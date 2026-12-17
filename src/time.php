@@ -1,0 +1,315 @@
+<?php
+declare(strict_types=1);
+
+// Time tracking: projects, time entries (timer or manual) and the live report shared with a client.
+// Both are stored as records: kind 'projects' and kind 'time'. Durations are whole minutes, so totals always add up.
+
+const TIME_LANGUAGES = ['Română' => 'ro', 'Engleză' => 'en'];
+
+function timeRecord(PDO $db, string $kind, string $id): array
+{
+    $row = record($db, $id);
+    if ($row['kind'] !== $kind) {
+        throw new DomainException($kind === 'projects' ? 'Alege un proiect.' : 'Intervalul nu există.');
+    }
+    return $row;
+}
+
+function timeValues(array $row): array
+{
+    return array_diff_key($row, array_flip(['id', 'kind', 'revision']));
+}
+
+function timeText(array $input, string $key, int $limit): string
+{
+    $value = $input[$key] ?? '';
+    if (!is_string($value) || mb_strlen($value) > $limit) {
+        throw new DomainException('Un câmp depășește dimensiunea permisă.');
+    }
+    return trim($value);
+}
+
+function timeRevision(array $row, array $input): void
+{
+    if ($row['revision'] !== (int) ($input['revision'] ?? 0)) {
+        throw new DomainException('Înregistrarea s-a modificat. Reîncarcă pagina.');
+    }
+}
+
+// Accepts 1:30, 1.5 or 1,5 (hours), 2h, 45m, 1h 30m. Returns minutes.
+function timeDuration(string $value): int
+{
+    $value = strtolower(trim($value));
+    if (preg_match('/^(\d{1,2}):([0-5]\d)$/D', $value, $m)) {
+        $minutes = (int) $m[1] * 60 + (int) $m[2];
+    } elseif (preg_match('/^(\d{1,2}(?:[.,]\d{1,4})?)\s*(?:h|ore|oră|ora)?$/Du', $value, $m)) {
+        $minutes = (int) round((float) str_replace(',', '.', $m[1]) * 60);
+    } elseif (preg_match('/^(?:(\d{1,2})\s*h)?\s*(\d{1,4})\s*(?:m|min)$/D', $value, $m)) {
+        $minutes = (int) $m[1] * 60 + (int) $m[2];
+    } else {
+        throw new DomainException('Scrie durata ca 1:30, 1.5 (ore) sau 45m.');
+    }
+    if ($minutes < 1 || $minutes > 1440) {
+        throw new DomainException('Durata trebuie să fie între un minut și 24 de ore.');
+    }
+    return $minutes;
+}
+
+function saveProject(PDO $db, array $input): array
+{
+    $existing = empty($input['id']) ? null : timeRecord($db, 'projects', (string) $input['id']);
+    if ($existing) {
+        timeRevision($existing, $input);
+    }
+    $values = ['title' => timeText($input, 'title', 200), 'client' => timeText($input, 'client', 32), 'currency' => strtoupper(timeText($input, 'currency', 3)) ?: 'RON'];
+    if ($values['title'] === '') {
+        throw new DomainException('Completează numele proiectului.');
+    }
+    if ($values['client'] !== '' && record($db, $values['client'])['kind'] !== 'clients') {
+        throw new DomainException('Alege un client din listă.');
+    }
+    if (!preg_match('/^[A-Z]{3}$/D', $values['currency'])) {
+        throw new DomainException('Moneda este invalidă.');
+    }
+    foreach (['rate' => 'Tariful pe oră', 'budget' => 'Bugetul de ore'] as $key => $label) {
+        $value = str_replace(',', '.', timeText($input, $key, 20));
+        if ($value !== '' && !preg_match('/^\d{1,7}(?:\.\d{1,2})?$/D', $value)) {
+            throw new DomainException($label . ' trebuie să fie un număr pozitiv (de exemplu 40 sau 37.50).');
+        }
+        $values[$key] = (float) $value > 0 ? $value : '';
+    }
+    $language = timeText($input, 'language', 20) ?: 'Română';
+    if (!isset(TIME_LANGUAGES[$language])) {
+        throw new DomainException('Alege limba raportului.');
+    }
+    $values += ['language' => $language, 'language_switch' => empty($input['language_switch']) ? '0' : '1', 'show_amounts' => empty($input['show_amounts']) ? '0' : '1', 'show_budget' => empty($input['show_budget']) ? '0' : '1',
+        'show_invoices' => empty($input['show_invoices']) ? '0' : '1',
+        'archived' => empty($input['archived']) ? '0' : '1', 'share' => $existing['share'] ?? '', 'shared_at' => $existing['shared_at'] ?? ''];
+    if ($values['archived'] === '1' && $existing) {
+        foreach (records($db, 'time') as $entry) {
+            if ($entry['project'] === $existing['id'] && !empty($entry['running'])) {
+                throw new DomainException('Oprește cronometrul înainte de a arhiva proiectul.');
+            }
+        }
+    }
+    return writeRecord($db, 'projects', $values, $existing);
+}
+
+// on: creates the link if there is none · renew: replaces it, the old one stops working · off: closes it.
+function shareProject(PDO $db, string $id, string $mode): array
+{
+    $project = timeRecord($db, 'projects', $id);
+    if (!in_array($mode, ['on', 'renew', 'off'], true)) {
+        throw new DomainException('Acțiunea nu există.');
+    }
+    if ($mode === 'on' && $project['share'] !== '') {
+        return $project;
+    }
+    $share = $mode === 'off' ? '' : bin2hex(random_bytes(20));
+    return writeRecord($db, 'projects', ['share' => $share, 'shared_at' => $share === '' ? '' : date('Y-m-d')] + timeValues($project), $project);
+}
+
+function stopTimer(PDO $db, array $entry, ?string $title, int $now): array
+{
+    if (empty($entry['running'])) {
+        throw new DomainException('Cronometrul este deja oprit.');
+    }
+    $minutes = max(1, (int) round(($now - $entry['started']) / 60));
+    return writeRecord($db, 'time', ['running' => false, 'minutes' => $minutes, 'title' => $title ?? $entry['title']] + timeValues($entry), $entry);
+}
+
+// Only one timer runs at a time: starting another one stops and saves the current one.
+function startTimer(PDO $db, array $input, int $now): array
+{
+    $project = timeRecord($db, 'projects', (string) ($input['project'] ?? ''));
+    if ($project['archived'] === '1') {
+        throw new DomainException('Proiectul este arhivat.');
+    }
+    $title = timeText($input, 'title', 500);
+    foreach (records($db, 'time') as $entry) {
+        if (!empty($entry['running'])) {
+            stopTimer($db, $entry, null, $now);
+        }
+    }
+    return writeRecord($db, 'time', ['project' => $project['id'], 'title' => $title, 'date' => date('Y-m-d', $now), 'minutes' => 0,
+        'billable' => '1', 'running' => true, 'started' => $now, 'created' => $now]);
+}
+
+function saveTimeEntry(PDO $db, array $input, int $now): array
+{
+    $existing = empty($input['id']) ? null : timeRecord($db, 'time', (string) $input['id']);
+    if ($existing) {
+        timeRevision($existing, $input);
+        if (!empty($existing['running'])) {
+            throw new DomainException('Oprește cronometrul înainte de a modifica intervalul.');
+        }
+    }
+    $date = timeText($input, 'date', 10);
+    if (!dateValue($date) || $date > date('Y-m-d', $now)) {
+        throw new DomainException('Alege o dată validă, cel târziu azi.');
+    }
+    $project = timeRecord($db, 'projects', (string) ($input['project'] ?? ''));
+    $values = ['project' => $project['id'], 'title' => timeText($input, 'title', 500), 'date' => $date, 'minutes' => timeDuration(timeText($input, 'duration', 20)),
+        'billable' => empty($input['billable']) ? '0' : '1', 'running' => false, 'started' => $existing['started'] ?? 0, 'created' => $existing['created'] ?? $now];
+    return writeRecord($db, 'time', $values, $existing);
+}
+
+function deleteTimeRecord(PDO $db, array $row): void
+{
+    query($db, 'DELETE FROM records WHERE id = ?', [$row['id']]);
+    audit($db, $row['id'], 'deleted', json(timeValues($row)));
+}
+
+// All the time-* API actions. Runs inside a transaction opened by the caller.
+function timeAction(PDO $db, string $action, array $input, ?int $now = null): array
+{
+    $now ??= time();
+    // Serialize changes, so two browser tabs cannot leave two timers running.
+    query($db, 'UPDATE settings SET value = value WHERE name = ?', ['profile']);
+    $id = (string) ($input['id'] ?? '');
+    switch ($action) {
+        case 'time-project':
+            return ['record' => saveProject($db, $input)];
+        case 'time-share':
+            return ['record' => shareProject($db, $id, (string) ($input['mode'] ?? ''))];
+        case 'time-start':
+            return ['record' => startTimer($db, $input, $now)];
+        case 'time-stop':
+            return ['record' => stopTimer($db, timeRecord($db, 'time', $id), isset($input['title']) ? timeText($input, 'title', 500) : null, $now)];
+        case 'time-note':
+            $entry = timeRecord($db, 'time', $id);
+            return ['record' => writeRecord($db, 'time', ['title' => timeText($input, 'title', 500)] + timeValues($entry), $entry)];
+        case 'time-save':
+            return ['record' => saveTimeEntry($db, $input, $now)];
+        case 'time-delete':
+            $entry = timeRecord($db, 'time', $id);
+            deleteTimeRecord($db, $entry);
+            return ['ok' => true];
+        case 'time-project-delete':
+            $project = timeRecord($db, 'projects', $id);
+            timeRevision($project, $input);
+            foreach (records($db, 'time') as $entry) {
+                if ($entry['project'] === $project['id']) {
+                    deleteTimeRecord($db, $entry);
+                }
+            }
+            deleteTimeRecord($db, $project);
+            return ['ok' => true];
+    }
+    throw new DomainException('Acțiunea nu există.');
+}
+
+// ---------- Public report ----------
+
+function sharedProject(PDO $db, string $token): ?array
+{
+    if (!preg_match('/^[a-f0-9]{40}$/D', $token)) {
+        return null;
+    }
+    foreach (records($db, 'projects') as $project) {
+        if ($project['share'] !== '' && hash_equals($project['share'], $token)) {
+            return $project;
+        }
+    }
+    return null;
+}
+
+// The issued invoices of one client, newest first, with what is still unpaid. Same rules as invoiceState() in app.js.
+// Drafts, notes, bank and tax details stay private.
+function clientInvoices(PDO $db, string $clientId, bool $english, string $today): array
+{
+    $paid = [];
+    foreach (records($db, 'transactions') as $row) {
+        if ($row['type'] === 'Încasare' && !empty($row['invoice'])) {
+            $key = $row['invoice'] . $row['currency'];
+            $paid[$key] = bcadd($paid[$key] ?? '0', $row['amount'], 2);
+        }
+    }
+    $issued = array_filter(records($db, 'invoices'), static fn(array $row): bool => $row['status'] === 'Emisă');
+    $corrected = array_filter(array_column($issued, 'correction'));
+    $invoices = [];
+    foreach ($issued as $row) {
+        if ($row['client'] !== $clientId) {
+            continue;
+        }
+        $received = $paid[$row['id'] . $row['currency']] ?? '0';
+        $left = bcsub($row['total'], $received, 2);
+        $status = bccomp($row['total'], '0', 2) <= 0 ? 'credit' : (in_array($row['title'], $corrected, true) ? 'cancelled'
+            : (bccomp($left, '0', 2) <= 0 ? 'paid' : (($row['due'] ?? '') !== '' && $row['due'] < $today ? 'overdue' : (bccomp($received, '0', 2) > 0 ? 'partial' : 'due'))));
+        $text = static fn(array $line, string $key): string => (string) (($english ? ($line[$key . '_en'] ?? '') : '') ?: ($line[$key] ?? ''));
+        $invoices[] = ['title' => $row['title'], 'number' => (int) ($row['number'] ?? 0), 'date' => $row['date'], 'due' => $row['due'] ?? '', 'currency' => $row['currency'], 'total' => $row['total'],
+            'status' => $status, 'left' => in_array($status, ['due', 'partial', 'overdue'], true) ? $left : '0', 'corrects' => $row['correction'] ?? '',
+            'lines' => array_map(static fn(array $line): array => ['title' => $text($line, 'title'), 'quantity' => $line['quantity'], 'unit' => $text($line, 'unit'), 'total' => $line['total'] ?? '0'], $row['lines'])];
+    }
+    usort($invoices, static fn(array $a, array $b): int => [$b['date'], $b['number']] <=> [$a['date'], $a['number']]);
+    return $invoices;
+}
+
+// Everything the client can see. Anything not listed here never leaves the server: no ids, other projects,
+// tax data, and no rate, budget or invoices unless the owner chose to show them.
+// $language is the visitor's choice; it counts only when the project allows switching.
+function timeReport(PDO $db, array $project, ?int $now = null, string $language = ''): array
+{
+    $now ??= time();
+    $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
+    $logo = logoSettings($db);
+    $client = '';
+    if ($project['client'] !== '') {
+        try {
+            $client = (string) record($db, $project['client'])['title'];
+        } catch (DomainException) {
+        }
+    }
+    $entries = array_values(array_filter(records($db, 'time'), static fn(array $entry): bool => $entry['project'] === $project['id']));
+    usort($entries, static fn(array $a, array $b): int => [$b['date'], $b['created']] <=> [$a['date'], $a['created']]);
+    $switch = ($project['language_switch'] ?? '0') === '1';
+    $language = $switch && in_array($language, TIME_LANGUAGES, true) ? $language : (TIME_LANGUAGES[$project['language']] ?? 'ro');
+    $today = date('Y-m-d', $now);
+    $amounts = $project['show_amounts'] === '1' && $project['rate'] !== '';
+    return [
+        'title' => $project['title'], 'client' => $client, 'owner' => (string) ($profile['name'] ?? ''), 'logo' => $logo['mode'] === 'image' ? $logo['image'] : '',
+        'language' => $language, 'language_switch' => $switch, 'now' => $now, 'today' => $today,
+        'rate' => $amounts ? $project['rate'] : '', 'currency' => $amounts ? $project['currency'] : '',
+        'invoices' => $project['show_invoices'] === '1' && $project['client'] !== '' ? clientInvoices($db, $project['client'], $language === 'en', $today) : [],
+        'budget' => $project['show_budget'] === '1' ? $project['budget'] : '',
+        'entries' => array_map(static fn(array $entry): array => ['date' => $entry['date'], 'title' => $entry['title'], 'minutes' => (int) $entry['minutes'],
+            'billable' => $entry['billable'] === '1', 'started' => empty($entry['running']) ? 0 : (int) $entry['started']], $entries),
+    ];
+}
+
+// Serves /report/TOKEN (page, with an optional ?lang=en or ?lang=ro) and /report/TOKEN?format=json (data); links sent before use ?report=TOKEN. No session or login: the token is the key.
+function serveTimeReport(string $token, bool $asJson, string $language = ''): never
+{
+    header('X-Robots-Tag: noindex, nofollow');
+    $project = null;
+    $status = 404;
+    try {
+        $config = connectionConfig();
+        $db = $config === null ? null : db($config);
+        $project = $db ? sharedProject($db, $token) : null;
+        $report = $project ? timeReport($db, $project, null, $language) : null;
+    } catch (Throwable $error) {
+        error_log($error::class . ' in ' . basename($error->getFile()) . ':' . $error->getLine());
+        $project = null;
+        $status = 503;
+    }
+    http_response_code($project ? 200 : $status);
+    if ($asJson) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json($project ? $report : ['error' => $status === 404 ? 'closed' : 'unavailable']);
+        exit;
+    }
+    $english = !$project || $report['language'] === 'en';
+    $lang = $english ? 'en' : 'ro';
+    $version = (string) max((int) @filemtime(PUBLIC_DIR . '/assets/report.js'), (int) @filemtime(PUBLIC_DIR . '/assets/report.css'));
+    $title = h($project ? $report['title'] . ' · ' . ($english ? 'Time report' : 'Raport de ore') : 'Time report');
+    $body = $project
+        ? '<main id="report" aria-busy="true"></main><noscript><p class="closed">' . ($english ? 'Please enable JavaScript to view this report.' : 'Activează JavaScript pentru a vedea raportul.') . '</p></noscript>'
+        : '<main class="closed"><h1>' . ($status === 404 ? 'This report is not available' : 'This report cannot be loaded right now') . '</h1><p>'
+            . ($status === 404 ? 'The link was closed or replaced. Ask the person who sent it for a new one.' : 'Please try again in a few minutes.')
+            . '</p><p lang="ro">' . ($status === 404 ? 'Linkul a fost închis sau înlocuit. Cere unul nou persoanei care ți l-a trimis.' : 'Încearcă din nou peste câteva minute.') . '</p></main>';
+    $script = $project ? '<script defer src="' . h(basePath()) . 'assets/report.js?v=' . $version . '"></script>' : '';
+    echo '<!doctype html><html lang="' . $lang . '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">'
+        . '<title>' . $title . '</title>' . iconLinks() . '<link rel="stylesheet" href="' . h(basePath()) . 'assets/report.css?v=' . $version . '">' . $script . '</head><body>' . $body . '</body></html>';
+    exit;
+}

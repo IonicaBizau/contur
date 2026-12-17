@@ -11,10 +11,10 @@ $fail = static function (string $message): never { fwrite(STDERR, $message . "\n
 $today = new DateTimeImmutable('2026-12-11');
 
 // Template: escaping, links and plain-text version.
-$mail = emailTemplate('Titlu <b>', 'Intro & detalii', [['title' => 'Grup', 'items' => [['title' => 'Furnizor "X" <SRL>', 'detail' => 'd', 'url' => '?page=efactura', 'action' => 'Fă ceva']]]], 'https://pfa.exemplu.ro/');
+$mail = emailTemplate('Titlu <b>', 'Intro & detalii', [['title' => 'Grup', 'items' => [['title' => 'Furnizor "X" <SRL>', 'detail' => 'd', 'url' => 'efactura', 'action' => 'Fă ceva']]]], 'https://pfa.exemplu.ro/');
 if (str_contains($mail['html'], '<SRL>') || !str_contains($mail['html'], 'Furnizor &quot;X&quot; &lt;SRL&gt;') || !str_contains($mail['html'], 'Titlu &lt;b&gt;')) $fail('HTML neescapat.');
-if (!str_contains($mail['html'], 'href="https://pfa.exemplu.ro/?page=efactura"') || !str_contains($mail['text'], 'https://pfa.exemplu.ro/?page=efactura')) $fail('Linkul lipsește.');
-if (str_contains(emailTemplate('T', 'I', [['title' => 'G', 'items' => [['title' => 'x', 'url' => '?page=a']]]])['html'], 'href="?page=a"')) $fail('Fără adresa aplicației nu se pun linkuri relative.');
+if (!str_contains($mail['html'], 'href="https://pfa.exemplu.ro/efactura"') || !str_contains($mail['text'], 'https://pfa.exemplu.ro/efactura')) $fail('Linkul lipsește.');
+if (str_contains(emailTemplate('T', 'I', [['title' => 'G', 'items' => [['title' => 'x', 'url' => 'a/b']]]])['html'], 'href="a/b"')) $fail('Fără adresa aplicației nu se pun linkuri relative.');
 
 // Alerts.
 $rows = [
@@ -71,7 +71,7 @@ if (runAlerts($db, $today, $http) !== 1 || count($calls) !== 1) $fail('Factura n
 [$url, $headers, $payload] = $calls[0];
 if ($url !== MAILERSEND_API || !in_array('Authorization: Bearer mlsn.' . str_repeat('a', 40), $headers, true)) $fail('Cerere MailerSend greșită.');
 if ($payload['from']['email'] !== 'contur@exemplu.ro' || $payload['to'] !== [['email' => 'eu@exemplu.ro']] || $payload['subject'] !== 'Factură nouă în e-Factura: Furnizor SRL · F-2'
-    || !str_contains($payload['html'], 'https://pfa.exemplu.ro/?page=efactura') || $payload['text'] === '') $fail('Conținut MailerSend: ' . json_encode($payload));
+    || !str_contains($payload['html'], 'https://pfa.exemplu.ro/efactura') || $payload['text'] === '') $fail('Conținut MailerSend: ' . json_encode($payload));
 if (runAlerts($db, $today, $http) !== 0 || count($calls) !== 1) $fail('O alertă se trimite o singură dată.');
 $insert('3', date(DATE_ATOM, time() + 10));
 $failing = static fn(): array => [422, json_encode(['message' => 'The given data was invalid.', 'errors' => ['from.email' => ['The from.email domain must be verified. #MS42207']]])];

@@ -12,6 +12,11 @@ DirectoryIndex index.php
 
     # Block hidden files (.env, .git, …) but keep .well-known for SSL validation.
     RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+    # Page addresses such as /invoices/new are answered by index.php; real files are served as they are.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule !^(assets|\.well-known)/ index.php [L]
 </IfModule>
 
 # Only index.php is executable here; block every other script, backup or data file.

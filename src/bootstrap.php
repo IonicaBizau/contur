@@ -121,3 +121,27 @@ function writeRecord(PDO $db, string $kind, array $input, ?array $existing = nul
     audit($db, $id, $existing === null ? 'created' : 'updated', $payload);
     return ['id' => $id, 'kind' => $kind, 'revision' => $revision] + $input;
 }
+
+// Folder the app is served from, with slashes at both ends: "/" or "/contur/".
+function basePath(): string
+{
+    $folder = trim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/'))), '/.');
+    $base = $folder === '' ? '/' : '/' . $folder . '/';
+    // When the domain is mapped to a subfolder, the visitor's address does not contain that folder.
+    return str_starts_with((string) ($_SERVER['REQUEST_URI'] ?? $base), $base) ? $base : '/';
+}
+
+// Browser tab icon; the same files for the app and for the shared report.
+function iconLinks(): string
+{
+    $assets = htmlspecialchars(basePath(), ENT_QUOTES) . 'assets/';
+    return '<link rel="icon" href="' . $assets . 'icon.svg" type="image/svg+xml"><link rel="alternate icon" href="' . htmlspecialchars(basePath(), ENT_QUOTES) . 'favicon.ico" sizes="16x16 32x32 48x48">'
+        . '<link rel="apple-touch-icon" href="' . $assets . 'icon-180.png">';
+}
+
+// What follows the base in the address, without the query: "invoices/new".
+function requestPath(): string
+{
+    $path = substr(explode('?', (string) ($_SERVER['REQUEST_URI'] ?? '/'), 2)[0], strlen(basePath()));
+    return $path === 'index.php' ? '' : rawurldecode($path);
+}
