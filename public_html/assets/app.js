@@ -4461,11 +4461,46 @@ function tripsPage() {
                 + '<td data-label="Normă">' + esc(trip.reference) + '</td></tr>').join('') + '</tbody></table></div>'
             + '<div class="actions no-print"><button type="button" data-action="print">⎙ Tipărește foaia lunii</button></div>'
             : '<p class="muted">Niciun drum în această lună.</p>')
+        + odometerBlock(month, vehicles, inMonth)
         + '<p class="field-help no-print">Alege altă lună din „Completează luna”.</p></section>';
+}
+
+// Odometer at the start and end of the month, per vehicle: the km driven against the km in the trip log.
+function odometerBlock(month, vehicles, inMonth) {
+    if (!vehicles.length) return '';
+    const readings = data.odometer || {};
+    const number = value => Number(value).toLocaleString('ro-RO');
+    return '<div class="odometers">' + vehicles.map(vehicle => {
+        const reading = readings[vehicle.id]?.[month] || {}, previous = readings[vehicle.id]?.[shiftMonth(month,-1)]?.end || '';
+        const recorded = inMonth.filter(trip => trip.vehicle === vehicle.id || (vehicles.length === 1 && !trip.vehicle)).reduce((sum,trip) => sum + (Number(trip.quantity) || 0),0);
+        const start = reading.start || previous, driven = reading.end && start ? Number(reading.end) - Number(start) : null;
+        const gap = driven === null ? null : driven - recorded;
+        const verdict = driven === null ? '<span class="muted">Trece km de la bord de la începutul și sfârșitul lunii ca să vezi dacă foaia acoperă toate drumurile.</span>'
+            : Math.abs(gap) <= Math.max(5, driven * 0.02) ? '✓ Ai condus ' + number(driven) + ' km, iar foaia are ' + number(recorded) + ' km: se potrivesc.'
+            : gap > 0 ? '<strong>⚠ ' + number(gap) + ' km nu sunt în foaia de parcurs</strong> (ai condus ' + number(driven) + ' km, foaia are ' + number(recorded) + ' km). Dacă au fost drumuri pentru activitate, adaugă-le; dacă au fost personale, mașina nu e folosită exclusiv pentru activitate, iar cheltuielile se deduc 50%.'
+            : '<strong>⚠ Foaia are cu ' + number(-gap) + ' km mai mult decât ai condus</strong> (' + number(recorded) + ' km în foaie, ' + number(driven) + ' km la bord). Verifică kilometrii drumurilor sau kilometrajul.';
+        return '<form class="odometer-form" data-vehicle="' + esc(vehicle.id) + '"><p class="odometer-title"><strong>Kilometraj la bord' + (vehicles.length > 1 ? ' · ' + esc(vehicle.title) : '') + '</strong></p><div class="fields">'
+            + '<label class="field"><span>La început de lună</span><input name="start" inputmode="numeric" value="' + esc(reading.start || '') + '" placeholder="' + esc(previous || 'ex. 154230') + '"></label>'
+            + '<label class="field"><span>La sfârșit de lună</span><input name="end" inputmode="numeric" value="' + esc(reading.end || '') + '" placeholder="ex. 155010"></label></div>'
+            + '<p class="odometer-verdict' + (gap !== null && Math.abs(gap) > Math.max(5, driven * 0.02) ? ' warn' : '') + '" aria-live="polite">' + verdict + '</p><p role="alert"></p></form>';
+    }).join('') + '</div>';
 }
 
 function bindTripsPage() {
     const form = q('#trip-form'), auto = q('#trip-auto-form');
+    // Saved when leaving a field; the verdict is computed again.
+    document.querySelectorAll('.odometer-form').forEach(odometer => {
+        odometer.onsubmit = event => event.preventDefault();
+        odometer.addEventListener('change',async () => {
+            const start = odometer.elements.start.value || (odometer.elements.start.placeholder.match(/^\d+$/) ? odometer.elements.start.placeholder : '');
+            try {
+                data.odometer = (await api('odometer',{vehicle:odometer.dataset.vehicle, month:tripMonth, start, end:odometer.elements.end.value})).odometer;
+                const focused = document.activeElement?.name, vehicle = odometer.dataset.vehicle;
+                render();
+                if (focused) q('.odometer-form[data-vehicle="' + vehicle + '"] [name=' + focused + ']')?.focus();
+            } catch (failure) { q('[role=alert]',odometer).textContent = failure.message; }
+        });
+    });
     const routes = tripRoutes();
     q('#trip-quick')?.addEventListener('click',event => {
         const chip = event.target.closest('[data-trip-route]');

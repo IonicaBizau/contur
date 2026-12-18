@@ -1246,3 +1246,10 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .receipt-read [data-receipt-status] { flex: 1 1 16rem; }
 .receipt-warning { color: #8a3b2b; }
 .ai-cost { margin: .2rem 0 1rem; font-size: .92rem; }
+
+/* Odometer on the trip log. */
+.odometers { display: grid; gap: .8rem; margin-top: 1rem; padding-top: .9rem; border-top: 1px solid var(--line); }
+.odometer-title { margin: 0 0 .3rem; }
+.odometer-form .fields { grid-template-columns: repeat(auto-fit, minmax(10rem, 14rem)); }
+.odometer-verdict { margin: .2rem 0 0; font-size: .93rem; }
+.odometer-verdict.warn { padding: .5rem .7rem; border-radius: .5rem; background: var(--warn-bg); }

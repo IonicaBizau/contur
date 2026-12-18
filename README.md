@@ -272,7 +272,7 @@ Butonul **🪪 CUI** din bara de sus, vizibil și pe telefon, deschide datele PF
 
 ### Foaie de parcurs
 
-Pagina **Foaie de parcurs** învață drumurile obișnuite din cele înregistrate și le arată ca scurtături: atingi una, verifici data și salvezi (opțional dus-întors, cu km dublați). Consumul normat se trece o dată la vehicul și se completează singur. **Completează luna** propune drumuri din zilele cu ore lucrate pentru clienții la care ai mai fost (drumul are clientul ales) și din drumurile repetate săptămânal luna trecută; bifezi ce ai făcut și le adaugi pe toate deodată. Foaia lunii are totalul de km și carburantul justificat (km × consum normat) și se poate tipări. Cardul „Sunt obligatorii foile de parcurs?” explică pe scurt când contează: la 50% deductibil (mașină folosită și personal) nu sunt necesare, la 100% (folosire exclusiv pentru activitate) ele sunt dovada. Cu asistentul AI pornit, „💬 Spune-i asistentului unde ai fost” deschide o conversație în care el propune drumurile, iar tu le aprobi.
+Pagina **Foaie de parcurs** învață drumurile obișnuite din cele înregistrate și le arată ca scurtături: atingi una, verifici data și salvezi (opțional dus-întors, cu km dublați). Consumul normat se trece o dată la vehicul și se completează singur. **Completează luna** propune drumuri din zilele cu ore lucrate pentru clienții la care ai mai fost (drumul are clientul ales) și din drumurile repetate săptămânal luna trecută; bifezi ce ai făcut și le adaugi pe toate deodată. Foaia lunii are totalul de km și carburantul justificat (km × consum normat) și se poate tipări. Sub foaie treci **kilometrajul de la bord** de la începutul și sfârșitul lunii (începutul se preia din luna trecută): aplicația îți spune câți km nu sunt acoperiți de drumuri, important dacă deduci 100%. Cardul „Sunt obligatorii foile de parcurs?” explică pe scurt când contează: la 50% deductibil (mașină folosită și personal) nu sunt necesare, la 100% (folosire exclusiv pentru activitate) ele sunt dovada. Cu asistentul AI pornit, „💬 Spune-i asistentului unde ai fost” deschide o conversație în care el propune drumurile, iar tu le aprobi.
 
 ### Pe telefon, ca aplicație
 
@@ -418,6 +418,7 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `node tests/purchase-payments-ui.cjs` |
 | `node tests/logo-ui.cjs` |
 | `php tests/logo.php` |
+| `php tests/odometer.php` |
 | `node tests/offline-browser.cjs` |
 | `node tests/pages-browser.cjs` |
 | `php tests/receipt.php` |

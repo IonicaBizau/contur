@@ -504,6 +504,41 @@ function estimate2026(array $rows, array $input): array
     ];
 }
 
+// Odometer readings per vehicle and month: {vehicleId: {YYYY-MM: {start, end}}}. Compared on the trip log with the km recorded.
+function odometers(PDO $db): array
+{
+    return json_decode(setting($db, 'odometer') ?: '{}', true) ?: [];
+}
+
+function saveOdometer(PDO $db, array $input): array
+{
+    $vehicle = (string) ($input['vehicle'] ?? '');
+    $month = (string) ($input['month'] ?? '');
+    if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D', $month) || ($vehicle === '' || (query($db, 'SELECT kind FROM records WHERE id = ?', [$vehicle])->fetchColumn() ?: '') !== 'vehicles')) {
+        throw new DomainException('Alege vehiculul și luna.');
+    }
+    $reading = [];
+    foreach (['start', 'end'] as $key) {
+        $value = str_replace(['.', ' '], '', trim((string) ($input[$key] ?? '')));
+        if ($value !== '' && (!preg_match('/^\d{1,7}$/D', $value) || (int) $value > 2_000_000)) {
+            throw new DomainException('Kilometrajul se scrie în km întregi, de exemplu 154230.');
+        }
+        $reading[$key] = $value === '' ? '' : (string) (int) $value;
+    }
+    if ($reading['start'] !== '' && $reading['end'] !== '' && (int) $reading['end'] < (int) $reading['start']) {
+        throw new DomainException('Kilometrajul de la sfârșitul lunii nu poate fi mai mic decât cel de la început.');
+    }
+    $all = odometers($db);
+    if ($reading['start'] === '' && $reading['end'] === '') {
+        unset($all[$vehicle][$month]);
+    } else {
+        $all[$vehicle][$month] = $reading;
+    }
+    query($db, 'DELETE FROM settings WHERE name = ?', ['odometer']);
+    query($db, 'INSERT INTO settings VALUES (?, ?)', ['odometer', json($all)]);
+    return $all;
+}
+
 // Romanian public holidays of a year (Codul muncii, art. 139), with Orthodox Easter and Pentecost.
 function publicHolidays(int $year): array
 {

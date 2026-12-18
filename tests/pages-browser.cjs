@@ -66,6 +66,7 @@ window.fetch = async (url, options = {}) => {
         changes:[{n:0, action:'update', kind:'products', id:'pr1', title:'Mentenanță site', fields:{price:'350'}, before:{price:'300'}, reason:'Inflație', status:'proposed', error:''}]}]}, {chat:CHAT})
     : api === 'chat-apply' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'applied'}]}]}), records:[{...DATA.rows.find(row => row.id === 'pr1'), price:'350', revision:2}]}
     : api === 'features' ? {featuresOff:sent.off}
+    : api === 'odometer' ? {odometer:{[sent.vehicle]:{[sent.month]:{start:sent.start, end:sent.end}}}}
     : api === 'receipt-read' ? (sent.image.startsWith('data:image/jpeg;base64,') && sent.categories.includes('Combustibil') ? {receipt:{supplier:'Benzinăria Nouă SRL', supplier_taxid:'RO123456', date:'2026-11-30', amount:'250.40', currency:'RON',
         reference:'BF 42', title:'Carburant', category:'Combustibil', liters:'33.5', readable:'da', note:'', supplier_id:'', warnings:['Pe bon nu se vede CUI-ul PFA-ului tău.']}} : {error:'bad image'})
     : api === 'theme' ? (sent.theme === 'roz' ? {theme:'roz'} : {error:'Nu s-a salvat'})
@@ -393,6 +394,14 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       tripMonth = ''; history.replaceState(null, '', '/trips'); render(); await wait(30);
       const chips = [...document.querySelectorAll('[data-trip-route]')].map(chip => chip.textContent);
       if (chips[0] !== 'Cluj → Turda → Cluj 64 km' || !/noiembrie 2026/.test(document.querySelector('#trip-sheet h2').textContent)) throw new Error('chips ' + chips.join('|'));
+      data.odometer = {v1:{'2026-11':{start:'1000', end:'1200'}}}; render(); await wait(20);
+      const verdict = document.querySelector('.odometer-verdict').textContent;
+      if (!/72 km nu sunt în foaia de parcurs \\(ai condus 200 km, foaia are 128 km\\)/.test(verdict)) throw new Error('odometer ' + verdict);
+      const odometer = document.querySelector('.odometer-form');
+      odometer.elements.end.value = '1130'; odometer.elements.end.dispatchEvent(new Event('change', {bubbles:true})); await wait(60);
+      const reading = calls.filter(call => call.api === 'odometer').pop().body;
+      if (reading.vehicle !== 'v1' || reading.month !== '2026-11' || reading.start !== '1000' || reading.end !== '1130' || !/se potrivesc/.test(document.querySelector('.odometer-verdict').textContent)) throw new Error('odometer save ' + JSON.stringify(reading));
+      data.odometer = {};
       const rules = document.querySelector('.trip-rules');
       if (!rules || rules.open || !/50% deductibil, fără foi de parcurs/.test(rules.textContent) || !/128 km · ≈ 8 l carburant justificați/.test(document.querySelector('#trip-sheet').textContent)) throw new Error('rules or fuel ' + document.querySelector('#trip-sheet .card-head').textContent);
       click('[data-trip-route="0"]');
