@@ -274,6 +274,10 @@ Butonul **🪪 CUI** din bara de sus, vizibil și pe telefon, deschide datele PF
 
 Pagina **Foaie de parcurs** învață drumurile obișnuite din cele înregistrate și le arată ca scurtături: atingi una, verifici data și salvezi (opțional dus-întors, cu km dublați). Consumul normat se trece o dată la vehicul și se completează singur. **Completează luna** propune drumuri din zilele cu ore lucrate pentru clienții la care ai mai fost (drumul are clientul ales) și din drumurile repetate săptămânal luna trecută; bifezi ce ai făcut și le adaugi pe toate deodată. Foaia lunii are totalul de km și carburantul justificat (km × consum normat) și se poate tipări. Cardul „Sunt obligatorii foile de parcurs?” explică pe scurt când contează: la 50% deductibil (mașină folosită și personal) nu sunt necesare, la 100% (folosire exclusiv pentru activitate) ele sunt dovada. Cu asistentul AI pornit, „💬 Spune-i asistentului unde ai fost” deschide o conversație în care el propune drumurile, iar tu le aprobi.
 
+### Pe telefon, ca aplicație
+
+Contur se poate instala pe ecranul principal (Chrome: „Instalează aplicația”, Safari: Partajare → „Adaugă pe ecranul principal”). Ținând apăsat pe iconiță ai scurtături la datele firmei, un drum nou, un bon fiscal și o factură nouă. Fără internet, aplicația deschide cartea de vizită cu datele salvate pe telefon la ultima deschidere (se șterg la ieșirea din cont); restul are nevoie de conexiune, iar datele nu sunt păstrate în browser.
+
 ### Funcțiile pe care nu le folosești
 
 În **Setări → Funcții** debifezi ce nu-ți trebuie: timp lucrat, creștere, asistent AI, e-Factura, TVA UE, angajați și salarizare, vehicule și foaie de parcurs, stoc, mijloace fixe, documente, dosarul anului, calendar, tutoriale. O funcție oprită dispare din meniu, din căutare, de pe prima pagină și din „De făcut”; pentru e-Factura și asistentul AI se opresc și rulările din sarcina programată. Datele rămân și reapar când o activezi din nou. Facturile, clienții, încasările și plățile, achizițiile și setările rămân mereu.
@@ -408,6 +412,7 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `node tests/purchase-payments-ui.cjs` |
 | `node tests/logo-ui.cjs` |
 | `php tests/logo.php` |
+| `node tests/offline-browser.cjs` |
 | `node tests/pages-browser.cjs` |
 | `php tests/recurring.php` |
 | `node tests/search.cjs` |

@@ -158,7 +158,8 @@ function iconLinks(): string
 {
     $assets = htmlspecialchars(basePath(), ENT_QUOTES) . 'assets/';
     return '<link rel="icon" href="' . $assets . 'icon.svg" type="image/svg+xml"><link rel="alternate icon" href="' . htmlspecialchars(basePath(), ENT_QUOTES) . 'favicon.ico" sizes="16x16 32x32 48x48">'
-        . '<link rel="apple-touch-icon" href="' . $assets . 'icon-180.png">';
+        . '<link rel="apple-touch-icon" href="' . $assets . 'icon-180.png">'
+        . '<link rel="manifest" href="' . htmlspecialchars(basePath(), ENT_QUOTES) . 'manifest.webmanifest"><meta name="theme-color" content="#285138">';
 }
 
 // What follows the base in the address, without the query: "invoices/new".

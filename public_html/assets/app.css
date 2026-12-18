@@ -1226,3 +1226,6 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .trip-rules summary::after { content: ' ▾'; color: var(--muted); }
 .trip-rules[open] summary { margin-bottom: .6rem; }
 .trip-rules li { margin: .35rem 0; }
+
+/* Page shown by the service worker without internet. */
+.offline-page { max-width: 34rem; margin: 0 auto; padding: 1.5rem 1rem; }

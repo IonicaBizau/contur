@@ -1,0 +1,22 @@
+{
+    "name": "Contur · Evidență PFA",
+    "short_name": "Contur",
+    "description": "Evidența contabilă a PFA-ului tău: facturi, încasări, achiziții, e-Factura.",
+    "lang": "ro",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#fbfaf7",
+    "theme_color": "#285138",
+    "icons": [
+        {"src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png"},
+        {"src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png"},
+        {"src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml"}
+    ],
+    "shortcuts": [
+        {"name": "Datele firmei (CUI, IBAN)", "short_name": "CUI", "url": "card", "icons": [{"src": "assets/icon-192.png", "sizes": "192x192"}]},
+        {"name": "Drum nou (foaie de parcurs)", "short_name": "Drum", "url": "trips", "icons": [{"src": "assets/icon-192.png", "sizes": "192x192"}]},
+        {"name": "Bon fiscal", "short_name": "Bon", "url": "purchases/new?bon=1", "icons": [{"src": "assets/icon-192.png", "sizes": "192x192"}]},
+        {"name": "Factură nouă", "short_name": "Factură", "url": "invoices/new", "icons": [{"src": "assets/icon-192.png", "sizes": "192x192"}]}
+    ]
+}

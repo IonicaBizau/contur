@@ -4247,8 +4247,9 @@ function businessCard() {
         + '<div class="actions card-actions">' + (fields.length ? '<button type="button" class="primary" data-card="all">⧉ Copiază toate datele</button>'
             + (navigator.share ? '<button type="button" data-card="share">↗ Trimite</button>' : '')
             + '<a class="secondary" download="' + esc(String(p.name || 'firma').replace(/[^\p{L}\p{N}]+/gu,'-')) + '.vcf" href="data:text/vcard;charset=utf-8,' + encodeURIComponent(cardVcard()) + '">⬇ Salvează în contacte</a>' : '')
-        + '<a class="secondary" data-nav href="' + href('settings') + '">✎ Modifică datele</a></div>'
-        + '<p class="muted small">Ajungi aici de oriunde cu butonul 🪪 din bara de sus. Pe telefon, deschide pagina în browser și alege „Adaugă pe ecranul principal”: o ai la o atingere, ca o aplicație.</p>';
+        + '<a class="secondary" data-nav href="' + href('settings') + '">✎ Modifică datele</a>'
+        + (installPrompt ? '<button type="button" data-card="install">📲 Instalează aplicația</button>' : '') + '</div>'
+        + '<p class="muted small">Ajungi aici de oriunde cu butonul 🪪 din bara de sus. Pe telefon, instalează aplicația (sau, în browser, „Adaugă pe ecranul principal”): ținând apăsat pe iconiță ajungi direct aici, și merge chiar fără internet.</p>';
 }
 
 async function cardCopy(text, label) {
@@ -4271,6 +4272,7 @@ app.addEventListener('click',async event => {
     const action = event.target.closest('[data-card]')?.dataset.card;
     if (action === 'all') cardCopy(cardText(),'Datele firmei');
     if (action === 'share') { try { await navigator.share({title:data.profile.name, text:cardText()}); } catch {} }
+    if (action === 'install' && installPrompt) { installPrompt.prompt(); installPrompt = null; render(); }
 });
 
 // ---------- Trip log (foaie de parcurs): one tap for a usual drive, and the month filled in from the days worked for clients ----------
@@ -5505,6 +5507,7 @@ app.addEventListener('click',async event => {
         if (action === 'logout') {
             if (flushInvoice && await flushInvoice() === false) return;
             await api('logout',{});
+            try { localStorage.removeItem('contur-card'); } catch {}
             location.assign(appBase);
         }
         if (action === 'print') window.print();
@@ -5705,7 +5708,14 @@ async function load() {
     data = await api('data');
     render();
     chatMount();
+    // The business card, for the page shown without internet (assets/offline.html); deleted when logging out.
+    try { localStorage.setItem('contur-card',JSON.stringify({name:data.profile.name, fields:cardFields(), theme:data.theme, saved:data.today})); } catch {}
 }
+// Installable on a phone; without internet the service worker opens the business card.
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost','127.0.0.1'].includes(location.hostname)))
+    window.addEventListener('load',() => navigator.serviceWorker.register(appBase + 'sw.js',{scope:appBase}).catch(() => {}));
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt',event => { event.preventDefault(); installPrompt = event; if (route().page === 'card') render(); });
 if (document.body.dataset.state === 'app') {
     load().catch(failure => { app.innerHTML = '<main class="welcome"><p role="alert">' + esc(failure.message) + '</p></main>'; });
 } else auth(document.body.dataset.state);
