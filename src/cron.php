@@ -6,6 +6,7 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/catalog.php';
 require __DIR__ . '/service.php';
 require __DIR__ . '/efactura.php';
 require __DIR__ . '/notify.php';
@@ -17,7 +18,7 @@ try {
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
         exit;
     }
-    if (efPublic($db)['connected']) {
+    if (featureOn($db, 'efactura') && efPublic($db)['connected']) {
         try {
             efSync($db);
         } catch (DomainException $failure) {
@@ -38,10 +39,13 @@ try {
     }
     // AI growth assistant: searches for opportunities when its schedule says so (daily, weekly or every few hours).
     try {
-        scoutRun($db, new DateTimeImmutable());
+        if (featureOn($db, 'scout')) {
+            scoutRun($db, new DateTimeImmutable());
+        }
     } catch (Throwable $failure) {
         fwrite(STDERR, 'Asistent AI: ' . $failure->getMessage() . "\n");
     }
+    $db = dbAlive($db);
     // Monthly summary for the owner, once, in the first days of the month.
     $profile = json_decode(setting($db, 'profile') ?: '{}', true, 512, JSON_THROW_ON_ERROR);
     $recipient = $profile['notification_email'] ?? '';

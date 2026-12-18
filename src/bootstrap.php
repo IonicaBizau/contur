@@ -14,6 +14,17 @@ function db(array $config): PDO
     ]);
 }
 
+// MySQL on shared hosting closes idle connections; after a long wait for another service, continue on a fresh one.
+function dbAlive(PDO $db): PDO
+{
+    try {
+        @$db->query('SELECT 1');
+        return $db;
+    } catch (PDOException) {
+        return db(connectionConfig() ?? throw new RuntimeException('Aplicația nu este instalată.'));
+    }
+}
+
 function query(PDO $db, string $sql, array $params = []): PDOStatement
 {
     $statement = $db->prepare($sql);
@@ -37,6 +48,17 @@ function schema(PDO $db): void
         id CHAR(32) PRIMARY KEY, record_id CHAR(32) NOT NULL, action VARCHAR(40) NOT NULL,
         created_at VARCHAR(32) NOT NULL, snapshot TEXT NOT NULL
     )');
+}
+
+// Features turned off in Settings (keys of FEATURES).
+function featuresOff(PDO $db): array
+{
+    return array_values(array_intersect(array_keys(FEATURES), json_decode(setting($db, 'features_off') ?: '[]', true) ?: []));
+}
+
+function featureOn(PDO $db, string $key): bool
+{
+    return !in_array($key, featuresOff($db), true);
 }
 
 function setting(PDO $db, string $name): ?string

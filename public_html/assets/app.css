@@ -516,7 +516,9 @@ tr.is-blank a { font-weight: 500; color: var(--muted); }
     .topbar-name { display: none; }
 }
 @media (max-width: 760px) {
-    aside { height: auto; }
+    /* The menu is a drawer: fixed to the screen's height and scrollable on its own (the sticky desktop rule above must not apply). */
+    aside { position: fixed; top: 0; bottom: 0; height: 100dvh; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: calc(1.4rem + env(safe-area-inset-bottom)); }
+    body:has(.show-nav) { overflow: hidden; }
     .palette-trigger kbd { display: none; }
     .palette-trigger { flex: 1 1 auto; }
     .topbar-actions .primary { display: none; }
@@ -1096,3 +1098,131 @@ label.check input { width: auto; min-height: 0; }
 .theme-sample b { align-self: center; justify-self: start; width: 3.2rem; height: 1.25rem; margin-left: .8rem; border-radius: .35rem; background: var(--brand); }
 .theme-name { display: flex; align-items: center; gap: .5rem; padding: .5rem .7rem; font-weight: 600; }
 .theme-name input { width: 1rem; height: 1rem; min-width: 0; min-height: 0; margin: 0; padding: 0; accent-color: var(--brand); }
+
+.advice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; margin-top: .5rem; }
+.insight:target, .insight.highlight { box-shadow: 0 0 0 3px var(--tint-5); }
+
+/* Chat with the assistant: a launcher on every page and a side panel that stays open while moving between pages. */
+.chat-launcher { position: fixed; z-index: 40; right: 1rem; bottom: 1rem; display: flex; align-items: center; gap: .45rem; padding: .65rem 1rem; border-radius: 2rem; background: var(--brand); color: #fff; border-color: var(--brand); font-weight: 650; box-shadow: 0 10px 28px #14251c33; }
+.chat-launcher:hover { background: var(--brand-dark); }
+.chat-launcher.has-news::after { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #fff; }
+body.chat-open .chat-launcher { display: none; }
+body:has(.chat-launcher) .toasts { bottom: 4.6rem; }
+body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
+.chat-panel { position: fixed; z-index: 45; top: 0; right: 0; bottom: 0; width: min(27rem, 100vw); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -12px 0 40px #14251c1f; animation: chat-in .2s ease-out both; }
+.chat-panel[hidden] { display: none; }
+@keyframes chat-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+.chat-head { display: flex; align-items: center; gap: .5rem; padding: .7rem .8rem; border-bottom: 1px solid var(--line); background: var(--tint-2); }
+.chat-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head .text-button { padding: .3rem .55rem; min-height: 0; }
+.chat-mark { color: var(--brand); font-size: 1.1rem; padding: 0 .3rem; }
+.chat-body { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: .75rem; }
+.chat-body h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: .6rem 0 0; }
+.chat-body > p { margin: 0; }
+.chat-starters { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chat-starters .chip { text-align: left; background: var(--tint-1); }
+.chat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.chat-list li { display: flex; gap: .25rem; margin: 0; }
+.chat-list [data-chat-open] { flex: 1; min-width: 0; display: grid; gap: .1rem; text-align: left; background: var(--tint-1); border-color: var(--line); }
+.chat-list [data-chat-open] strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 620; }
+.chat-topic { margin: 0; padding: .55rem .7rem; border-radius: .55rem; background: var(--soft); border-left: 4px solid var(--edge-strong); font-size: .93rem; }
+.chat-message { max-width: 92%; padding: .6rem .8rem; border-radius: .8rem; line-height: 1.5; overflow-wrap: anywhere; }
+.chat-message.user { align-self: flex-end; background: var(--brand); color: #fff; border-bottom-right-radius: .25rem; }
+.chat-message.assistant { align-self: flex-start; background: var(--tint-2); border: 1px solid var(--line); border-bottom-left-radius: .25rem; }
+.chat-message p, .chat-message ul, .chat-message ol { margin: 0 0 .5rem; }
+.chat-message > :last-child { margin-bottom: 0; }
+.chat-message ul, .chat-message ol { padding-left: 1.2rem; }
+.chat-message li { margin: .15rem 0; }
+.chat-message code { font-size: .88em; background: #fff; padding: .05rem .25rem; border-radius: .25rem; }
+.chat-message.pending { color: var(--muted); font-size: .93rem; }
+.chat-dots { display: inline-flex; gap: .2rem; margin-right: .3rem; vertical-align: middle; }
+.chat-dots i { width: .35rem; height: .35rem; border-radius: 50%; background: var(--brand-mid); animation: chat-dot 1s infinite ease-in-out; }
+.chat-dots i:nth-child(2) { animation-delay: .15s; }
+.chat-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes chat-dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+.chat-changes { margin-top: .6rem; padding: .6rem; border-radius: .6rem; background: var(--surface); border: 1px solid var(--edge); }
+.chat-changes header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; margin-bottom: .5rem; }
+.chat-changes header span { display: flex; gap: .3rem; }
+.chat-changes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.chat-change { margin: 0; padding: .5rem .6rem; border-radius: .5rem; border-left: 3px solid var(--accent); background: var(--tint-1); }
+.chat-change.is-applied { border-left-color: var(--brand); }
+.chat-change.is-rejected, .chat-change.is-failed { border-left-color: var(--edge); opacity: .75; }
+.chat-change p { margin: 0 0 .3rem; }
+.chat-change dl { margin: 0 0 .3rem; display: grid; gap: .2rem; font-size: .9rem; }
+.chat-change dl div { display: grid; grid-template-columns: minmax(5.5rem, 34%) minmax(0,1fr); gap: .4rem; }
+.chat-change dt { color: var(--muted); }
+.chat-change dd { margin: 0; }
+.chat-change del { color: var(--muted); }
+.chat-change ins { text-decoration: none; background: var(--tint-4); padding: 0 .2rem; border-radius: .2rem; font-weight: 600; }
+.chat-change-error { color: #8a3b2b; }
+.chat-change-actions { display: flex; align-items: center; gap: .3rem; }
+.chat-form { border-top: 1px solid var(--line); padding: .6rem .8rem .7rem; background: var(--tint-1); }
+.chat-access summary { cursor: pointer; color: var(--muted); font-size: .86rem; margin-bottom: .35rem; }
+.chat-access .field-help { margin: 0 0 .35rem; }
+.chat-access-list { display: flex; flex-wrap: wrap; gap: .1rem .8rem; margin-bottom: .45rem; font-size: .9rem; }
+.chat-compose { display: flex; gap: .45rem; align-items: flex-end; }
+.chat-compose textarea { flex: 1; resize: vertical; min-height: 2.8rem; max-height: 12rem; }
+.chat-alert { margin: .3rem 0 0; font-size: .88rem; }
+.chat-alert:empty { display: none; }
+@media (max-width: 760px) {
+    /* Only the icon, in a circle: fixed equal sides, the text kept for screen readers. */
+    .chat-launcher { width: 3.25rem; height: 3.25rem; padding: 0; justify-content: center; border-radius: 50%; font-size: 0; gap: 0; }
+    .chat-launcher span { font-size: 1.35rem; line-height: 1; }
+    .chat-launcher.has-news::after { position: absolute; top: .3rem; right: .3rem; }
+    .chat-panel { width: 100vw; border-left: 0; }
+    body.chat-open .toasts { right: 1rem; bottom: 5.5rem; }
+}
+@media print { .chat-launcher, .chat-panel { display: none !important; } }
+
+/* To-do list grouped by when things are due. */
+.todo-section { margin: .9rem 0 .4rem; font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.todo-section:first-child, .todo-more > .todo-section:first-of-type { margin-top: .2rem; }
+.todo-upcoming { margin: .9rem 0 0; font-size: .9rem; color: var(--muted); }
+
+/* Business card: the PFA's details, each row a large button that copies it. */
+.card-trigger { display: inline-flex; align-items: center; gap: .35rem; flex: none; padding: .45rem .75rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--soft); color: var(--ink); font-weight: 650; font-size: .92rem; text-decoration: none; }
+.card-trigger:hover, .card-trigger[aria-current=page] { background: var(--tint-4); border-color: var(--edge); }
+.business-card { max-width: 34rem; margin-bottom: 1rem; padding: 1.3rem 1.4rem; border-radius: 1rem; color: #fff; background: linear-gradient(140deg, var(--brand-dark), var(--brand) 60%, var(--brand-mid)); box-shadow: 0 14px 34px #14251c33; }
+.business-card a { color: #fff; }
+.business-name { margin: 0 0 .9rem; font-size: 1.35rem; font-weight: 750; line-height: 1.25; overflow-wrap: anywhere; }
+.business-card dl { margin: 0; display: grid; gap: .25rem; }
+.business-card dl div { display: grid; grid-template-columns: 7.2rem minmax(0,1fr); align-items: center; gap: .5rem; }
+.business-card dt { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; opacity: .8; }
+.business-card dd { margin: 0; min-width: 0; }
+.card-copy { width: 100%; min-height: 2.75rem; display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .45rem .65rem; text-align: left; color: #fff; background: #ffffff14; border: 1px solid #ffffff26; border-radius: .55rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.card-copy:hover, .card-copy:focus-visible { background: #ffffff2e; }
+.card-copy:active { background: #ffffff40; }
+.card-copy span { min-width: 0; overflow-wrap: anywhere; }
+.card-copy small { opacity: .75; font-size: 1rem; }
+.card-actions { flex-wrap: wrap; }
+@media (max-width: 760px) {
+    .card-trigger { padding: .45rem .6rem; }
+    .business-card { padding: 1.1rem 1rem; }
+    .business-card dl div { grid-template-columns: minmax(0,1fr); gap: .1rem; }
+}
+@media print { .card-trigger { display: none !important; } }
+
+/* Trip log: usual drives as chips, proposals for the month with a checkbox and the km each. Only the month's sheet is printed. */
+.trip-routes { margin-bottom: .8rem; }
+.trip-routes .chip[aria-pressed=true] { background: var(--brand); color: #fff; border-color: var(--brand); }
+.trip-proposals { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .4rem; }
+.trip-proposals li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .1rem .8rem; align-items: center; margin: 0; padding: .5rem .7rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--tint-1); }
+.trip-proposals small { grid-column: 1 / -1; padding-left: 1.6rem; }
+.trip-km { display: flex; align-items: center; gap: .3rem; white-space: nowrap; }
+.trip-km input { width: 5.5rem; }
+@media print { .no-print { display: none !important; } }
+
+/* Settings → Funcții: one switch per feature, with what it covers. */
+.feature-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .5rem; }
+.feature-option { display: flex; align-items: flex-start; gap: .55rem; margin: 0; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--tint-1); cursor: pointer; }
+.feature-option input { margin-top: .2rem; }
+.feature-option span { display: grid; gap: .1rem; }
+.feature-option small { font-size: .84rem; }
+.feature-option:has(input:not(:checked)) { background: transparent; border-style: dashed; }
+.feature-option:has(input:not(:checked)) strong { color: var(--muted); }
+.trip-rules summary { cursor: pointer; list-style: none; }
+.trip-rules summary::-webkit-details-marker { display: none; }
+.trip-rules summary h2 { display: inline; }
+.trip-rules summary::after { content: ' ▾'; color: var(--muted); }
+.trip-rules[open] summary { margin-bottom: .6rem; }
+.trip-rules li { margin: .35rem 0; }

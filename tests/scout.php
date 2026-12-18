@@ -23,7 +23,7 @@ writeRecord($db, 'invoices', ['status' => 'Emisă', 'title' => 'WEB-1', 'series'
 try { saveScoutSettings($db, ['provider' => 'anthropic', 'api_key' => 'scurt']); $fail('Cheie scurtă acceptată.'); } catch (DomainException) {}
 try { saveScoutSettings($db, ['auto_contact' => '1', 'signature' => '']); $fail('Contactare automată fără semnătură.'); } catch (DomainException) {}
 $public = saveScoutSettings($db, ['provider' => 'anthropic', 'api_key' => 'sk-ant-' . str_repeat('x', 40), 'frequency' => 'daily', 'hour' => '8', 'city' => 'Cluj-Napoca',
-    'country' => 'ro', 'activity' => 'Dezvoltare web și magazine online', 'exclude' => 'concurent.ro', 'min_score' => '7']);
+    'country' => 'ro', 'do_advice' => '0', 'do_growth' => '0', 'do_news' => '0', 'activity' => 'Dezvoltare web și magazine online', 'exclude' => 'concurent.ro', 'min_score' => '7']);
 if (!$public['hasKey'] || isset($public['settings']['api_key']) || $public['settings']['country'] !== 'RO') $fail('Setări publice: ' . json_encode($public));
 saveScoutSettings($db, ['activity' => 'Dezvoltare web, magazine online și mentenanță']);
 if (scoutSettings($db)['api_key'] !== 'sk-ant-' . str_repeat('x', 40)) $fail('Cheia trebuie păstrată când câmpul e gol.');
@@ -50,7 +50,7 @@ $answer = json_encode(['summary' => 'Două proiecte bune.', 'opportunities' => [
     ['title' => 'Expirat', 'type' => 'Licitație', 'url' => 'https://e-licitatie.ro/a/1', 'deadline' => '2026-01-01', 'score' => 8],
     ['title' => 'La concurent', 'type' => 'Proiect', 'url' => 'https://concurent.ro/job', 'score' => 8],
     ['title' => 'Mentenanță pentru un ONG', 'type' => 'Client potențial', 'url' => 'https://ong.ro/despre', 'score' => 6, 'contact_email' => 'nu-un-email'],
-], 'ideas' => [['title' => 'Pachet de mentenanță', 'text' => 'Abonament lunar.']]], JSON_UNESCAPED_UNICODE);
+]], JSON_UNESCAPED_UNICODE);
 $requests = [];
 $claude = static function (string $url, array $headers, string $body) use (&$requests, $answer): array {
     $requests[] = ['url' => $url, 'headers' => $headers, 'body' => json_decode($body, true)];
@@ -78,10 +78,10 @@ $state = scoutState($db);
 $titles = array_column($state['opportunities'], 'title');
 if ($titles !== ['Magazin online pentru o cafenea', 'Mentenanță pentru un ONG']) $fail('Oportunități păstrate: ' . json_encode($titles, JSON_UNESCAPED_UNICODE));
 if ($state['opportunities'][0]['contact_email'] !== 'office@cafea.ro' || $state['opportunities'][1]['contact_email'] !== '') $fail('E-mailuri de contact.');
-if ($state['usage']['searches'] !== 5 || $state['usage']['input'] !== 1500 || $state['summary'] !== 'Două proiecte bune.' || count($state['ideas']) !== 1) $fail('Stare: ' . json_encode($state['usage']));
-if ($result !== ['ran' => true, 'added' => 2, 'contacted' => 0, 'notified' => true]) $fail('Rezultat: ' . json_encode($result));
+if ($state['usage']['searches'] !== 5 || $state['usage']['input'] !== 1500 || $state['summary'] !== 'Două proiecte bune.') $fail('Stare: ' . json_encode($state['usage']));
+if ($result !== ['ran' => true, 'added' => 2, 'advice' => 0, 'news' => 0, 'contacted' => 0, 'notified' => true]) $fail('Rezultat: ' . json_encode($result));
 if (count($mails) !== 1 || $mails[0]['to'][0]['email'] !== 'eu@exemplu.ro' || !str_contains($mails[0]['subject'], 'Magazin online pentru o cafenea')
-    || str_contains($mails[0]['text'], 'Mentenanță pentru un ONG') || !str_contains($mails[0]['text'], 'Pachet de mentenanță')) $fail('E-mail către titular: ' . json_encode($mails[0] ?? null, JSON_UNESCAPED_UNICODE));
+    || str_contains($mails[0]['text'], 'Mentenanță pentru un ONG')) $fail('E-mail către titular: ' . json_encode($mails[0] ?? null, JSON_UNESCAPED_UNICODE));
 if (scoutRun($db, new DateTimeImmutable('2026-12-16 15:00'), false, $claude, $mailer)['ran']) $fail('A doua rulare în aceeași zi.');
 
 // The same links are not added twice.
@@ -141,5 +141,77 @@ $broken = static fn(): array => [401, json_encode(['error' => ['message' => 'inv
 try { scoutRun($db, new DateTimeImmutable('2026-12-19 09:00'), true, $broken, $mailer); $fail('Eroarea trebuia aruncată.'); } catch (DomainException $error) {
     if (!str_contains(scoutState($db)['last_error'], 'Verifică cheia API')) $fail('Eroare salvată: ' . scoutState($db)['last_error']);
 }
+// A run cut by the server: the old error is gone, a second search waits, and after a while the page says what happened.
+$cut = null;
+$during = static function (string $url, array $headers, string $body) use ($db, &$cut, $openai): array {
+    $cut = scoutState($db);
+    if (!scoutPublic($db)['running'] || scoutPublic($db)['error'] !== '') throw new RuntimeException('Starea din timpul căutării.');
+    try { scoutRun($db, new DateTimeImmutable(), true); throw new RuntimeException('Două căutări simultane.'); } catch (DomainException) {}
+    scoutUpdate($db, $cut['opportunities'][0]['id'], 'Ignorat');
+    return $openai($url, $headers, $body);
+};
+$answered = 0;
+scoutRun($db, new DateTimeImmutable(), true, $during, $mailer, static function () use (&$answered): void { $answered++; });
+if ($answered !== 1 || scoutPublic($db)['running'] || scoutState($db)['last_error'] !== '') $fail('Starea după căutare: ' . scoutState($db)['last_error']);
+if (scoutState($db)['opportunities'][0]['status'] !== 'Ignorat') $fail('Modificările din timpul căutării se păstrează.');
+scoutStore($db, 'scout_state', ['running' => (new DateTimeImmutable('-' . (SCOUT_MAX_SECONDS + 1) . ' seconds'))->format(DATE_ATOM)] + $cut);
+if (scoutPublic($db)['running'] || !str_contains(scoutPublic($db)['error'], 'întreruptă')) $fail('Căutare întreruptă: ' . scoutPublic($db)['error']);
+// Suggestions from how the owner works, and news for PFA.
+require ROOT . '/src/time.php';
+$project = writeRecord($db, 'projects', ['title' => 'Proiect Confidențial', 'client' => $client['id'], 'rate' => '50', 'currency' => 'EUR', 'budget' => '1', 'archived' => '0'], null);
+foreach ([['2026-12-12', 600, '1'], ['2026-12-14', 120, '0']] as [$date, $minutes, $billable]) {
+    writeRecord($db, 'time', ['project' => $project['id'], 'title' => 'Descriere secretă', 'date' => $date, 'minutes' => $minutes, 'billable' => $billable, 'running' => false, 'started' => 0], null);
+}
+writeRecord($db, 'transactions', ['title' => 'Plată lui Gheorghe', 'type' => 'Plată', 'date' => '2026-12-01', 'amount' => '300', 'currency' => 'RON', 'rate' => '1', 'ron' => '300', 'deductible' => '100', 'category' => '', 'method' => 'Bancă'], null);
+$at = new DateTimeImmutable('2026-12-16 09:00');
+$work = adviceWork(records($db), ['vat' => 'RO123'], $at);
+foreach (['12 ore', 'facturabil 83%', 'în weekend 83%', 'zile cu peste 9 ore: 1', '50 EUR', 'peste bugetul de ore: 1', 'fără categorie 300 lei', 'cod special de TVA', 'cu contract salvat în aplicație 0'] as $expected) {
+    if (!str_contains($work, $expected)) $fail('Felul de lucru, lipsește „' . $expected . '”: ' . $work);
+}
+foreach (['Client Secret', 'Confidențial', 'secretă', 'Gheorghe', 'RO123'] as $private) if (str_contains($work, $private)) $fail('Date trimise în plus: ' . $private);
+if (adviceWork([], [], $at) === '') $fail('Fără date.');
+saveScoutSettings($db, ['provider' => 'anthropic', 'api_key' => 'sk-ant-' . str_repeat('x', 40), 'do_opportunities' => '0', 'do_advice' => '1', 'do_news' => '1', 'news_searches' => '4', 'frequency' => 'instant']);
+try { saveScoutSettings($db, ['do_opportunities' => '0', 'do_advice' => '0', 'do_news' => '0']); $fail('Nimic de făcut.'); } catch (DomainException) {}
+$news = static fn(string $url, string $date, string $level = 'mare'): array => ['title' => 'Știre ' . $url, 'url' => $url, 'source' => 'ANAF', 'date' => $date, 'summary' => 'S', 'impact' => 'Plătești mai mult.', 'importance' => $level, 'deadline' => 'curând'];
+$requests = $mails = [];
+$adviser = static function (string $url, array $headers, string $body) use (&$requests, $news): array {
+    $requests[] = json_decode($body, true);
+    $seen = array_map(static fn(string $u): array => ['type' => 'web_search_result', 'url' => $u], ['https://anaf.ro/a', 'https://anaf.ro/vechi', 'https://anaf.ro/mic']);
+    return [200, json_encode(['stop_reason' => 'end_turn', 'content' => [['type' => 'web_search_tool_result', 'content' => $seen], ['type' => 'text', 'text' => json_encode(['summary' => 'Pe scurt.',
+        'advice' => [['title' => 'Crește tariful', 'text' => 'Cere 55 EUR.', 'basis' => '50 EUR', 'area' => 'Prețuri', 'page' => 'products'], ['title' => 'Crește  tariful!', 'text' => 'Dublură', 'page' => 'javascript:x'], 'text', ['title' => 'Scurt', 'text' => 'T', 'area' => 'X', 'page' => 'javascript:x']],
+        'growth' => [['title' => 'Pachet lunar', 'text' => 'Venit recurent.', 'first_step' => 'Scrie o pagină de ofertă.', 'effort' => 'câteva ore', 'area' => 'Oferte și pachete']],
+        'news' => [$news('https://anaf.ro/mic', '2026-12-10', 'mică'), $news('https://www.anaf.ro/a', '2026-12-01'), $news('https://inventat.ro/b', '2026-12-01'), $news('https://anaf.ro/vechi', '2025-01-01')]])]]])];
+};
+$result = scoutRun($db, $at, true, $adviser, $mailer);
+$public = scoutPublic($db);
+if ($result['advice'] !== 2 || $result['news'] !== 2 || count($requests) !== 1 || $requests[0]['tools'][0]['max_uses'] !== 4) $fail('Sugestii și noutăți: ' . json_encode([$result, $public['error']]));
+if (array_column($public['news'], 'url') !== ['https://www.anaf.ro/a', 'https://anaf.ro/mic'] || $public['news'][0]['deadline'] !== '' || $public['advice'][1]['page'] !== '' || $public['advice'][1]['area'] !== 'Organizare') $fail('Curățarea răspunsului: ' . json_encode($public['news']));
+if (count($mails) !== 1 || !str_contains($mails[0]['subject'], 'Noutate PFA') || !str_contains($mails[0]['text'], 'Pentru tine: Plătești mai mult.') || !str_contains($mails[0]['text'], 'Crește tariful') || str_contains($mails[0]['text'], 'anaf.ro/mic')) $fail('E-mail noutăți: ' . json_encode($mails));
+adviceUpdate($db, $public['advice'][0]['id'], 'Nu mi se potrivește');
+adviceUpdate($db, $public['news'][0]['id'], 'Citit');
+try { adviceUpdate($db, $public['news'][0]['id'], 'Făcut'); $fail('Stare greșită pentru o noutate.'); } catch (DomainException) {}
+scoutRun($db, $at->modify('+7 hours'), false, $adviser, $mailer);
+if (count($requests) !== 1) $fail('Sugestiile se cer cel mult o dată pe zi.');
+scoutRun($db, $at->modify('+30 hours'), false, $adviser, $mailer);
+$prompt = $requests[1]['messages'][0]['content'];
+if (!preg_match('/nu i se potrivesc[^\n]*Crește tariful/u', $prompt) || !str_contains($prompt, 'https://www.anaf.ro/a') || count(scoutPublic($db)['news']) !== 2 || count($mails) !== 1) $fail('A doua rulare: ' . $prompt);
+// Only suggestions: no search tool. One part failing keeps the other.
+saveScoutSettings($db, ['do_news' => '0', 'do_growth' => '1']);
+$requests = array_slice($requests, 0, 2);
+scoutRun($db, $at->modify('+60 hours'), true, $adviser, $mailer);
+if (isset($requests[2]['tools'])) $fail('Sugestiile singure nu au nevoie de căutare.');
+$growth = array_values(array_filter(scoutPublic($db)['advice'], static fn(array $item): bool => $item['kind'] === 'growth'));
+if (count($growth) !== 1 || $growth[0]['step'] !== 'Scrie o pagină de ofertă.' || $growth[0]['effort'] !== 'câteva ore' || $growth[0]['area'] !== 'Oferte și pachete') $fail('Sfaturi de creștere: ' . json_encode($growth));
+if (str_contains($requests[1]['messages'][0]['content'], 'CREȘTEREA AFACERII') || !str_contains($requests[2]['messages'][0]['content'], 'CREȘTEREA AFACERII')) $fail('Sfaturile de creștere se cer doar când sunt pornite.');
+saveScoutSettings($db, ['do_opportunities' => '1']);
+$half = static fn(string $url, array $headers, string $body): array => str_contains($body, 'SUGESTII PERSONALIZATE') ? $adviser($url, $headers, $body) : [500, json_encode(['error' => ['message' => 'supraîncărcat']])];
+$result = scoutRun($db, $at->modify('+90 hours'), true, $half, $mailer);
+if (!str_contains(scoutPublic($db)['error'], 'Oportunități: Claude') || !$result['ran'] || scoutPublic($db)['running']) $fail('Eroare parțială: ' . scoutPublic($db)['error']);
+// The saved state always fits a MySQL TEXT value.
+$big = scoutState($db);
+$big['opportunities'] = array_map(static fn(int $i): array => ['id' => (string) $i, 'status' => $i === 1 ? 'Ignorat' : 'Nou', 'message' => str_repeat('ă', 1500)], range(0, 60));
+scoutStore($db, 'scout_state', $big);
+$kept = array_column(scoutState($db)['opportunities'], 'id');
+if (strlen(setting($db, 'scout_state')) > 65535 || $kept[0] !== '0' || in_array('1', $kept, true)) $fail('Mărimea stării.');
 if (scoutParse("text\n{\"a\":1}")['a'] !== 1) $fail('JSON fără bloc de cod.');
 echo "AI assistant tests passed.\n";

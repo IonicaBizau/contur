@@ -11,16 +11,18 @@ const chrome = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 
 if (!chrome) { console.log('Chrome not found, skipping page smoke test.'); process.exit(0); }
 
 const root = path.join(__dirname, '..');
-const catalog = JSON.parse(execFileSync('php', ['-r', 'require "' + path.join(root, 'src/catalog.php') + '"; echo json_encode(["modules"=>MODULES,"guides"=>GUIDES,"hiring"=>HIRING]);']));
+const catalog = JSON.parse(execFileSync('php', ['-r', 'require "' + path.join(root, 'src/catalog.php') + '"; echo json_encode(["modules"=>MODULES,"guides"=>GUIDES,"hiring"=>HIRING,"features"=>FEATURES,"featuresOff"=>[]]);']));
 const countries = JSON.parse(fs.readFileSync(path.join(root, 'src/countries.json'), 'utf8'));
 const scout = {settings:{provider:'anthropic', model:'', frequency:'daily', hour:'8', weekday:'1', interval:'6', activity:'Web', keywords:'', city:'Cluj-Napoca', country:'RO', remote:'1',
-    markets:'România', sources:'malt.com', exclude:'', types:['Proiect','Licitație'], min_score:'7', max_results:'8', searches:'8', language:'ro', pitch:'', signature:'Ion', auto_contact:'0', contact_score:'8', daily_limit:'3'},
+    markets:'România', sources:'malt.com', exclude:'', types:['Proiect','Licitație'], min_score:'7', max_results:'8', searches:'8', language:'ro', pitch:'', signature:'Ion', auto_contact:'0', contact_score:'8', daily_limit:'3', do_opportunities:'1', do_advice:'1', do_growth:'1', do_news:'1', news_topics:'TVA', news_searches:'6'},
   hasKey:true, providers:{anthropic:{label:'Claude (Anthropic)', model:'claude-opus-5-5'}, openai:{label:'OpenAI (Codex / GPT)', model:'gpt-6.3-astra'}},
   types:['Proiect','Licitație','Job / contract','Grant / finanțare','Client potențial','Eveniment / networking','Altceva'], statuses:['Nou','Interesant','Contactat','Aplicat','Câștigat','Ignorat'],
-  lastRun:'2026-12-02T08:00:00+02:00', error:'', summary:'Un proiect bun.', ideas:[{title:'Pachet', text:'Abonament lunar.'}], usage:{searches:5, input:12000, output:900, model:'claude-opus-5-5', at:'x'}, contactedToday:0,
+  lastRun:'2026-12-02T08:00:00+02:00', error:'', summary:'Un proiect bun.', adviceSummary:'Pe scurt.', advice:[{id:'ad1', found:'2026-12-02 08:00', status:'Nou', title:'Crește tariful', text:'Cere 55 EUR.', basis:'50 EUR pe oră', area:'Prețuri', page:'products'},
+    {id:'gr1', kind:'growth', found:'2026-12-02 08:00', status:'Nou', title:'Alege o nișă', text:'Prezintă-te ca specialist.', basis:'', step:'Scrie o frază despre cine ești.', effort:'sub o oră', area:'Poziționare', page:''}],
+  news:[{id:'nw1', found:'2026-12-02 08:00', status:'Nou', title:'Prag nou <CASS>', url:'https://anaf.ro/1', source:'ANAF', date:'2026-11-30', summary:'S-a schimbat pragul.', impact:'Plătești mai puțin.', deadline:'', importance:'mare'}], usage:{searches:5, input:12000, output:900, model:'claude-opus-5-5', at:'x'}, contactedToday:0,
   opportunities:[{id:'op1', found:'2026-12-02 08:00', status:'Nou', url:'https://anunturi.ro/1', title:'Magazin online', type:'Proiect', organization:'Cafea SRL', source:'anunturi.ro', location:'Cluj', deadline:'2027-01-10',
     value:'5.000 lei', why:'Potrivit', next_step:'Scrie azi', contact_name:'Ana', contact_email:'ana@cafea.ro', score:9, subject:'Magazin online', message:'Bună ziua', contacted:''}]};
-const data = {...catalog, countries, scout, profile:{name:'Test PFA', taxid:'123', address:'Str. A 1', vat:'RO123'}, today:'2026-12-02', calendar:[], todoDone:{}, efacturaMessages:[], efactura:{},
+const data = {...catalog, countries, scout, profile:{name:'Test PFA', taxid:'123', address:'Str. A 1', vat:'RO123', registration:'F12/34/2020', city:'Cluj-Napoca', county:'CJ', iban:'RO49AAAA1B31007593840000', phone:'0722 000 000'}, today:'2026-12-02', calendar:[], todoDone:{}, efacturaMessages:[], efactura:{},
     logo:{mode:'initial'}, recurring:{i1:{day:5, client:'c1', last:'2026-11'}}, lastCron:'', twoFactor:false, theme:'salvie', themes:{salvie:'Salvie', roz:'Roz'}, app:{version:'1.2.3', updated:'2026-12-01'},
     summary:{income:'5100', expense:'100', net:'3499.97', deductible:'1600.03', depreciation:'1500.03', months:Array.from({length:12}, () => ({income:0, expense:0}))},
     rows:[
@@ -36,7 +38,7 @@ const data = {...catalog, countries, scout, profile:{name:'Test PFA', taxid:'123
         {id:'p1', kind:'purchases', title:'Workspace', supplier:'s1', date:'2026-11-01', amount:'12', currency:'EUR', rate:'5', ron:'60'},
         {id:'p2', kind:'purchases', title:'Revizie', date:'2026-11-20', amount:'300.00', currency:'RON', rate:'1', ron:'300.00', category:'Întreținere auto', deductible:'50.00'},
     ]};
-const pages = ['home','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
+const pages = ['home','card','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
     'tutorials','tutorials&id=km','documents','documents&id=new','documents&id=new&free=1','documents&id=new&type=Comodat auto','documents&id=new&type=Ofertă&client=c1','clients&id=c1','employees','payroll','guides','guides&id=f150','vat','vat&id=2026-11','efactura','filings','taxes','calendar','suppliers','products',
     'series','inventory','assets','assets&id=a1','assets&id=new','vehicles','trips','settings','search&q=kunde','purchases&id=new&bon=1','purchases&id=p2','transactions&id=new'];
 
@@ -48,6 +50,7 @@ window.addEventListener('error', event => errors.push(event.message));
 window.addEventListener('unhandledrejection', event => errors.push(String(event.reason && event.reason.message || event.reason)));
 const DATA = ${JSON.stringify(data)};
 const calls = [];
+let CHAT = null;
 window.fetch = async (url, options = {}) => {
   const api = new URL(url, location.href).searchParams.get('api');
   const sent = options.body ? JSON.parse(options.body) : null;
@@ -56,6 +59,13 @@ window.fetch = async (url, options = {}) => {
     : api === 'company' ? {company:{title:'EXEMPLU DIGITAL SRL', taxid:'12345678', registration:'J40/1/2020', address:'Str. Exemplu nr. 5', city:'Sector 3', county:'B', country:'RO', type:'Firmă', vat:true, inactive:false, efactura:true, source:'ANAF'}}
     : api === 'recurring' ? {recurring:{[sent.id]:{day:Number(sent.day), client:'c1', last:'2026-11'}}}
     : api === 'amend' ? {record:{...DATA.rows.find(row => row.id === sent.id), ...sent, kind:'invoices', status:'Emisă', title:'WEB-1', amendments:1, amended_at:'2026-12-02T18:00:00+02:00'}}
+    : api === 'scout-run' ? {scout:{...DATA.scout, error:'', running:true}} : api === 'scout-state' ? {scout:{...DATA.scout, error:'', running:false, added:{opportunities:2, advice:1, news:0}}}
+    : api === 'chat-list' ? {chats:CHAT ? [{id:CHAT.id, title:CHAT.title, updated:CHAT.updated, pending:false, topic:CHAT.topic}] : []}
+    : api === 'chat-send' ? (CHAT = {id:'c000000000001', title:'Crește tariful', topic:sent.topic ? {...sent.topic, label:'Sugestie', title:'Crește tariful'} : null, created:'', updated:'2026-12-02T10:00:00+02:00',
+        access:sent.access, pending:false, error:'', messages:[{role:'user', text:sent.message, at:''}, {role:'assistant', at:'', text:'Uite **ce** propun:\\n- unu\\n- doi\\n\\n<script>x<\\/script> [Catalog](app:products) [rău](javascript:alert(1))',
+        changes:[{n:0, action:'update', kind:'products', id:'pr1', title:'Mentenanță site', fields:{price:'350'}, before:{price:'300'}, reason:'Inflație', status:'proposed', error:''}]}]}, {chat:CHAT})
+    : api === 'chat-apply' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'applied'}]}]}), records:[{...DATA.rows.find(row => row.id === 'pr1'), price:'350', revision:2}]}
+    : api === 'features' ? {featuresOff:sent.off}
     : api === 'theme' ? (sent.theme === 'roz' ? {theme:'roz'} : {error:'Nu s-a salvat'})
     : api === 'save' ? {record:{...sent, id:'new1', revision:1}}
     : api && api.startsWith('time-') ? {record:{}, ok:true}
@@ -275,6 +285,163 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     if (old) throw new Error('old link ' + old.outerHTML);
     history.back(); await wait(60);
     return location.pathname === '/invoices' && document.querySelector('nav a[aria-current]').getAttribute('href') === '/invoices';
+  });
+  await step('AI assistant: the search runs in the background', async () => {
+    DATA.scout = {...DATA.scout, error:'Eroare veche'}; data.scout = DATA.scout;
+    history.replaceState(null, '', '/scout'); render(); await wait(30);
+    if (!document.querySelector('[data-scout-error]')) throw new Error('error not shown');
+    click('[data-scout=run]'); await wait(60);
+    if (document.querySelector('[data-scout-error]') || !document.querySelector('[data-scout=run]').disabled) throw new Error('not searching');
+    history.replaceState(null, '', '/invoices'); render(); history.replaceState(null, '', '/scout'); render();
+    if (!document.querySelector('[data-scout-status-line]').textContent.startsWith('Caută pe internet')) throw new Error('state lost');
+    await wait(5200);
+    return !document.querySelector('[data-scout=run]').disabled && !document.querySelector('[data-scout-error]') && /2 oportunități noi, 1 sfat/.test(document.querySelector('.toasts').textContent);
+  });
+  await step('assistant: suggestions and news can be answered', async () => {
+    history.replaceState(null, '', '/'); render();
+    if (!document.querySelector('a[href="/scout#nw1"]')) throw new Error('not on the home page');
+    history.replaceState(null, '', '/scout'); render(); await wait(30);
+    if (!document.querySelector('#nw1 h3').textContent.includes('Prag nou <CASS>') || !document.querySelector('#ad1 a[href="/products"]') || !/Primul pas: Scrie o frază.*Efort: sub o oră/.test(document.querySelector('#growth #gr1').textContent) || document.querySelector('#advice #gr1')) throw new Error('cards');
+    click('#ad1 [data-status="Nu mi se potrivește"]'); await wait(30);
+    const sent = calls.filter(call => call.api === 'scout-advice').pop();
+    return sent.body.id === 'ad1' && sent.body.status === 'Nu mi se potrivește';
+  });
+  await step('chat: ask about a suggestion, read the answer, apply a proposed change', async () => {
+    history.replaceState(null, '', '/scout'); render(); await wait(30);
+    if (!document.querySelector('.chat-launcher')) throw new Error('no launcher');
+    click('#ad1 [data-chat-topic=advice]'); await wait(60);
+    const panel = document.getElementById('chat-panel');
+    if (panel.hidden || !/Crește tariful/.test(panel.querySelector('.chat-topic').textContent) || !panel.querySelector('[data-chat-starter]')) throw new Error('topic panel');
+    panel.querySelector('[name=access][value=products]').click(); await wait(10);
+    const input = panel.querySelector('#chat-input'); input.value = 'Cât să cer?';
+    input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})); await wait(60);
+    const sent = calls.filter(call => call.api === 'chat-send').pop();
+    if (!sent || sent.body.message !== 'Cât să cer?' || sent.body.topic.id !== 'ad1' || JSON.stringify(sent.body.access) !== '["products"]') throw new Error('sent ' + JSON.stringify(sent && sent.body));
+    const answer = panel.querySelector('.chat-message.assistant');
+    if (!answer.querySelector('strong') || answer.querySelectorAll(':scope > ul > li').length !== 2 || answer.querySelector('script') || !answer.querySelector('a[data-chat-nav][href="/products"]') || answer.querySelector('a[href^="javascript"]')) throw new Error('markdown ' + answer.innerHTML);
+    if (!/300.*350/.test(panel.querySelector('.chat-change').textContent)) throw new Error('diff');
+    panel.querySelector('[data-chat=decide][data-decision=apply]').click(); await wait(60);
+    const applied = calls.filter(call => call.api === 'chat-apply').pop();
+    if (!applied || applied.body.changes[0] !== 0 || applied.body.at !== 1 || applied.body.decision !== 'apply') throw new Error('apply ' + JSON.stringify(applied && applied.body));
+    if (data.rows.find(row => row.id === 'pr1').price !== '350' || !/Aplicată/.test(panel.querySelector('.chat-change').textContent)) throw new Error('not applied');
+    panel.querySelector('a[data-chat-nav][href="/products"]').click(); await wait(30);
+    // On a narrow screen the panel closes to show the page; on a wide one it stays open.
+    if (location.pathname !== '/products' || panel.hidden !== (innerWidth <= 760)) throw new Error('navigation from the chat ' + location.pathname + ' ' + panel.hidden + ' ' + innerWidth);
+    if (panel.hidden) { click('.chat-launcher'); await wait(20); }
+    panel.querySelector('[data-chat=home]').click(); await wait(40);
+    if (!panel.querySelector('[data-chat-open="c000000000001"]')) throw new Error('list');
+    panel.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); await wait(10);
+    return panel.hidden && !document.body.classList.contains('chat-open');
+  });
+  await step('to-do: each task appears when it is time for it', async () => {
+    const extra = [
+      {id:'i-oct', kind:'invoices', status:'Emisă', title:'WEB-0', client:'c1', client_name:'Kunde GmbH', client_snapshot:{country:'DE', taxid:'DE123', type:'Firmă'}, date:'2026-10-10', due:'2026-10-20', currency:'EUR', total:'100', rate:'5', ron:'500', lines:[]},
+      {id:'i-dec', kind:'invoices', status:'Emisă', title:'WEB-2', client:'c1', client_name:'Kunde GmbH', client_snapshot:{country:'DE', taxid:'DE123', type:'Firmă'}, date:'2026-12-01', due:'2026-12-15', currency:'EUR', total:'100', rate:'5', ron:'500', lines:[]},
+      {id:'i-ro', kind:'invoices', status:'Emisă', title:'WEB-3', client:'c2', client_name:'Client RO', client_snapshot:{country:'RO', type:'Firmă'}, date:'2026-11-30', due:'2026-12-30', currency:'RON', total:'100', rate:'1', ron:'100', lines:[], efactura:{status:'Validată'}},
+    ];
+    data.rows.push(...extra);
+    data.efacturaMessages = [{id:'900', type:'FACTURA PRIMITA', cif:'111', created:'202611280900', summary:{supplier:'Furnizor SRL', number:'F-77', date:'2026-11-27', total:'119', currency:'RON'}},
+      {id:'901', type:'FACTURA PRIMITA', cif:'222', created:'202611200900', summary:{supplier:'Deja Adăugat SRL', number:'X-1', date:'2026-11-19', total:'10', currency:'RON'}}];
+    data.rows.push({id:'p-ef', kind:'purchases', title:'Deja', reference:'X-1', date:'2026-11-19', amount:'10', currency:'RON', rate:'1', ron:'10'});
+    const received = todos().filter(item => item.key.startsWith('ef-received:'));
+    data.rows = data.rows.filter(row => row.id !== 'p-ef');
+    data.efacturaMessages = [];
+    if (received.length !== 1 || received[0].due !== '2026-12-10' || !received[0].href.endsWith('/purchases/new?efactura_message=900') || !/Furnizor SRL · F-77/.test(received[0].title)) throw new Error('received ' + JSON.stringify(received));
+    const keys = () => todos().map(item => item.key);
+    const first = keys();
+    const late = todos().find(item => item.key === 'd390:2026-10');
+    if (!first.includes('d390:2026-11') || !first.includes('d301:2026-11') || first.includes('d390:2026-12')) throw new Error('VAT months ' + first.join(','));
+    if (!late || late.due !== '2026-11-25' || !/Termenul a trecut/.test(late.detail)) throw new Error('missed month ' + JSON.stringify(late));
+    if (first.includes('efactura:i-ro') || first.some(key => key.startsWith('backup:') || key.startsWith('d212:'))) throw new Error('too early or done ' + first.join(','));
+    history.replaceState(null, '', '/'); render(); await wait(30);
+    const card = document.getElementById('todo');
+    const sections = [...card.querySelectorAll('.todo-section')].map(item => item.textContent);
+    if (sections[0] !== 'Termen depășit' || !/Urmează: D390 pentru decembrie 2026, din 1 ianuarie \\(termen 25\\)/.test(card.querySelector('.todo-upcoming').textContent)) throw new Error('card ' + sections.join('|') + ' · ' + card.querySelector('.todo-upcoming')?.textContent);
+    data.rows.push({id:'f-oct', kind:'filings', type:'D390', status:'Depusă', period:'2026-10', title:'D390 octombrie'});
+    const filedNow = keys();
+    data.rows = data.rows.filter(row => !extra.includes(row) && row.id !== 'f-oct');
+    return !filedNow.includes('d390:2026-10');
+  });
+  await step('business card: reachable from the top bar, one tap copies', async () => {
+    history.replaceState(null, '', '/invoices'); render(); await wait(20);
+    click('.topbar a.card-trigger'); await wait(30);
+    if (location.pathname !== '/card') throw new Error('not opened ' + location.pathname);
+    const rows = [...document.querySelectorAll('.business-card dt')].map(item => item.textContent);
+    if (rows.join('|') !== 'CUI|Cod TVA|Nr. Reg. Com.|Sediu|IBAN|Telefon' || !/RO49 AAAA 1B31/.test(document.querySelector('.business-card').textContent)) throw new Error('rows ' + rows.join('|'));
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async text => { copied = text; }}});
+    click('[data-card-copy="0"]'); await wait(20);
+    if (copied !== '123' || !/CUI copiat/.test(document.querySelector('.toasts').textContent)) throw new Error('copy ' + copied);
+    click('[data-card=all]'); await wait(20);
+    const vcard = decodeURIComponent(document.querySelector('a[download$=".vcf"]').getAttribute('href').split(',')[1]);
+    return copied.startsWith('Test PFA\\nCUI: 123\\nCod TVA: RO123') && copied.includes('IBAN: RO49AAAA1B31007593840000') && /TEL;TYPE=WORK:0722 000 000/.test(vcard) && /NOTE:CUI: 123/.test(vcard);
+  });
+  await step('trip log: one tap for a usual drive, the month proposed from work days', async () => {
+    const extra = [
+      {id:'v1', kind:'vehicles', title:'Dacia Logan', registration:'CJ 12 ABC', type:'Comodat', consumption:'6.5'},
+      {id:'tr1', kind:'trips', vehicle:'v1', date:'2026-11-03', route:'Cluj → Turda → Cluj', quantity:'64', title:'Montaj'},
+      {id:'tr2', kind:'trips', vehicle:'v1', date:'2026-11-10', route:'Cluj → Turda → Cluj', quantity:'64', title:'Montaj'},
+      {id:'tr3', kind:'trips', vehicle:'v1', date:'2026-10-05', route:'Cluj → Florești → Cluj', quantity:'20', title:'La client', client:'c1'},
+    ];
+    data.rows.push(...extra);
+    try {
+      tripMonth = ''; history.replaceState(null, '', '/trips'); render(); await wait(30);
+      const chips = [...document.querySelectorAll('[data-trip-route]')].map(chip => chip.textContent);
+      if (chips[0] !== 'Cluj → Turda → Cluj 64 km' || !/noiembrie 2026/.test(document.querySelector('#trip-sheet h2').textContent)) throw new Error('chips ' + chips.join('|'));
+      const rules = document.querySelector('.trip-rules');
+      if (!rules || rules.open || !/50% deductibil, fără foi de parcurs/.test(rules.textContent) || !/128 km · ≈ 8 l carburant justificați/.test(document.querySelector('#trip-sheet').textContent)) throw new Error('rules or fuel ' + document.querySelector('#trip-sheet .card-head').textContent);
+      click('[data-trip-route="0"]');
+      const form = document.getElementById('trip-form');
+      form.elements.route.value = 'Cluj → Turda'; form.elements.quantity.value = '32'; form.elements.round.checked = true;
+      form.requestSubmit(); await wait(60);
+      const saved = calls.filter(call => call.api === 'save').pop().body;
+      if (saved.kind !== 'trips' || saved.quantity !== '64' || saved.route !== 'Cluj → Turda → Cluj' || saved.reference !== '6,5 l/100 km' || saved.vehicle !== 'v1' || saved.title !== 'Montaj') throw new Error('quick ' + JSON.stringify(saved));
+      data.rows = data.rows.filter(row => row.id !== 'new1');
+      const auto = document.getElementById('trip-auto-form');
+      auto.elements.month.value = '2026-12'; auto.requestSubmit(); await wait(30);
+      const shown = [...document.querySelectorAll('.trip-proposals li')].map(item => item.textContent);
+      if (shown.length !== 2 || !shown.some(text => /Florești.*Ai lucrat pentru Kunde GmbH/.test(text)) || !shown.some(text => /Turda.*fiecare marți/.test(text))) throw new Error('proposals ' + shown.join(' | '));
+      const before = calls.length;
+      document.getElementById('trip-pick').requestSubmit(); await wait(80);
+      const added = calls.slice(before).filter(call => call.api === 'save').map(call => call.body);
+      if (added.length !== 2 || added.some(trip => trip.date !== '2026-12-01' || trip.reference !== '6,5 l/100 km') || !added.some(trip => trip.client === 'c1')) throw new Error('added ' + JSON.stringify(added));
+      click('[data-chat-with]'); await wait(60);
+      const panel = document.getElementById('chat-panel');
+      const access = [...panel.querySelectorAll('[name=access]:checked')].map(input => input.value).join(',');
+      const ok = !panel.hidden && access === 'clients,vehicles,trips' && /Adaugă drumurile/.test(panel.querySelector('#chat-input').value);
+      panel.querySelector('[data-chat=close]').click();
+      chatState.current = null;
+      return ok || (() => { throw new Error('assistant ' + access); })();
+    } finally {
+      data.rows = data.rows.filter(row => !extra.includes(row) && row.id !== 'new1');
+    }
+  });
+  await step('settings: features can be turned off and on', async () => {
+    history.replaceState(null, '', '/settings'); render(); await wait(30);
+    const card = document.getElementById('features-card');
+    for (const key of ['vehicles','scout']) card.querySelector('[value=' + key + ']').click();
+    await wait(80);
+    const sent = calls.filter(call => call.api === 'features').pop();
+    if (!sent || JSON.stringify(sent.body.off) !== '["scout","vehicles"]') throw new Error('sent ' + JSON.stringify(sent && sent.body));
+    if (document.querySelector('nav a[href="/trips"]') || document.querySelector('nav a[href="/scout"]') || !document.querySelector('nav a[href="/invoices"]')) throw new Error('menu');
+    if (!document.querySelector('.chat-launcher').hidden) throw new Error('chat button still shown');
+    if (searchItems(searchIndex(),'foaie parcurs').length || searchItems(searchIndex(),'deplasare').length) throw new Error('search ' + searchItems(searchIndex(),'foaie parcurs').concat(searchItems(searchIndex(),'deplasare')).map(item => item.group + ':' + item.label + ':' + item.url).join(' | '));
+    history.replaceState(null, '', '/trips'); render(); await wait(20);
+    if (!/Funcția este dezactivată/.test(document.getElementById('content').textContent)) throw new Error('page');
+    history.replaceState(null, '', '/settings'); render(); await wait(20);
+    for (const key of ['vehicles','scout']) document.querySelector('#features-card [value=' + key + ']').click();
+    await wait(80);
+    return data.featuresOff.length === 0 && Boolean(document.querySelector('nav a[href="/trips"]')) && !document.querySelector('.chat-launcher').hidden;
+  });
+  await step('payments without a category are marked', async () => {
+    const payment = (id, more) => ({id, kind:'transactions', type:'Plată', title:'Plata ' + id, date:'2026-11-21', amount:'10', currency:'RON', rate:'1', ron:'10', deductible:'100', method:'Bancă', ...more});
+    const added = [payment('x1',{}), payment('x2',{category:'Utilități'}), payment('x3',{purchase:'p2'})];
+    data.rows.push(...added);
+    history.replaceState(null, '', '/transactions'); render(); await wait(30);
+    click('[data-filter=uncategorised]'); await wait(20);
+    const shown = [...document.querySelectorAll('#list tbody tr')].map(row => row.textContent);
+    data.rows = data.rows.filter(row => !added.includes(row));
+    return shown.length === 1 && /Plata x1.*Fără categorie/.test(shown[0]);
   });
   await step('confirmation dialog resolves', async () => {
     let answer = 'pending';

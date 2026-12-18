@@ -5,6 +5,7 @@ declare(strict_types=1);
 // searches the web for work opportunities (projects, tenders, jobs, grants, potential clients) that match it,
 // e-mails the owner, and can write to the contacts it found. Runs from the cron job, or on demand from the app.
 
+
 const SCOUT_PROVIDERS = [
     'anthropic' => ['label' => 'Claude (Anthropic)', 'model' => 'claude-opus-5-5', 'url' => 'https://api.anthropic.com/v1/messages'],
     'openai' => ['label' => 'OpenAI (Codex / GPT)', 'model' => 'gpt-6.3-astra', 'url' => 'https://api.openai.com/v1/responses'],
@@ -17,6 +18,15 @@ const SCOUT_DEFAULT_SOURCES = "e-licitatie.ro (licitații publice SEAP)\nmalt.co
 const SCOUT_TYPES = ['Proiect', 'Licitație', 'Job / contract', 'Grant / finanțare', 'Client potențial', 'Eveniment / networking', 'Altceva'];
 const SCOUT_STATUSES = ['Nou', 'Interesant', 'Contactat', 'Aplicat', 'Câștigat', 'Ignorat'];
 const SCOUT_KEEP = 300;
+const SCOUT_STATE_BYTES = 60000;    // a MySQL TEXT value holds 65,535 bytes
+// PHP time allowed for work with the AI from the web app (a run, a chat answer), and for one request to the provider.
+// The cron job runs from the command line, where PHP sets no limit. A host may still stop it sooner on its own.
+const AI_TIME_LIMIT = 1800;
+const AI_REQUEST_TIMEOUT = 900;
+const SCOUT_MAX_SECONDS = AI_TIME_LIMIT + 120;    // a search still marked as running after this long was stopped by the server
+
+require_once __DIR__ . '/advice.php';
+require_once __DIR__ . '/chat.php';
 
 // ---------- Settings ----------
 
@@ -27,6 +37,7 @@ function scoutDefaults(): array
         'activity' => '', 'keywords' => '', 'city' => '', 'country' => 'RO', 'remote' => '1', 'markets' => 'România, Uniunea Europeană, remote',
         'sources' => SCOUT_DEFAULT_SOURCES, 'exclude' => '', 'types' => SCOUT_TYPES, 'min_score' => '7', 'max_results' => '8', 'searches' => '8',
         'language' => 'ro', 'pitch' => '', 'signature' => '', 'auto_contact' => '0', 'contact_score' => '8', 'daily_limit' => '3',
+        'do_opportunities' => '1', 'do_advice' => '1', 'do_growth' => '1', 'do_news' => '1', 'news_topics' => NEWS_DEFAULT_TOPICS, 'news_searches' => '6',
     ];
 }
 
@@ -37,14 +48,26 @@ function scoutSettings(PDO $db): array
 
 function scoutState(PDO $db): array
 {
-    return (json_decode(setting($db, 'scout_state') ?: '{}', true) ?: []) + ['last_run' => '', 'last_error' => '', 'ideas' => [], 'summary' => '',
-        'opportunities' => [], 'contacted' => [], 'usage' => []];
+    return (json_decode(setting($db, 'scout_state') ?: '{}', true) ?: []) + ['last_run' => '', 'last_error' => '', 'summary' => '', 'advice_summary' => '',
+        'opportunities' => [], 'contacted' => [], 'usage' => [], 'running' => '', 'added' => []];
 }
 
 function scoutStore(PDO $db, string $name, array $value): void
 {
+    if ($name === 'scout_state') {
+        // Make room by forgetting ignored opportunities first, then the oldest ones.
+        while (strlen(json($value)) > SCOUT_STATE_BYTES && $value['opportunities']) {
+            $ignored = array_keys(array_filter($value['opportunities'], static fn(array $item): bool => $item['status'] === 'Ignorat'));
+            array_splice($value['opportunities'], $ignored ? end($ignored) : count($value['opportunities']) - 1, 1);
+        }
+    }
     query($db, 'DELETE FROM settings WHERE name = ?', [$name]);
     query($db, 'INSERT INTO settings VALUES (?, ?)', [$name, json($value)]);
+}
+
+function scoutRunning(array $state, ?DateTimeImmutable $now = null): bool
+{
+    return $state['running'] !== '' && abs(($now ?? new DateTimeImmutable())->getTimestamp() - strtotime($state['running'])) < SCOUT_MAX_SECONDS;
 }
 
 // What the browser sees: everything except the key.
@@ -52,10 +75,12 @@ function scoutPublic(PDO $db): array
 {
     $settings = scoutSettings($db);
     $state = scoutState($db);
+    $advice = adviceState($db);
     unset($settings['api_key']);
     return ['settings' => $settings, 'hasKey' => scoutSettings($db)['api_key'] !== '', 'providers' => array_map(static fn(array $p): array => ['label' => $p['label'], 'model' => $p['model']], SCOUT_PROVIDERS),
-        'types' => SCOUT_TYPES, 'statuses' => SCOUT_STATUSES, 'lastRun' => $state['last_run'], 'error' => $state['last_error'], 'summary' => $state['summary'],
-        'ideas' => $state['ideas'], 'opportunities' => $state['opportunities'], 'usage' => $state['usage'],
+        'types' => SCOUT_TYPES, 'statuses' => SCOUT_STATUSES, 'lastRun' => $state['last_run'], 'running' => scoutRunning($state), 'added' => $state['added'],
+        'error' => $state['running'] !== '' && !scoutRunning($state) ? 'Căutarea a fost întreruptă de server înainte să se termine. Încearcă din nou, cu mai puține căutări web.' : $state['last_error'], 'summary' => $state['summary'],
+        'adviceSummary' => $state['advice_summary'], 'advice' => $advice['advice'], 'news' => $advice['news'], 'opportunities' => $state['opportunities'], 'usage' => $state['usage'],
         'contactedToday' => count(array_filter($state['contacted'], static fn(array $item): bool => str_starts_with((string) ($item['at'] ?? ''), date('Y-m-d'))))];
 }
 
@@ -106,7 +131,14 @@ function saveScoutSettings(PDO $db, array $input): array
         'pitch' => $text('pitch'), 'signature' => $text('signature', 600),
         'auto_contact' => array_key_exists('auto_contact', $input) ? $flag('auto_contact') : $current['auto_contact'],
         'contact_score' => $number('contact_score', 1, 10), 'daily_limit' => $number('daily_limit', 0, 20),
+        'news_topics' => $text('news_topics', 1000), 'news_searches' => $number('news_searches', 1, 20),
     ];
+    foreach (['do_opportunities', 'do_advice', 'do_growth', 'do_news'] as $key) {
+        $settings[$key] = array_key_exists($key, $input) ? $flag($key) : $current[$key];
+    }
+    if ($settings['do_opportunities'] . $settings['do_advice'] . $settings['do_growth'] . $settings['do_news'] === '0000') {
+        throw new DomainException('Alege cel puțin un lucru de care să se ocupe asistentul. Ca să îl oprești, pune frecvența pe „Oprit”.');
+    }
     if ($settings['auto_contact'] === '1' && $settings['signature'] === '') {
         throw new DomainException('Pentru contactarea automată completează semnătura (nume, telefon, site), ca destinatarii să știe cine le scrie.');
     }
@@ -194,7 +226,7 @@ function scoutPrompt(array $settings, string $activity, array $known, DateTimeIm
 {
     $location = trim(implode(', ', array_filter([$settings['city'], $settings['country']])));
     $system = 'Ești consultantul de dezvoltare a afacerii pentru un freelancer din România (PFA). Cauți pe internet oportunități de lucru reale, actuale și concrete '
-        . 'pe care le poate obține în următoarele săptămâni, și dai idei practice de creștere bazate pe datele lui. Ești sceptic: preferi 3 oportunități bune în locul a 10 vagi.';
+        . 'pe care le poate obține în următoarele săptămâni. Ești sceptic: preferi 3 oportunități bune în locul a 10 vagi.';
     $user = "Data de azi: " . $now->format('Y-m-d') . ".\n\nDESPRE ACTIVITATE\n" . $activity . "\n\nCE SĂ CAUȚI\n"
         . '- Tipuri de oportunități: ' . implode(', ', $settings['types']) . ".\n"
         . '- Locație: ' . ($location !== '' ? $location : 'România') . ($settings['remote'] === '1' ? '; acceptă și lucru de la distanță' : '; doar local') . ".\n"
@@ -208,12 +240,10 @@ function scoutPrompt(array $settings, string $activity, array $known, DateTimeIm
         . "- Completează contact_email doar dacă adresa apare public pe pagina sursă; altfel lasă câmpul gol. Nu ghici adrese.\n"
         . '- Maximum ' . $settings['max_results'] . " oportunități, ordonate după potrivire. Scorul (1-10) arată cât de bine se potrivește și cât de realist e să fie câștigată.\n"
         . '- Pentru fiecare, scrie un mesaj scurt de prezentare (maximum 120 de cuvinte) în limba ' . ($settings['language'] === 'en' ? 'engleză' : 'potrivită destinatarului (română pentru firme din România)')
-        . ', personalizat pe anunț, fără promisiuni pe care datele nu le susțin.' . ($settings['pitch'] !== '' ? ' Despre titular, pentru mesaj: ' . $settings['pitch'] : '') . "\n"
-        . "- Adaugă 2-4 idei de creștere (preț, pachete, nișe, parteneriate) legate de cifrele de mai sus.\n\n"
+        . ', personalizat pe anunț, fără promisiuni pe care datele nu le susțin.' . ($settings['pitch'] !== '' ? ' Despre titular, pentru mesaj: ' . $settings['pitch'] : '') . "\n\n"
         . "La final, răspunde DOAR cu un obiect JSON valid, fără text în jurul lui, cu forma:\n"
         . '{"summary":"2-3 fraze","opportunities":[{"title":"","type":"' . implode('|', SCOUT_TYPES) . '","organization":"","url":"","source":"","location":"","deadline":"YYYY-MM-DD sau gol",'
-        . '"value":"buget estimat sau gol","why":"de ce se potrivește","next_step":"ce faci concret","contact_name":"","contact_email":"","score":7,"outreach_subject":"","outreach_message":""}],'
-        . '"ideas":[{"title":"","text":""}]}';
+        . '"value":"buget estimat sau gol","why":"de ce se potrivește","next_step":"ce faci concret","contact_name":"","contact_email":"","score":7,"outreach_subject":"","outreach_message":""}]}';
     return [$system, $user];
 }
 
@@ -222,7 +252,7 @@ function scoutPrompt(array $settings, string $activity, array $known, DateTimeIm
 function scoutHttp(string $url, array $headers, string $body): array
 {
     $handle = curl_init($url);
-    curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 600, CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_POST => true,
+    curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => AI_REQUEST_TIMEOUT, CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_POST => true, CURLOPT_TCP_KEEPALIVE => 1,
         CURLOPT_HTTPHEADER => $headers, CURLOPT_POSTFIELDS => $body]);
     $result = curl_exec($handle);
     if (!is_string($result)) {
@@ -264,8 +294,9 @@ function scoutError(string $provider, int $status, string $body): DomainExceptio
     return new DomainException(SCOUT_PROVIDERS[$provider]['label'] . ' (' . $status . '): ' . mb_substr($message !== '' ? $message : 'răspuns neașteptat', 0, 300) . $hint);
 }
 
-// Returns [text, urls seen, usage].
-function scoutAsk(array $settings, string $system, string $user, ?callable $http = null): array
+// $user is one question, or a conversation: [['role' => 'user'|'assistant', 'content' => text], ...] ending with the owner's message.
+// Options: cache (Claude caches the system prompt and the conversation so far, for the next turn). Returns [text, urls seen, usage].
+function scoutAsk(array $settings, string $system, string|array $user, ?callable $http = null, array $options = []): array
 {
     $http ??= 'scoutHttp';
     $provider = $settings['provider'];
@@ -274,7 +305,7 @@ function scoutAsk(array $settings, string $system, string $user, ?callable $http
     $urls = [];
     if ($provider === 'openai') {
         $tool = ['type' => 'web_search'] + (count($location) > 1 ? ['user_location' => $location] : []);
-        $payload = ['model' => $model, 'instructions' => $system, 'input' => $user, 'tools' => [$tool]];
+        $payload = ['model' => $model, 'instructions' => $system, 'input' => $user] + ((int) $settings['searches'] > 0 ? ['tools' => [$tool]] : []);
         [$status, $body] = $http(SCOUT_PROVIDERS['openai']['url'], ['Authorization: Bearer ' . $settings['api_key'], 'Content-Type: application/json'],
             json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         if ($status !== 200) {
@@ -304,9 +335,8 @@ function scoutAsk(array $settings, string $system, string $user, ?callable $http
         $headers[] = 'anthropic-beta: server-side-fallback-2026-07-01';
     }
     $payload = ['model' => $model, 'max_tokens' => 16000, 'system' => $system, 'output_config' => ['effort' => 'medium'],
-        'tools' => [['type' => 'web_search_20260318', 'name' => 'web_search', 'max_uses' => (int) $settings['searches']] + (count($location) > 1 && !in_array($settings['country'], SCOUT_NO_LOCATION, true) ? ['user_location' => $location] : []),
-            ['type' => 'web_fetch_20260318', 'name' => 'web_fetch', 'max_uses' => 6]],
-        'messages' => [['role' => 'user', 'content' => $user]]] + ($fallback ? ['fallbacks' => 'default'] : []);
+        'messages' => is_string($user) ? [['role' => 'user', 'content' => $user]] : $user] + (!empty($options['cache']) ? ['cache_control' => ['type' => 'ephemeral']] : []) + ((int) $settings['searches'] > 0 ? ['tools' => [['type' => 'web_search_20260318', 'name' => 'web_search', 'max_uses' => (int) $settings['searches']] + (count($location) > 1 && !in_array($settings['country'], SCOUT_NO_LOCATION, true) ? ['user_location' => $location] : []),
+            ['type' => 'web_fetch_20260318', 'name' => 'web_fetch', 'max_uses' => 6]]] : []) + ($fallback ? ['fallbacks' => 'default'] : []);
     $usage = ['input' => 0, 'output' => 0, 'searches' => 0, 'model' => $model];
     $text = '';
     // The server-side search loop can pause; send the paused turn back unchanged to let it continue.
@@ -364,7 +394,8 @@ function scoutParse(string $text): array
 
 // ---------- One run ----------
 
-function scoutRun(PDO $db, DateTimeImmutable $now, bool $force = false, ?callable $http = null, ?callable $mailHttp = null): array
+// $started is called once the search is marked as running, before the long wait: the web app answers the browser there.
+function scoutRun(PDO $db, DateTimeImmutable $now, bool $force = false, ?callable $http = null, ?callable $mailHttp = null, ?callable $started = null): array
 {
     $settings = scoutSettings($db);
     $state = scoutState($db);
@@ -374,70 +405,136 @@ function scoutRun(PDO $db, DateTimeImmutable $now, bool $force = false, ?callabl
     if ($settings['api_key'] === '') {
         throw new DomainException('Adaugă mai întâi cheia API pentru Claude sau OpenAI.');
     }
-    $state['last_run'] = $now->format(DATE_ATOM);
-    try {
-        $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
-        $known = array_map(static fn(array $item): string => (string) $item['url'], $state['opportunities']);
-        [$system, $user] = scoutPrompt($settings, scoutActivity(records($db), $profile, $settings, $now), $known, $now);
-        [$text, $seen, $usage] = scoutAsk($settings, $system, $user, $http);
-        $answer = scoutParse($text);
-        $existing = array_flip(array_map(static fn(array $item): string => scoutUrlKey((string) $item['url']), $state['opportunities']));
-        $excluded = array_filter(array_map('trim', preg_split('/[,\n]+/', strtolower($settings['exclude']))));
-        $added = [];
-        foreach (array_slice((array) ($answer['opportunities'] ?? []), 0, (int) $settings['max_results']) as $item) {
-            $url = trim((string) ($item['url'] ?? ''));
-            $key = scoutUrlKey($url);
-            // Only links the model really saw: guards against invented pages.
-            if (!preg_match('~^https?://~i', $url) || isset($existing[$key]) || ($seen && !isset($seen[$key]))) {
-                continue;
-            }
-            $haystack = strtolower($url . ' ' . ($item['organization'] ?? '') . ' ' . ($item['title'] ?? ''));
-            if (array_filter($excluded, static fn(string $word): bool => $word !== '' && str_contains($haystack, $word))) {
-                continue;
-            }
-            $email = strtolower(trim((string) ($item['contact_email'] ?? '')));
-            $clean = static fn(string $field, int $max = 400): string => mb_substr(trim((string) ($item[$field] ?? '')), 0, $max);
-            $deadline = preg_match('/^\d{4}-\d{2}-\d{2}$/D', (string) ($item['deadline'] ?? '')) ? (string) $item['deadline'] : '';
-            if ($deadline !== '' && $deadline < $now->format('Y-m-d')) {
-                continue;
-            }
-            $opportunity = ['id' => substr(hash('sha256', $key), 0, 12), 'found' => $now->format('Y-m-d H:i'), 'status' => 'Nou', 'url' => $url,
-                'title' => $clean('title', 200), 'type' => in_array($item['type'] ?? '', SCOUT_TYPES, true) ? $item['type'] : 'Altceva',
-                'organization' => $clean('organization', 160), 'source' => $clean('source', 120), 'location' => $clean('location', 120), 'deadline' => $deadline,
-                'value' => $clean('value', 120), 'why' => $clean('why', 600), 'next_step' => $clean('next_step', 400), 'contact_name' => $clean('contact_name', 120),
-                'contact_email' => filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : '', 'score' => max(1, min(10, (int) ($item['score'] ?? 5))),
-                'subject' => $clean('outreach_subject', 200), 'message' => $clean('outreach_message', 2000), 'contacted' => ''];
-            if ($opportunity['title'] === '') {
-                continue;
-            }
-            $existing[$key] = true;
-            $added[] = $opportunity;
+    if (scoutRunning($state, $now)) {
+        if ($force) {
+            throw new DomainException('O căutare este deja în curs. Așteaptă să se termine.');
         }
-        usort($added, static fn(array $a, array $b): int => $b['score'] <=> $a['score']);
-        $state['opportunities'] = array_slice(array_merge($added, $state['opportunities']), 0, SCOUT_KEEP);
-        $state['summary'] = mb_substr(trim((string) ($answer['summary'] ?? '')), 0, 1000);
-        $state['ideas'] = array_slice(array_values(array_filter(array_map(static fn($idea): array => ['title' => mb_substr(trim((string) ($idea['title'] ?? '')), 0, 160),
-            'text' => mb_substr(trim((string) ($idea['text'] ?? '')), 0, 800)], (array) ($answer['ideas'] ?? [])), static fn(array $idea): bool => $idea['title'] !== '')), 0, 6);
-        $state['usage'] = $usage + ['at' => $now->format(DATE_ATOM)];
-        $state['last_error'] = '';
-        scoutStore($db, 'scout_state', $state);
-
-        $contacted = $settings['auto_contact'] === '1' ? scoutAutoContact($db, $added, $now, $mailHttp) : [];
-        $notified = scoutNotify($db, $settings, $added, $contacted, $profile, $mailHttp);
-        return ['ran' => true, 'added' => count($added), 'contacted' => count($contacted), 'notified' => $notified];
-    } catch (Throwable $failure) {
-        $state['last_error'] = mb_substr($failure->getMessage(), 0, 500);
-        scoutStore($db, 'scout_state', $state);
-        throw $failure;
+        return ['ran' => false];
     }
+    // Saved before the search, so an interrupted run neither keeps the previous error nor starts again at every cron job.
+    $state['last_run'] = $state['running'] = $now->format(DATE_ATOM);
+    $state['last_error'] = '';
+    scoutStore($db, 'scout_state', $state);
+    $failures = [];
+    $added = $advice = $news = $contacted = [];
+    $usage = ['input' => 0, 'output' => 0, 'searches' => 0, 'model' => ''];
+    $count = static function (array $part) use (&$usage): void {
+        foreach (['input', 'output', 'searches'] as $key) {
+            $usage[$key] += $part[$key];
+        }
+        $usage['model'] = $part['model'];
+    };
+    $attempt = static function (string $label, callable $work) use (&$db, &$failures): void {
+        try {
+            $work();
+        } catch (Throwable $failure) {
+            $db = dbAlive($db);
+            $failures[$label] = $failure;
+        }
+    };
+    if ($started) {
+        $started();
+    }
+    $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
+    // Two separate requests: each stays focused, and one that fails does not lose the other.
+    if ($settings['do_opportunities'] === '1') {
+        $attempt('Oportunități', static function () use (&$db, &$added, $settings, $state, $profile, $now, $http, $count): void {
+            $known = array_map(static fn(array $item): string => (string) $item['url'], $state['opportunities']);
+            [$system, $user] = scoutPrompt($settings, scoutActivity(records($db), $profile, $settings, $now), $known, $now);
+            [$text, $seen, $part] = scoutAsk($settings, $system, $user, $http);
+            $count($part);
+            $db = dbAlive($db);
+            // Read again: statuses may have changed and messages may have been sent during the search.
+            $state = scoutState($db);
+            $answer = scoutParse($text);
+            $added = scoutCollect($answer, $state, $seen, $settings, $now);
+            $state['opportunities'] = array_slice(array_merge($added, $state['opportunities']), 0, SCOUT_KEEP);
+            $state['summary'] = mb_substr(trim((string) ($answer['summary'] ?? '')), 0, 1000);
+            scoutStore($db, 'scout_state', $state);
+        });
+    }
+    // Suggestions and news change slowly: at most once a day, also when opportunities are searched every few hours.
+    $lastAdvice = adviceState($db)['last_run'];
+    if (($settings['do_advice'] === '1' || $settings['do_growth'] === '1' || $settings['do_news'] === '1') && ($force || $lastAdvice === '' || $now->getTimestamp() - strtotime($lastAdvice) > 20 * 3600)) {
+        $attempt('Sugestii și noutăți', static function () use (&$db, &$advice, &$news, $settings, $now, $http, $count): void {
+            [$advice, $news, $summary, $part] = adviceRun($db, $settings, $now, $http);
+            $count($part);
+            scoutStore($db, 'scout_state', ['advice_summary' => $summary] + scoutState($db));
+        });
+    }
+    if ($settings['auto_contact'] === '1' && $added) {
+        $attempt('Contactare', static function () use (&$db, &$contacted, $added, $now, $mailHttp): void { $contacted = scoutAutoContact($db, $added, $now, $mailHttp); });
+    }
+    $notified = false;
+    $attempt('E-mail', static function () use (&$db, &$notified, $settings, $added, $contacted, $profile, $mailHttp, $advice, $news): void {
+        $notified = scoutNotify($db, $settings, $added, $contacted, $profile, $mailHttp, $advice, $news);
+    });
+    $messages = [];
+    foreach ($failures as $label => $failure) {
+        $text = $failure instanceof PDOException ? 'Eroare la baza de date.' : $failure->getMessage();
+        $messages[$text] = isset($messages[$text]) ? $messages[$text] . ', ' . $label : $label;
+    }
+    $state = scoutState($db);
+    $state['running'] = '';
+    $state['added'] = ['opportunities' => count($added), 'advice' => count($advice), 'news' => count($news)];
+    $state['last_error'] = mb_substr(implode(' · ', array_map(static fn(string $text, string $label): string => $label . ': ' . $text, array_keys($messages), $messages)), 0, 700);
+    if ($usage['model'] !== '') {
+        $state['usage'] = $usage + ['at' => $now->format(DATE_ATOM)];
+    }
+    scoutStore($db, 'scout_state', $state);
+    if ($failures && $usage['model'] === '') {
+        throw reset($failures);    // nothing worked: the caller reports it
+    }
+    return ['ran' => true, 'added' => count($added), 'advice' => count($advice), 'news' => count($news), 'contacted' => count($contacted), 'notified' => $notified];
 }
 
-// E-mail to the owner with the new opportunities worth a look (score at or above the threshold).
-function scoutNotify(PDO $db, array $settings, array $added, array $contacted, array $profile, ?callable $mailHttp = null): bool
+// New opportunities from an answer, best match first.
+function scoutCollect(array $answer, array $state, array $seen, array $settings, DateTimeImmutable $now): array
+{
+    $existing = array_flip(array_map(static fn(array $item): string => scoutUrlKey((string) $item['url']), $state['opportunities']));
+    $excluded = array_filter(array_map('trim', preg_split('/[,\n]+/', strtolower($settings['exclude']))));
+    $added = [];
+    foreach (array_slice((array) ($answer['opportunities'] ?? []), 0, (int) $settings['max_results']) as $item) {
+        $url = trim((string) ($item['url'] ?? ''));
+        $key = scoutUrlKey($url);
+        // Only links the model really saw: guards against invented pages.
+        if (!preg_match('~^https?://~i', $url) || isset($existing[$key]) || ($seen && !isset($seen[$key]))) {
+            continue;
+        }
+        $haystack = strtolower($url . ' ' . ($item['organization'] ?? '') . ' ' . ($item['title'] ?? ''));
+        if (array_filter($excluded, static fn(string $word): bool => $word !== '' && str_contains($haystack, $word))) {
+            continue;
+        }
+        $email = strtolower(trim((string) ($item['contact_email'] ?? '')));
+        $clean = static fn(string $field, int $max = 400): string => mb_substr(trim((string) ($item[$field] ?? '')), 0, $max);
+        $deadline = preg_match('/^\d{4}-\d{2}-\d{2}$/D', (string) ($item['deadline'] ?? '')) ? (string) $item['deadline'] : '';
+        if ($deadline !== '' && $deadline < $now->format('Y-m-d')) {
+            continue;
+        }
+        $opportunity = ['id' => substr(hash('sha256', $key), 0, 12), 'found' => $now->format('Y-m-d H:i'), 'status' => 'Nou', 'url' => $url,
+            'title' => $clean('title', 200), 'type' => in_array($item['type'] ?? '', SCOUT_TYPES, true) ? $item['type'] : 'Altceva',
+            'organization' => $clean('organization', 160), 'source' => $clean('source', 120), 'location' => $clean('location', 120), 'deadline' => $deadline,
+            'value' => $clean('value', 120), 'why' => $clean('why', 600), 'next_step' => $clean('next_step', 400), 'contact_name' => $clean('contact_name', 120),
+            'contact_email' => filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : '', 'score' => max(1, min(10, (int) ($item['score'] ?? 5))),
+            'subject' => $clean('outreach_subject', 200), 'message' => $clean('outreach_message', 2000), 'contacted' => ''];
+        if ($opportunity['title'] === '') {
+            continue;
+        }
+        $existing[$key] = true;
+        $added[] = $opportunity;
+    }
+    usort($added, static fn(array $a, array $b): int => $b['score'] <=> $a['score']);
+    return $added;
+}
+
+// E-mail to the owner: opportunities at or above the chosen score, news that matter, and the new suggestions.
+// Suggestions alone are sent only on the weekly schedule, so the daily one stays quiet when nothing happened.
+function scoutNotify(PDO $db, array $settings, array $added, array $contacted, array $profile, ?callable $mailHttp = null, array $advice = [], array $news = []): bool
 {
     $recipient = (string) ($profile['notification_email'] ?? '');
     $worth = array_values(array_filter($added, static fn(array $item): bool => $item['score'] >= (int) $settings['min_score']));
-    if (!filter_var($recipient, FILTER_VALIDATE_EMAIL) || !$worth) {
+    $news = array_values(array_filter($news, static fn(array $item): bool => $item['importance'] !== 'mică'));
+    if (!filter_var($recipient, FILTER_VALIDATE_EMAIL) || (!$worth && !$news && !($advice && $settings['frequency'] === 'weekly'))) {
         return false;
     }
     $state = scoutState($db);
@@ -445,14 +542,23 @@ function scoutNotify(PDO $db, array $settings, array $added, array $contacted, a
         'detail' => implode(' · ', array_filter([$item['type'], $item['organization'], $item['location'], $item['deadline'] !== '' ? 'termen ' . $item['deadline'] : '', $item['value']]))
             . ($item['why'] !== '' ? "\n" . $item['why'] : '') . (in_array($item['id'], $contacted, true) ? "\nContactat automat la " . $item['contact_email'] . '.' : ''),
         'url' => 'scout#' . $item['id'], 'action' => 'Vezi și răspunde'], $worth);
-    $groups = [['title' => 'Oportunități noi', 'items' => $items]];
-    if ($state['ideas']) {
-        $groups[] = ['title' => 'Idei de creștere', 'items' => array_map(static fn(array $idea): array => ['title' => $idea['title'], 'detail' => $idea['text']], $state['ideas'])];
+    $groups = $items ? [['title' => 'Oportunități noi', 'items' => $items]] : [];
+    if ($news) {
+        $groups[] = ['title' => 'Noutăți pentru PFA', 'items' => array_map(static fn(array $item): array => ['title' => $item['title'],
+            'detail' => implode(' · ', array_filter([$item['source'], $item['date'], $item['deadline'] !== '' ? 'termen ' . $item['deadline'] : ''])) . "\n" . $item['summary'] . ($item['impact'] !== '' ? "\nPentru tine: " . $item['impact'] : ''),
+            'url' => 'scout#' . $item['id'], 'action' => 'Citește'], $news)];
     }
-    $mail = emailTemplate(count($worth) === 1 ? 'O oportunitate nouă pentru tine' : count($worth) . ' oportunități noi pentru tine',
-        $state['summary'] !== '' ? $state['summary'] : 'Asistentul AI a găsit oportunități potrivite activității tale.', $groups, (string) setting($db, 'app_url'),
-        'Primești acest e-mail pentru că ai activat asistentul AI în Contur → Asistent AI. Verifică fiecare anunț la sursă înainte să aplici.');
-    $subject = count($worth) === 1 ? 'Oportunitate: ' . $worth[0]['title'] : 'Contur: ' . count($worth) . ' oportunități noi (cea mai bună: ' . $worth[0]['score'] . '/10)';
+    if ($advice) {
+        $groups[] = ['title' => 'Sugestii și sfaturi pentru tine', 'items' => array_map(static fn(array $item): array => ['title' => $item['title'], 'detail' => $item['text']
+            . ($item['basis'] !== '' ? "\nPe baza: " . $item['basis'] : '') . ($item['step'] !== '' ? "\nPrimul pas: " . $item['step'] : ''),
+            'url' => 'scout#' . $item['id'], 'action' => 'Vezi sugestia'], $advice)];
+    }
+    $heading = $worth ? (count($worth) === 1 ? 'O oportunitate nouă pentru tine' : count($worth) . ' oportunități noi pentru tine') : ($news ? 'Noutăți pentru PFA-ul tău' : 'Sugestii pentru tine');
+    $summary = $worth ? $state['summary'] : $state['advice_summary'];
+    $mail = emailTemplate($heading, $summary !== '' ? $summary : 'Asistentul AI a pregătit ceva nou pentru activitatea ta.', $groups, (string) setting($db, 'app_url'),
+        'Primești acest e-mail pentru că ai activat asistentul AI în Contur → Asistent AI. Verifică anunțurile și noutățile la sursă, iar regulile fiscale cu contabilul tău.');
+    $subject = $worth ? (count($worth) === 1 ? 'Oportunitate: ' . $worth[0]['title'] : 'Contur: ' . count($worth) . ' oportunități noi (cea mai bună: ' . $worth[0]['score'] . '/10)')
+        : ($news ? 'Noutate PFA: ' . $news[0]['title'] : 'Contur: ' . (count($advice) === 1 ? 'o sugestie nouă' : count($advice) . ' sugestii noi'));
     sendOwnerEmail($db, $profile, ['to' => $recipient, 'subject' => mb_substr($subject, 0, 150), 'html' => $mail['html'], 'text' => $mail['text']], $mailHttp);
     return true;
 }

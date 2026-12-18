@@ -45,7 +45,7 @@ Capturile folosesc date fictive.
 - **TVA intracomunitar:** D390 (servicii prestate și achiziționate în UE) și D301 (taxare inversă), cu export CSV; mențiunea „Taxare inversă” pe facturi.
 - **Raportare:** raport anual, mijloace fixe cu amortizare liniară, estimare D212, **pachet ZIP pentru contabil** (facturi, registre CSV, XML-uri, documente).
 - **Timp lucrat:** proiecte pe clienți, cronometru sau intervale manuale, tarif și buget de ore, plus un **link unic cu raport live** pentru client: orele lucrate și istoricul facturilor.
-- **Asistent AI:** cu o cheie Claude sau OpenAI, caută pe internet proiecte, licitații, joburi și clienți potriviți activității și locației tale, îți trimite e-mail imediat, zilnic sau săptămânal și te ajută să le contactezi (manual sau automat, cu limite).
+- **Asistent AI:** cu o cheie Claude sau OpenAI, caută pe internet proiecte, licitații, joburi și clienți potriviți activității și locației tale, îți trimite e-mail imediat, zilnic sau săptămânal și te ajută să le contactezi (manual sau automat, cu limite). Poți **vorbi cu el** de pe orice pagină, inclusiv despre sugestiile lui, iar la cerere îți **propune modificări în date** (catalog, clienți, furnizori și altele), pe care le aplici tu.
 - **Automatizări:** facturi recurente lunare (ca ciorne), trimiterea facturilor și a reminderelor pe e-mail, alerte pe e-mail (și prin MailerSend) pentru facturile primite în e-Factura și ce ai de făcut, rezumat lunar, calendar cu termene fiscale.
 - **Altele:** documente și modele (contracte, procese-verbale), vehicule și foi de parcurs, stoc, angajați și salarizare, ghiduri ANAF (formularul 150, D700, D112), căutare globală (⌘K / Ctrl K).
 - **Aspect:** șapte teme de culori pastel, din Setări → Aspect; versiunea instalată apare în subsolul fiecărei pagini.
@@ -257,6 +257,27 @@ Bifa „Salvează explicația, categoria și procentul la furnizor” le reține
 
 **TVA UE · D390** arată, pentru fiecare lună: serviciile prestate clienților din UE (tip **P**) și serviciile cumpărate de la furnizori din UE (tip **S**), grupate pe partener și cod de TVA, cu baza în lei rotunjită; plus baza și TVA-ul de plată (21%) pentru D301 din achizițiile de servicii din străinătate (inclusiv din afara UE). Lipsa codurilor de TVA e semnalată, iar rândurile se descarcă în CSV pentru formularul oficial. Pentru achiziții, completează la furnizor țara (cod ISO) și codul de TVA.
 
+### Ce ai de făcut, la momentul potrivit
+
+Lista „De făcut” de pe prima pagină arată fiecare sarcină abia când îi vine vremea, grupată pe „Termen depășit”, „În următoarele 7 zile” și „Mai încolo”:
+
+- **D390 și D301** apar din 1 ale lunii următoare celei cu servicii prestate sau cumpărate în UE ori din străinătate, cu termen pe 25. La fel statul de plată și **D112**, dacă ai angajați. Se verifică ultimele 6 luni încheiate: o declarație uitată rămâne în listă, marcată ca întârziată, până o înregistrezi la *Depuneri și recipise* sau apeși „Am depus-o deja”. Sub listă, „Urmează” spune ce declarații va aduce luna în curs;
+- **facturile primite în e-Factura** (aduse de sarcina programată) apar ca „Adaugă la achiziții factura de la …” până când le adaugi;
+- dacă un furnizor din străinătate pe care îl plătești lunar lipsește luna trecută, apare întrebarea „Lipsește factura de la …?”;
+- transmiterea în e-Factura dispare când factura e validată sau în prelucrare; **D212** apare din martie; backup-ul, în ultimele zile ale lunii.
+
+### Datele firmei (carte de vizită)
+
+Butonul **🪪 CUI** din bara de sus, vizibil și pe telefon, deschide datele PFA: CUI, cod TVA, nr. registrul comerțului, sediu, IBAN-uri, telefon, e-mail și site. O atingere pe un rând îl copiază; poți copia tot, trimite din telefon sau salva ca contact (.vcf). Telefonul, e-mailul de contact și site-ul se completează în Setări. Pe telefon, adaugă pagina pe ecranul principal ca să o ai la o atingere.
+
+### Foaie de parcurs
+
+Pagina **Foaie de parcurs** învață drumurile obișnuite din cele înregistrate și le arată ca scurtături: atingi una, verifici data și salvezi (opțional dus-întors, cu km dublați). Consumul normat se trece o dată la vehicul și se completează singur. **Completează luna** propune drumuri din zilele cu ore lucrate pentru clienții la care ai mai fost (drumul are clientul ales) și din drumurile repetate săptămânal luna trecută; bifezi ce ai făcut și le adaugi pe toate deodată. Foaia lunii are totalul de km și carburantul justificat (km × consum normat) și se poate tipări. Cardul „Sunt obligatorii foile de parcurs?” explică pe scurt când contează: la 50% deductibil (mașină folosită și personal) nu sunt necesare, la 100% (folosire exclusiv pentru activitate) ele sunt dovada. Cu asistentul AI pornit, „💬 Spune-i asistentului unde ai fost” deschide o conversație în care el propune drumurile, iar tu le aprobi.
+
+### Funcțiile pe care nu le folosești
+
+În **Setări → Funcții** debifezi ce nu-ți trebuie: timp lucrat, creștere, asistent AI, e-Factura, TVA UE, angajați și salarizare, vehicule și foaie de parcurs, stoc, mijloace fixe, documente, dosarul anului, calendar, tutoriale. O funcție oprită dispare din meniu, din căutare, de pe prima pagină și din „De făcut”; pentru e-Factura și asistentul AI se opresc și rulările din sarcina programată. Datele rămân și reapar când o activezi din nou. Facturile, clienții, încasările și plățile, achizițiile și setările rămân mereu.
+
 ### Raport anual
 
 **Raport anual**: venit încasat, facturat, cheltuieli deductibile, amortizare și venit net estimat; încasări pe client (cu pondere și avertisment de independență peste 80%) și pe monedă; diferențele de curs pe facturile în valută (cursul facturii față de cursul zilei încasării). Export CSV.
@@ -304,15 +325,33 @@ Fiecare alertă se trimite o singură dată; alertele apărute în aceeași rula
 
 **MailerSend.** În Setări → Notificări pe e-mail poți salva un token API MailerSend (MailerSend → Integrations → API tokens, cu drept de trimitere e-mail). Expeditorul din Setări trebuie să fie pe un domeniu verificat în MailerSend → Domains. Butonul „Trimite un e-mail de test” verifică configurarea. Fără token, notificările pleacă prin PHP `mail()`. Facturile trimise clienților folosesc în continuare `mail()`, pentru că MailerSend nu acceptă atașamente HTML. Dacă trimiterea eșuează, eroarea apare în Setări și alertele se trimit la următoarea rulare.
 
-### Asistent AI pentru oportunități
+### Asistent AI
 
-În **Asistent AI** (meniul Activitate) poți adăuga o cheie API **Claude** (de la [platform.claude.com](https://platform.claude.com/settings/keys)) sau **OpenAI** (de la [platform.openai.com](https://platform.openai.com/api-keys)). Plata se face direct la furnizor, după utilizare. Asistentul:
+În **Asistent AI** (meniul Activitate) poți adăuga o cheie API **Claude** (de la [platform.claude.com](https://platform.claude.com/settings/keys)) sau **OpenAI** (de la [platform.openai.com](https://platform.openai.com/api-keys)). Plata se face direct la furnizor, după utilizare. Asistentul face patru lucruri, pe care le poți porni separat:
 
-- citește un rezumat al activității tale: serviciile facturate și ponderea lor, țările clienților, catalogul și descrierea scrisă de tine. Numele, CUI-urile și adresele clienților nu pleacă de pe server;
-- caută pe internet (căutarea web a furnizorului, localizată pe orașul și țara ta) proiecte, licitații, joburi, granturi, evenimente și clienți potențiali, în sursele alese de tine și în altele relevante;
+- **Sugestii pentru tine**, din felul în care lucrezi: ore pe săptămână și cât e facturabil, întârzieri la plată, tarife, cheltuieli pe categorii, situația fiscală. Le marchezi „Am făcut” sau „Nu mi se potrivește”, iar data viitoare ține cont;
+- **Creșterea afacerii**: idei pentru următoarele luni (poziționare, pachete, marketing, vânzări, parteneriate, produse proprii), fiecare cu primul pas și efortul estimat;
+- **Noutăți pentru PFA** din România, cu sursa, data și ce înseamnă pentru tine. Rămân doar cele cu o pagină văzută în rezultate. Citește sursa și confirmă cu contabilul;
+- **Oportunități** de lucru găsite online.
+
+Cum funcționează:
+
+- primește doar totaluri, denumirile și prețurile serviciilor, țările clienților și descrierea scrisă de tine. Numele, CUI-urile și adresele clienților, titlurile proiectelor și descrierile orelor nu pleacă de pe server;
+- sugestiile și noutățile se cer automat cel mult o dată pe zi, într-o cerere separată de oportunități;
+- căutarea continuă pe server după ce închizi pagina;
+- caută pe internet (căutarea web a furnizorului, localizată pe orașul și țara ta, unde furnizorul acceptă țara) proiecte, licitații, joburi, granturi, evenimente și clienți potențiali, în sursele alese de tine și în altele relevante;
 - păstrează doar oportunitățile cu pagini pe care le-a văzut în rezultatele căutării, fără termene expirate, fără duplicate și fără firmele excluse;
-- îți trimite e-mail cu cele de la un scor ales în sus: **imediat** (caută la câteva ore), **zilnic** sau **săptămânal**, din aceeași sarcină programată `src/cron.php`. Butonul „Caută acum” rulează o căutare pe loc;
+- îți trimite e-mail cu cele de la un scor ales în sus: **imediat** (caută la câteva ore), **zilnic** sau **săptămânal**, din aceeași sarcină programată `src/cron.php`. Butonul „Rulează acum” pornește totul pe loc;
 - propune pentru fiecare un mesaj de prezentare pe care îl poți edita și trimite din aplicație. Opțional, poate **contacta automat** oportunitățile foarte potrivite care au o adresă de e-mail publică: cel mult un număr ales pe zi, niciodată de două ori aceleiași adrese sau firme, cu semnătura ta, o opțiune de dezabonare și răspunsurile direcționate către adresa ta de notificări.
+
+**Conversații.** Butonul „✧ Întreabă asistentul” din colțul paginii deschide un panou care rămâne deschis cât timp navighezi. Poți pune întrebări generale (prețuri, taxe, clienți, organizare) sau poți porni de la o sugestie, o noutate ori o oportunitate cu „💬 Întreabă”: asistentul primește textul ei și aceleași totaluri ca la rulări, fixate la începutul conversației. Pentru reguli fiscale poate face până la 3 căutări web pe răspuns. Răspunsul se scrie pe server, deci poți închide panoul între timp. Se păstrează ultimele 40 de conversații; dintr-o conversație foarte lungă se uită primele mesaje.
+
+**Modificări în date, cu aprobarea ta.** În panou, la „Date din aplicație”, bifezi ce poate citi asistentul în acea conversație: catalogul, clienții, furnizorii, achizițiile, încasările și plățile, mijloacele fixe, vehiculele sau foaia de parcurs. Abia atunci se trimit înregistrările complete ale secțiunii (cu nume și CUI-uri), la fiecare mesaj, citite din nou de fiecare dată. Îi poți cere o schimbare anume („pune mentenanța la 350 EUR”) sau să curețe datele (diacritice, denumiri unitare, traduceri în engleză, categorii). Asistentul nu scrie nimic singur: fiecare propunere apare ca „înainte → după” și se aplică doar când apeși „Aplică”, prin aceleași verificări ca formularele și cu înregistrare în jurnal. Limite:
+
+- poate adăuga doar în catalog, la clienți, la furnizori și în foaia de parcurs, și nu poate șterge nimic;
+- la achiziții, încasări și plăți și mijloace fixe nu poate schimba sumele, datele, monedele, cursurile, tipul, mijlocul de plată și legăturile cu facturile sau achizițiile;
+- facturile, seriile, documentele, depunerile, angajații și salarizarea nu îi sunt accesibile;
+- o propunere pentru o înregistrare modificată între timp nu se mai aplică; cere una nouă.
 
 Cu Claude, o căutare web costă 0,01 USD (10 USD la 1.000), plus tokenii modelului. Pagina afișează căutările și tokenii folosiți la ultima rulare. Verifică fiecare anunț la sursă înainte să aplici și respectă GDPR când scrii firmelor.
 
@@ -328,7 +367,7 @@ Pentru restaurare, instalează aplicația într-o bază și într-un director de
 public_html/        rădăcina web: index.php, .htaccess, assets/app.js, assets/app.css, assets/documents.js (modele de documente),
                     assets/report.js, assets/report.css (raportul pentru client), favicon.ico, assets/icon.svg, assets/icon-180.png
 src/                codul privat: web.php (rute și API), service.php (logica), efactura.php,
-                    notify.php (e-mailuri), scout.php (asistentul AI), time.php (timp lucrat, raportul clientului), catalog.php (module și ghiduri),
+                    notify.php (e-mailuri), scout.php, advice.php și chat.php (asistentul AI și conversațiile), time.php (timp lucrat, raportul clientului), catalog.php (module și ghiduri),
                     backup.php, cron.php, bootstrap.php
 tests/              teste PHP și Node (fără dependențe externe)
 docs/screenshots/   capturile din acest README
@@ -345,6 +384,7 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `node tests/bank-import-browser.cjs` |
 | `node tests/bank-import.cjs` |
 | `node tests/catalog-translation.cjs` |
+| `php tests/chat.php` |
 | `php tests/company-lookup.php` |
 | `node tests/delete-http.cjs` |
 | `php tests/digest.php` |

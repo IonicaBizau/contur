@@ -333,7 +333,7 @@ try {
             'todoDone' => (object) (json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
             'efactura' => efPublic($db), 'efacturaMessages' => efMessages($db), 'logo' => logoSettings($db), 'recurring' => (object) recurringSettings($db),
             'notify' => notifyPublic($db) + ['error' => setting($db, 'alert_error') ?? ''],
-            'scout' => scoutPublic($db), 'theme' => theme($db), 'themes' => THEMES, 'app' => ['version' => APP_VERSION, 'updated' => appUpdated()],
+            'scout' => scoutPublic($db), 'theme' => theme($db), 'themes' => THEMES, 'features' => FEATURES, 'featuresOff' => featuresOff($db), 'app' => ['version' => APP_VERSION, 'updated' => appUpdated()],
             'countries' => json_decode(file_get_contents(ROOT . '/src/countries.json'), true, 512, JSON_THROW_ON_ERROR)]);
     }
     if (str_starts_with((string) $action, 'time-') && $method === 'POST') {
@@ -346,16 +346,78 @@ try {
         respond(['scout' => saveScoutSettings($db, $input)]);
     }
     if ($action === 'scout-run' && $method === 'POST') {
-        set_time_limit(900);
-        $result = scoutRun($db, new DateTimeImmutable(), true);
-        respond(['result' => $result, 'scout' => scoutPublic($db)]);
+        set_time_limit(AI_TIME_LIMIT);
+        ignore_user_abort(true);
+        session_write_close();    // otherwise every other page would wait for the search
+        // The search takes minutes, longer than a web server waits: answer now and continue in the background.
+        $finish = function_exists('litespeed_finish_request') ? 'litespeed_finish_request' : (function_exists('fastcgi_finish_request') ? 'fastcgi_finish_request' : null);
+        $answered = false;
+        try {
+            scoutRun($db, new DateTimeImmutable(), true, null, null, $finish === null ? null : static function () use ($db, $finish, &$answered): void {
+                header('Content-Type: application/json; charset=utf-8');
+                echo json(['scout' => scoutPublic($db)]);
+                $answered = true;
+                $finish();
+            });
+        } catch (Throwable $failure) {
+            if (!$answered) {
+                throw $failure;
+            }
+            error_log('Asistent AI: ' . $failure->getMessage());    // the page shows it from the saved state
+        }
+        if ($answered) {
+            exit;
+        }
+        respond(['scout' => scoutPublic(dbAlive($db))]);
+    }
+    if ($action === 'scout-state' && $method === 'GET') {
+        respond(['scout' => scoutPublic($db)]);
     }
     if ($action === 'scout-status' && $method === 'POST') {
         respond(['scout' => scoutUpdate($db, (string) ($input['id'] ?? ''), (string) ($input['status'] ?? ''))]);
     }
+    if ($action === 'scout-advice' && $method === 'POST') {
+        respond(['scout' => adviceUpdate($db, (string) ($input['id'] ?? ''), (string) ($input['status'] ?? ''))]);
+    }
     if ($action === 'scout-contact' && $method === 'POST') {
         scoutSend($db, scoutOpportunity($db, (string) ($input['id'] ?? '')), (string) ($input['subject'] ?? ''), (string) ($input['message'] ?? ''));
         respond(['scout' => scoutPublic($db)]);
+    }
+    if ($action === 'chat-list' && $method === 'GET') {
+        respond(['chats' => chatIndex($db)]);
+    }
+    if ($action === 'chat-get' && $method === 'GET') {
+        respond(['chat' => chatPublic(chatLoad($db, is_string($_GET['id'] ?? null) ? $_GET['id'] : ''))]);
+    }
+    if ($action === 'chat-delete' && $method === 'POST') {
+        respond(['chats' => chatDelete($db, (string) ($input['id'] ?? ''))]);
+    }
+    if ($action === 'chat-apply' && $method === 'POST') {
+        // Only on the owner's click: the assistant itself never writes.
+        [$chat, $saved] = chatDecide($db, (string) ($input['id'] ?? ''), (int) ($input['at'] ?? -1), array_map('intval', (array) ($input['changes'] ?? [])), ($input['decision'] ?? '') === 'apply');
+        respond(['chat' => chatPublic($chat), 'records' => $saved]);
+    }
+    if ($action === 'chat-send' && $method === 'POST') {
+        $topic = is_array($input['topic'] ?? null) ? $input['topic'] : [];
+        $chat = chatStart($db, (string) ($input['id'] ?? ''), (string) ($input['message'] ?? ''), (string) ($topic['kind'] ?? ''), (string) ($topic['id'] ?? ''),
+            new DateTimeImmutable(), !empty($input['retry']), isset($input['access']) && is_array($input['access']) ? array_map('strval', $input['access']) : null);
+        set_time_limit(AI_TIME_LIMIT);
+        ignore_user_abort(true);
+        session_write_close();
+        // An answer with web searches can take a minute: answer now and let the page ask for it, as for the search.
+        $finish = function_exists('litespeed_finish_request') ? 'litespeed_finish_request' : (function_exists('fastcgi_finish_request') ? 'fastcgi_finish_request' : null);
+        if ($finish !== null) {
+            header('Content-Type: application/json; charset=utf-8');
+            echo json(['chat' => chatPublic($chat)]);
+            $finish();
+            try {
+                chatAnswer($db, $chat['id']);
+            } catch (DomainException) {
+                // deleted while the assistant was answering
+            }
+            exit;
+        }
+        respond(['chat' => chatPublic(chatAnswer($db, $chat['id']))]);
     }
     if ($action === 'mailersend' && $method === 'POST') {
         respond(['notify' => saveMailerSend($db, $input) + ['error' => setting($db, 'alert_error') ?? '']]);
@@ -639,6 +701,17 @@ try {
     if ($action === 'recurring' && $method === 'POST') {
         respond(['recurring' => (object) saveRecurring($db, $input)]);
     }
+    if ($action === 'features' && $method === 'POST') {
+        $off = array_values(array_intersect(array_keys(FEATURES), array_map('strval', (array) ($input['off'] ?? []))));
+        $db->beginTransaction();
+        query($db, 'DELETE FROM settings WHERE name = ?', ['features_off']);
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['features_off', json($off)]);
+        $db->commit();
+        respond(['featuresOff' => $off]);
+    }
+    if ((str_starts_with((string) $action, 'scout-') || str_starts_with((string) $action, 'chat-')) && $method === 'POST' && !featureOn($db, 'scout')) {
+        throw new DomainException('Asistentul AI este dezactivat. Îl poți porni din Setări → Funcții.');
+    }
     if ($action === 'theme' && $method === 'POST') {
         $theme = is_string($input['theme'] ?? null) ? $input['theme'] : '';
         if (!isset(THEMES[$theme])) {
@@ -657,8 +730,19 @@ try {
         $profile = json_decode(setting($db, 'profile') ?: '{}', true, 512, JSON_THROW_ON_ERROR);
         $values = fieldValues(['title' => $input['name'] ?? ''] + $input, [
             'title' => '', 'taxid' => '', 'address' => '', 'city' => '', 'county' => '', 'iban' => '', 'vat' => '', 'vat_since' => '', 'registration' => '', 'notification_email' => '',
-            'bank_accounts' => '', 'vat_payer' => ['Regim TVA', 'Da', 'Nu'], 'due_days' => '', 'mail_from' => '',
+            'bank_accounts' => '', 'vat_payer' => ['Regim TVA', 'Da', 'Nu'], 'due_days' => '', 'mail_from' => '', 'phone' => '', 'email' => '', 'website' => '',
         ]);
+        foreach (['phone', 'email', 'website'] as $key) {
+            if (!array_key_exists($key, $input)) {
+                $values[$key] = (string) ($profile[$key] ?? '');    // forms that do not show them keep them
+            }
+        }
+        if ($values['email'] !== '' && !filter_var($values['email'], FILTER_VALIDATE_EMAIL)) {
+            throw new DomainException('Adresa de e-mail de contact nu este validă.');
+        }
+        if (mb_strlen($values['phone']) > 40 || mb_strlen($values['website']) > 200) {
+            throw new DomainException('Telefonul sau site-ul este prea lung.');
+        }
         if (!array_key_exists('due_days', $input)) {
             $values['due_days'] = $profile['due_days'] ?? '0';
         }

@@ -17,6 +17,10 @@ const route = () => {
     return page && page !== 'index.php' ? {page, id:decodeURIComponent(id || ''), params} : {page:params.get('page') || 'home', id:params.get('id') || '', params};
 };
 const endpoint = (api, params = {}) => appBase + '?' + new URLSearchParams({api, ...params});
+// Features turned off in Settings → Funcții: their pages, menu entries, tasks and search results are hidden; the data stays.
+const featureOff = key => (data?.featuresOff || []).includes(key);
+const pageOff = page => Object.entries(data?.features || {}).some(([key,feature]) => featureOff(key) && feature[2].includes(page));
+const pageOfHref = url => String(url || '').slice(appBase.length).split(/[/?#]/)[0] || 'home';
 let data;
 let invoiceQueue = Promise.resolve();
 let flushInvoice;
@@ -321,7 +325,7 @@ function auth(state) {
 
 const groups = {
     'Activitate': [['home','Acasă','◈'], ['invoices','Facturi','▤'], ['clients','Clienți','◎'], ['time','Timp lucrat','◷'], ['transactions','Încasări și plăți','⇄'], ['purchases','Achiziții','⊞'], ['growth','Creștere','↗'], ['scout','Asistent AI','✧'], ['reports','Raport anual','▨'], ['yearend','Dosarul anului','▦'], ['tutorials','Tutoriale','✦']],
-    'Administrare': [['documents','Documente','▱'], ['employees','Angajați','◉'], ['payroll','Salarizare','▥'], ['guides','Declarații ANAF','◇'], ['vat','TVA UE · D390','€'], ['efactura','e-Factura','⇪'], ['filings','Depuneri și recipise','▢'], ['taxes','Taxe anuale','◐'], ['calendar','Calendar','▦']],
+    'Administrare': [['card','Datele firmei','🪪'], ['documents','Documente','▱'], ['employees','Angajați','◉'], ['payroll','Salarizare','▥'], ['guides','Declarații ANAF','◇'], ['vat','TVA UE · D390','€'], ['efactura','e-Factura','⇪'], ['filings','Depuneri și recipise','▢'], ['taxes','Taxe anuale','◐'], ['calendar','Calendar','▦']],
     'Evidență': [['suppliers','Furnizori','◌'], ['products','Catalog','⊡'], ['series','Serii facturi','№'], ['inventory','Stoc și inventar','▧'], ['assets','Mijloace fixe','▣'], ['vehicles','Vehicule','▰'], ['trips','Foaie de parcurs','⇢'], ['settings','Setări','⚙']],
 };
 
@@ -339,7 +343,7 @@ function badge(label) {
 }
 
 function firstStep() {
-    if (data.profile.vat && data.profile.vat_since) return '';
+    if (featureOff('vat') || (data.profile.vat && data.profile.vat_since)) return '';
     return '<section class="card"><header class="step-title"><h2>Codul special de TVA</h2>'
         + badge('După caz') + '</header><p>Pentru servicii B2B eligibile către firme din UE, verifică dacă trebuie să te înregistrezi înainte de prima prestare.</p>'
         + '<div class="actions"><a class="primary" data-nav href="' + href('guides','d700') + '">Începe cu ghidul D700</a>'
@@ -374,7 +378,7 @@ function dashboard() {
     const greeting = hour < 12 ? 'Bună dimineața' : hour < 18 ? 'Bună ziua' : 'Bună seara';
     return '<div class="hero"><div><p class="eyebrow">' + esc(new Intl.DateTimeFormat('ro-RO',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(data.today + 'T00:00:00Z'))) + '</p><h1>' + greeting + '</h1><p>' + esc(data.profile.name) + '</p></div>'
         + '<div class="hero-actions"><a class="primary" data-nav href="' + href('invoices','new') + '">＋ Factură nouă</a><a class="secondary" data-nav href="' + href('transactions','new') + '">＋ Tranzacție</a><a class="secondary" data-nav href="' + href('purchases','new') + '">＋ Cheltuială</a></div></div>'
-        + gettingStarted() + todoCard() + firstStep()
+        + gettingStarted() + todoCard() + firstStep() + assistantPreview()
         + '<div class="metrics">'
         + [['Încasări ' + data.today.slice(0,4),income,''],['Plăți ' + data.today.slice(0,4),expense,''],['Rezultat înainte de ajustări',net,''],
             ['Facturat luna aceasta',thisMonth,''],['De încasat',receivableRon,receivable.length ? receivable.length + (receivable.length === 1 ? ' factură deschisă' : ' facturi deschise') : 'Totul încasat']]
@@ -399,6 +403,10 @@ function invoiceTable(rows) {
         }).join('') + '</tbody></table></div>';
 }
 
+// The category of a payment, or of the purchase it settles.
+const paymentCategory = row => String(row.category || '').trim() || (row.purchase ? String(data.rows.find(item => item.kind === 'purchases' && item.id === row.purchase)?.category || '').trim() : '');
+const missingCategory = row => row.kind === 'transactions' && row.type === 'Plată' && !paymentCategory(row);
+
 function table(rows, kind) {
     if (kind === 'invoices') return invoiceTable(rows);
     return '<div class="table-wrap"><table class="records-table"><thead><tr><th>Denumire</th><th>Dată / perioadă</th><th>Valoare</th><th>Stare / tip</th></tr></thead><tbody>'
@@ -406,6 +414,7 @@ function table(rows, kind) {
             + esc(row.date || row.period || '—') + '</td><td data-label="Valoare">' + (row.total || row.amount ? format(row.total || row.amount) + ' ' + esc(row.currency || 'lei') : '—')
             + '</td><td data-label="Stare / tip">' + (kind === 'purchases' ? badge(purchaseState(row).state) : row.status || row.type ? badge(row.status || row.type) : '—')
             + (kind === 'calendar' && row.date && row.date < data.today && !['Finalizat','Acceptată'].includes(row.status) ? ' ' + badge('Termen depășit') : '')
+            + (missingCategory(row) ? ' <span class="badge pending">Fără categorie</span>' : '')
             + '</td></tr>').join('') + '</tbody></table></div>';
 }
 
@@ -426,6 +435,8 @@ function list(page) {
             + (page === 'invoices' ? '<div class="chips" role="group" aria-label="Filtrează facturile">' + [['all','Toate'],['Ciornă','Ciorne'],['open','De încasat'],['Restantă','Restante'],['Încasată','Încasate']]
                 .map(([value,label],index) => '<button type="button" class="chip" data-action="chip" data-filter="' + value + '" aria-pressed="' + (index === 0) + '">' + label
                     + ' <span>' + (value === 'all' ? rows.length : rows.filter(row => invoiceChip(row,value)).length) + '</span></button>').join('') + '</div>' : '')
+            + (page === 'transactions' && rows.some(missingCategory) ? '<div class="chips" role="group" aria-label="Filtrează tranzacțiile">' + [['all','Toate',rows.length],['uncategorised','Plăți fără categorie',rows.filter(missingCategory).length]]
+                .map(([value,label,count],index) => '<button type="button" class="chip" data-action="chip" data-filter="' + value + '" aria-pressed="' + (index === 0) + '">' + label + ' <span>' + count + '</span></button>').join('') + '</div>' : '')
             + (page === 'invoices' ? yearFilter(rows) : '')
             + '</div><div id="list">' + table(page === 'invoices' ? rows.filter(row => inYearFilter(row)) : rows, page) + '</div>'
             + (page === 'invoices' ? '<p id="list-totals" class="list-totals">' + invoiceTotals(rows.filter(row => inYearFilter(row))) + '</p>' : '')
@@ -726,9 +737,9 @@ const optionalFields = {
     transactions: ['invoice','deductible','reference','category'],
     purchases: [],
     inventory: ['reference','amount'],
-    vehicles: ['owner','reference'],
+    vehicles: ['owner','reference','consumption'],
     assets: ['reference','body'],
-    trips: ['reference'],
+    trips: ['client','reference'],
     employees: ['address'],
     filings: ['amount','paid','reference','body'],
     calendar: ['body','status'],
@@ -1403,9 +1414,9 @@ const tutorials = {
         steps:[
             ['Adaugă mașina în <em>Vehicule</em>. Dacă e pe numele tău, alege tipul <strong>Comodat</strong>.', 'Adaugă mașina', newRecord('vehicles',{type:'Comodat'})],
             ['În <em>Documente</em> creează un <strong>Comodat auto</strong> și un <strong>Predare-primire auto</strong>. Tu, ca persoană fizică, dai mașina gratuit PFA-ului. Semnează-le și trece numărul contractului la vehicul.', 'Creează comodatul', newRecord('documents',{type:'Comodat auto',title:'Comodat auto'})],
-            ['După fiecare drum de serviciu, adaugă o deplasare în <em>Foaia de parcurs</em>: data, scopul, traseul, km și norma de consum.', 'Adaugă o deplasare', newRecord('trips')],
+            ['După fiecare drum de serviciu, adaugă o deplasare în <em>Foaia de parcurs</em>: data, scopul, traseul, km și norma de consum. Drumurile obișnuite se adaugă apoi dintr-o atingere, iar luna se poate completa din zilele lucrate la clienți.', 'Deschide foaia de parcurs', href('trips')],
             ['La benzinărie cere <strong>bon cu CUI-ul PFA</strong> sau factură. Înregistrează-l ca <em>Plată</em>, cu categoria Combustibil și procentul deductibil, și atașează poza bonului.', 'Înregistrează bonul', newRecord('transactions',{title:'Carburant',type:'Plată',category:'Combustibil',deductible:'50'})],
-            ['Procentul: <strong>50%</strong> dacă mașina e folosită și în scop personal. <strong>100%</strong> doar dacă e folosită exclusiv pentru activitate (curse, livrări, agent comercial etc.), iar atunci foaia de parcurs este obligatorie.'],
+            ['Procentul: <strong>50%</strong> dacă mașina e folosită și în scop personal; atunci foile de parcurs nu sunt obligatorii. <strong>100%</strong> doar dacă e folosită exclusiv pentru activitate (curse, livrări, agent comercial etc.), iar atunci foaia de parcurs este obligatorie: ea dovedește că nu ai drumuri personale.'],
             ['La final de lună, compară: km × normă ≈ litri din bonuri. Dacă bonurile sunt de două ori mai multe decât drumurile, ceva nu se leagă.'],
         ],
         example:'<strong>Martie:</strong> 3 drumuri la clienți, 410 km, normă 6,5 l/100 km → aproximativ 27 l justificați. Bonuri: 2 × 200 lei. Mașina merge și la munte în weekend, deci deduci 50%: <strong>200 lei</strong>.'},
@@ -1496,6 +1507,10 @@ function applyExamples(form, page) {
     }
 }
 
+// Tutorials about a feature that was turned off are hidden with it.
+const tutorialFeature = {km:'vehicles', stoc:'inventory', laptop:'assets', lunarTva:'vat'};
+const shownTutorials = () => Object.entries(tutorials).filter(([key]) => !featureOff(tutorialFeature[key]));
+
 function tutorialsPage(id) {
     const tutorial = tutorials[id];
     if (tutorial) {
@@ -1505,11 +1520,11 @@ function tutorialsPage(id) {
             + tutorial.steps.map(([text,label,url]) => '<li><p>' + text + '</p>' + (label ? '<a class="secondary" data-nav href="' + url + '">' + esc(label) + ' →</a>' : '') + '</li>').join('')
             + '</ol><div class="tutorial-example"><p class="eyebrow">Exemplu din viața reală</p><p>' + tutorial.example + '</p></div>'
             + '<p class="form-help">Tutorialele simplifică regulile ca să te pună pe drumul bun. În situații speciale verifică regula oficială sau întreabă un contabil.</p></section>'
-            + '<nav class="tutorial-next" aria-label="Alte tutoriale">' + Object.entries(tutorials).filter(([key]) => key !== id).slice(0,3)
+            + '<nav class="tutorial-next" aria-label="Alte tutoriale">' + shownTutorials().filter(([key]) => key !== id).slice(0,3)
                 .map(([key,item]) => '<a data-nav href="' + href('tutorials',key) + '">' + item.icon + ' ' + esc(item.title) + '</a>').join('') + '</nav>';
     }
     return '<header class="page-head"><h1>Tutoriale scurte</h1></header><p class="form-help">Câte un minut sau trei. Fără jargon, cu exemple, și cu butoane care deschid direct formularul potrivit.</p>'
-        + '<div class="tutorial-grid">' + Object.entries(tutorials).map(([key,item]) => '<a class="card tutorial-card" data-nav href="' + href('tutorials',key) + '"><span class="tutorial-icon" aria-hidden="true">' + item.icon + '</span><strong>' + esc(item.title)
+        + '<div class="tutorial-grid">' + shownTutorials().map(([key,item]) => '<a class="card tutorial-card" data-nav href="' + href('tutorials',key) + '"><span class="tutorial-icon" aria-hidden="true">' + item.icon + '</span><strong>' + esc(item.title)
             + '</strong><span class="muted small">⏱ ' + item.time + '</span></a>').join('')
         + '<a class="card tutorial-card" data-nav href="' + href('guides','f150') + '"><span class="tutorial-icon" aria-hidden="true">🔐</span><strong>Acces SPV cu formularul 150</strong><span class="muted small">⏱ 5 min · pas inițial</span></a></div>';
 }
@@ -1610,6 +1625,8 @@ function settings() {
         + field('name','Denumire PFA',profile.name,'text',true) + field('taxid','CUI',profile.taxid)
         + field('registration','Nr. registrul comerțului',profile.registration) + field('address','Sediu profesional (stradă și număr)',profile.address)
         + field('city','Localitate (București: Sector 1–6)',profile.city) + countySelect('Județ',profile.county || '')
+        + '</div></div><div class="profile-section"><h3>Contact · pentru cartea de vizită</h3><div class="fields">'
+        + field('phone','Telefon · Opțional',profile.phone,'tel') + field('email','E-mail de contact · Opțional',profile.email,'email') + field('website','Site · Opțional',profile.website)
         + '</div></div><div class="profile-section"><h3>Conturi bancare</h3><div class="fields">'
         + field('iban','IBAN principal',profile.iban)
         + '<label class="field"><span>Alte IBAN-uri · Opțional</span><textarea name="bank_accounts" rows="3" placeholder="Un IBAN pe fiecare rând">'
@@ -1622,7 +1639,7 @@ function settings() {
         + field('notification_email','E-mail pentru notificări · Opțional',profile.notification_email,'email')
         + field('mail_from','Expeditor e-mail (facturi și notificări) · Opțional',profile.mail_from,'email')
         + '</div></div><button class="primary">Salvează profilul</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>'
-        + themeCard()
+        + themeCard() + featuresCard()
         + notifyCard()
         + logoCard()
         + '<section class="card"><h2>Sarcini programate</h2><p>Ultima rulare: ' + esc(data.lastCron || 'Nicio rulare confirmată') + '</p></section>'
@@ -1638,6 +1655,47 @@ function themeCard() {
             '<label class="theme-option" data-theme="' + esc(key) + '"><span class="theme-sample" aria-hidden="true"><i></i><b></b></span><span class="theme-name"><input type="radio" name="theme" value="' + esc(key) + '"'
             + (key === data.theme ? ' checked' : '') + '>' + esc(label) + '</span></label>').join('')
         + '</fieldset><p role="alert"></p></section>';
+}
+
+function featureOffPage(page) {
+    const [key, feature] = Object.entries(data.features).find(([key,feature]) => featureOff(key) && feature[2].includes(page));
+    return '<header class="page-head"><h1>' + esc(feature[0]) + '</h1></header><section class="card"><h2>Funcția este dezactivată</h2><p>' + esc(feature[1])
+        + ' Datele tale sunt păstrate și reapar când o activezi.</p><div class="actions"><a class="primary" data-nav href="' + href('settings') + '#features-card">Activează din Setări</a></div></section>';
+}
+
+// Turn features on or off: saved at once, the menu and the rest of the app follow.
+function featuresCard() {
+    return '<section class="card" id="features-card"><h2>Funcții</h2><p class="form-help">Debifează ce nu folosești: dispare din meniu, din căutare, de pe prima pagină și din „De făcut”, iar sincronizările programate se opresc. '
+        + 'Datele rămân și reapar când activezi funcția din nou. Facturile, clienții, încasările, achizițiile și setările rămân mereu.</p><div class="feature-list">'
+        + Object.entries(data.features || {}).map(([key,[label,detail]]) => '<label class="check feature-option"><input type="checkbox" name="feature" value="' + esc(key) + '"' + (featureOff(key) ? '' : ' checked') + '> <span><strong>'
+            + esc(label) + '</strong><small class="muted">' + esc(detail) + '</small></span></label>').join('') + '</div><p role="alert"></p></section>';
+}
+
+function bindFeaturesCard() {
+    const card = q('#features-card');
+    let saving = Promise.resolve();
+    card.addEventListener('change',() => {
+        const off = [...card.querySelectorAll('[name=feature]:not(:checked)')].map(input => input.value);
+        const before = data.featuresOff;
+        data.featuresOff = off;
+        q('[role=alert]',card).textContent = '';
+        const scroll = window.scrollY;
+        saving = saving.then(async () => {
+            try {
+                data.featuresOff = (await api('features',{off})).featuresOff;
+                toast('Funcțiile au fost actualizate');
+            } catch (failure) {
+                data.featuresOff = before;
+                card.querySelectorAll('[name=feature]').forEach(input => { input.checked = !featureOff(input.value); });
+                q('[role=alert]',card).textContent = failure.message;
+            }
+            const focused = document.activeElement?.value;
+            render();
+            chatMount();
+            window.scrollTo(0,scroll);
+            if (focused) q('#features-card [value="' + focused + '"]')?.focus();
+        });
+    });
 }
 
 function bindThemeCard() {
@@ -1902,14 +1960,14 @@ function annualReport(year) {
     totals.net = totals.income - totals.deductible - totals.depreciation;
     const byCategory = {};
     for (const row of payments) {
-        const name = row.category || 'Fără categorie';
+        const name = paymentCategory(row) || 'Fără categorie';
         byCategory[name] ??= {name, ron:0, deductible:0, count:0};
         byCategory[name].ron += ron(row);
         byCategory[name].deductible += ron(row) * Number(row.deductible || 0) / 100;
         byCategory[name].count++;
     }
     return {year, totals, categories:Object.values(byCategory).sort((a,b) => b.ron - a.ron), clients:Object.values(byClient).sort((a,b) => b.ron - a.ron), currencies:Object.values(byCurrency).sort((a,b) => b.ron - a.ron),
-        fx, fxTotal:fx.reduce((sum,item) => sum + item.difference,0), uncategorised:payments.filter(row => !row.category).length};
+        fx, fxTotal:fx.reduce((sum,item) => sum + item.difference,0), uncategorised:payments.filter(missingCategory).length};
 }
 
 const topClient = report => report.clients.find(item => item.name !== 'Fără factură asociată');
@@ -2003,7 +2061,7 @@ function yearEndData(year) {
     const checks = [
         [transactions.filter(row => row.type === 'Încasare' && !row.invoice).length, 'încasări fără factură asociată', 'Leagă fiecare încasare de factura ei, ca registrul să arate documentul justificativ.', href('transactions')],
         [transactions.filter(row => !String(row.reference || '').trim() && !row.invoice && !row.purchase).length, 'tranzacții fără document', 'Fiecare rând din registru trebuie să aibă un document (factură, bon, extras, chitanță).', href('transactions')],
-        [transactions.filter(row => row.type === 'Plată' && !row.category).length, 'plăți fără categorie', 'Fără categorie nu se vede cât e deductibil.', href('transactions')],
+        [transactions.filter(row => missingCategory(row)).length, 'plăți fără categorie', 'Fără categorie nu se vede cât e deductibil.', href('transactions')],
         [missingDocs.length, 'achiziții fără documentul atașat', 'Atașează poza sau PDF-ul facturii; originalele pe hârtie le păstrezi în dosar.', href('purchases')],
         [invoices.filter(row => (row.client_snapshot?.country || 'RO') === 'RO' && Number(row.total) > 0 && row.efactura?.status !== 'Validată').length, 'facturi către clienți din România fără confirmare e-Factura', 'Verifică starea în SPV înainte de închiderea anului.', href('efactura')],
         [[...stock.values()].filter(item => item.quantity && !item.counted).length, 'articole de stoc fără inventar în decembrie', 'Numără ce e pe raft și adaugă un rând de tip Inventar la 31 decembrie.', href('inventory')],
@@ -2685,7 +2743,7 @@ function todos() {
             key:'recurring:' + client + ':' + month, group:'Facturare',
             title:'Factura lunară pentru ' + (last ? clientName(last) : 'client'),
             detail:'Ai facturat în ' + monthLabel(previous) + (last ? ' · ultima: ' + last.title + ', ' + format(last.total) + ' ' + last.currency : '') + '. Pornește de la aceleași poziții.',
-            due:monthEnd(month), href:href('invoices','new') + (last ? '&from=' + last.id : ''), cta:'Pregătește factura',
+            due:monthEnd(month), href:href('invoices','new') + (last ? '?from=' + last.id : ''), cta:'Pregătește factura',
             dismiss:'Nu e cazul luna aceasta',
         });
     });
@@ -2701,13 +2759,29 @@ function todos() {
     }));
 
     // RO e-Factura upload for domestic clients (5 calendar days)
-    issued.filter(row => (row.client_snapshot?.country || clientOf(row).country) === 'RO' && Number(row.total) !== 0 && daysBetween(row.date,today) <= 45)
+    issued.filter(row => (row.client_snapshot?.country || clientOf(row).country) === 'RO' && Number(row.total) !== 0 && daysBetween(row.date,today) <= 45
+        && !['Validată','În prelucrare'].includes(row.efactura?.status))
         .forEach(row => add({
             key:'efactura:' + row.id, group:'Conformitate',
             title:'Transmite ' + row.title + ' în RO e-Factura',
             detail:'Client din România: factura se transmite în SPV în 5 zile calendaristice de la emitere.',
             due:addInvoiceDays(row.date,5), external:'https://www.anaf.ro/anaf/internet/ANAF/servicii_online/servicii_e-factura', cta:'Deschide SPV',
         }));
+
+    // Invoices received in e-Factura (synced by the cron job) that are not yet among the purchases.
+    const purchases = data.rows.filter(row => row.kind === 'purchases');
+    (data.efacturaMessages || []).filter(m => m.type === 'FACTURA PRIMITA').forEach(m => {
+        const sm = m.summary || {}, created = String(m.created || '');
+        const date = sm.date || (/^\d{8}/.test(created) ? created.slice(0,4) + '-' + created.slice(4,6) + '-' + created.slice(6,8) : '');
+        if (!date || daysBetween(date,today) > 60) return;
+        if (purchases.some(row => row.efactura_message === m.id || (sm.number && String(row.reference || '').trim() === String(sm.number).trim()))) return;
+        add({
+            key:'ef-received:' + m.id, group:'Evidență',
+            title:'Adaugă la achiziții factura de la ' + (sm.supplier || 'CIF ' + m.cif) + (sm.number ? ' · ' + sm.number : ''),
+            detail:'Primită în e-Factura' + (sm.date ? ', emisă ' + shortDate(sm.date) : '') + (sm.total ? ', ' + format(sm.total) + ' ' + (sm.currency || 'RON') : '') + '. Datele și PDF-ul se completează din SPV.',
+            due:shiftMonth(monthOf(date),1) + '-10', href:href('purchases','new') + '?efactura_message=' + encodeURIComponent(m.id), cta:'Adaugă achiziția', dismiss:'Nu e pentru PFA',
+        });
+    });
 
     // Bookkeeping for the previous month
     const prevTransactions = data.rows.filter(row => row.kind === 'transactions' && monthOf(row.date) === previous).length;
@@ -2725,50 +2799,61 @@ function todos() {
         due:month + '-10', href:href('purchases','new'), cta:'Adaugă achiziție',
     });
 
-    // VAT declarations (special VAT code)
-    // VAT declarations, computed from invoices and purchases of the previous month
-    const vat = vatReport(previous);
-    if (vat.rows.length && !filed('D390', previous)) add({
-        key:'d390:' + previous, group:'Declarații',
-        title:'Depune D390 pentru ' + monthLabel(previous),
-        detail:[vat.services ? 'Servicii prestate în UE: ' + vat.services.toLocaleString('ro-RO') + ' lei' : '', vat.purchases ? 'servicii cumpărate din UE: ' + vat.purchases.toLocaleString('ro-RO') + ' lei' : '']
-            .filter(Boolean).join(', ') + '. ' + (vat.issues.length ? vat.issues.length + ' parteneri fără cod de TVA.' : 'Verifică codurile TVA în VIES.'),
-        due:day25, href:href('vat',previous), cta:'Vezi D390 calculat',
-    });
-    if (vat.d301Base && !filed('D301', previous)) add({
-        key:'d301:' + previous, group:'Declarații',
-        title:'Depune D301 și plătește ' + vat.d301Vat.toLocaleString('ro-RO') + ' lei TVA',
-        detail:'Servicii cumpărate din străinătate în ' + monthLabel(previous) + ': bază ' + vat.d301Base.toLocaleString('ro-RO') + ' lei, TVA ' + VAT_RATE + '% prin taxare inversă.',
-        due:day25, href:href('vat',previous), cta:'Vezi D301 calculat',
-    });
-    else if (data.profile.vat && !filed('D301', previous)) add({
-        key:'d301:' + previous, group:'Declarații',
-        title:'Verifică achizițiile de servicii din străinătate · D301',
-        detail:'Abonamente software, reclame, servicii cumpărate din afara României în ' + monthLabel(previous) + ' pot genera TVA de plată. Înregistrează-le la Achiziții, cu furnizorul și țara lui.',
-        due:day25, href:href('vat',previous), cta:'Vezi D301 calculat', dismiss:'Nu am avut',
-    });
-
-    // Payroll
-    const employees = data.rows.filter(row => row.kind === 'employees' && row.date && row.date <= monthEnd(previous));
-    if (employees.length) {
-        if (!data.rows.some(row => row.kind === 'payroll' && row.period === previous)) add({
-            key:'payroll:' + previous, manual:false, group:'Salarii',
-            title:'Statul de plată pentru ' + monthLabel(previous),
-            detail:employees.length + (employees.length === 1 ? ' angajat' : ' angajați') + '.', due:day25, href:href('payroll','new'), cta:'Creează statul',
+    // Monthly declarations. A month's declarations appear once the month is over (from the 1st of the next month) and are due on the 25th.
+    // The last six finished months are checked, so one that was missed stays on the list, marked late, until it is filed or dismissed.
+    const employeesBy = period => data.rows.filter(row => row.kind === 'employees' && row.date && row.date <= monthEnd(period));
+    for (const period of Array.from({length:6},(_,index) => shiftMonth(month,index - 6))) {
+        const due = shiftMonth(period,1) + '-25', label = monthLabel(period), late = due < today;
+        const vat = vatReport(period);
+        if (vat.rows.length && !filed('D390', period)) add({
+            key:'d390:' + period, group:'Declarații',
+            title:'Depune D390 pentru ' + label,
+            detail:'În ' + label + ' ai avut operațiuni cu firme din UE: ' + [vat.services ? 'servicii facturate ' + vat.services.toLocaleString('ro-RO') + ' lei (P)' : '', vat.purchases ? 'servicii cumpărate ' + vat.purchases.toLocaleString('ro-RO') + ' lei (S)' : '']
+                .filter(Boolean).join(', ') + '. ' + (vat.issues.length ? vat.issues.length + ' parteneri fără cod de TVA: completează-l înainte.' : 'Rândurile sunt calculate; verifică codurile TVA în VIES.') + (late ? ' Termenul a trecut: depune cât mai repede.' : ''),
+            due, href:href('vat',period), cta:'Vezi D390 calculat', dismiss:'Am depus-o deja',
         });
-        if (!filed('D112', previous)) add({
-            key:'d112:' + previous, group:'Declarații', title:'Depune D112 pentru ' + monthLabel(previous),
-            detail:'Salarii și contribuții.', due:day25, href:href('guides'), cta:'Ghid D112',
+        if (vat.d301Base && !filed('D301', period)) add({
+            key:'d301:' + period, group:'Declarații',
+            title:'Depune D301 pentru ' + label + ' și plătește ' + vat.d301Vat.toLocaleString('ro-RO') + ' lei TVA',
+            detail:'În ' + label + ' ai cumpărat servicii din străinătate: bază ' + vat.d301Base.toLocaleString('ro-RO') + ' lei, TVA ' + VAT_RATE + '% prin taxare inversă, fără deducere.' + (late ? ' Termenul a trecut: depune și plătește cât mai repede.' : ''),
+            due, href:href('vat',period), cta:'Vezi D301 calculat', dismiss:'Am depus-o deja',
+        });
+        const staff = employeesBy(period);
+        if (!staff.length) continue;
+        if (!data.rows.some(row => row.kind === 'payroll' && row.period === period)) add({
+            key:'payroll:' + period, manual:false, group:'Salarii',
+            title:'Statul de plată pentru ' + label,
+            detail:staff.length + (staff.length === 1 ? ' angajat' : ' angajați') + ' în ' + label + '. Din stat se calculează și D112.', due, href:href('payroll','new'), cta:'Creează statul',
+        });
+        if (!filed('D112', period)) add({
+            key:'d112:' + period, group:'Declarații', title:'Depune D112 pentru ' + label,
+            detail:'Salariile și contribuțiile din ' + label + '; plata lor are același termen.' + (late ? ' Termenul a trecut.' : ''), due, href:href('guides','d112'), cta:'Ghid D112', dismiss:'Am depus-o deja',
         });
     }
+
+    // A foreign subscription paid every month but missing last month: its invoice was probably not recorded (and it may need D301).
+    const suppliers = new Map(data.rows.filter(row => row.kind === 'suppliers').map(row => [row.id,row]));
+    const foreign = id => { const country = String(suppliers.get(id)?.country || 'RO').toUpperCase(); return country !== 'RO' ? country : ''; };
+    const boughtIn = (id, period) => data.rows.some(row => row.kind === 'purchases' && row.supplier === id && monthOf(row.date) === period);
+    new Set(data.rows.filter(row => row.kind === 'purchases' && row.supplier && foreign(row.supplier)).map(row => row.supplier)).forEach(id => {
+        const earlier = [2,3,4].filter(back => boughtIn(id,shiftMonth(month,-back))).length;
+        if (earlier < 2 || boughtIn(id,previous)) return;
+        add({
+            key:'missing:' + id + ':' + previous, group:'Evidență',
+            title:'Lipsește factura de la ' + suppliers.get(id).title + ' pentru ' + monthLabel(previous) + '?',
+            detail:'Ai înregistrat achiziții de la ei în lunile dinainte, dar nu și în ' + monthLabel(previous) + '. Dacă abonamentul a continuat, adaug-o'
+                + (data.profile.vat ? ': intră în D390 și D301, cu termen pe 25.' : '.'),
+            due:day25, href:href('purchases','new') + '?supplier=' + encodeURIComponent(id), cta:'Adaugă factura', dismiss:'Nu am avut',
+        });
+    });
 
     // Annual D212
     const lastYear = String(Number(year) - 1);
     const hadActivity = data.rows.some(row => ['transactions','invoices'].includes(row.kind) && String(row.date || '').startsWith(lastYear));
-    if (hadActivity && !filed('D212', lastYear) && today <= year + '-12-31') add({
+    if (hadActivity && !filed('D212', lastYear) && today >= year + '-03-01') add({
         key:'d212:' + lastYear, group:'Declarații',
         title:'Declarația unică D212 pentru veniturile din ' + lastYear,
-        detail:'Depunere și plată impozit, CAS și CASS. Plata integrală până la termen poate aduce bonificație.',
+        detail:'Depui declarația pentru venitul din ' + lastYear + ' și plătești impozitul, CAS și CASS. Poți începe de acum: plata integrală până la termen poate aduce bonificație.',
         due:year + '-05-25', href:href('taxes'), cta:'Estimează taxele',
     });
 
@@ -2787,23 +2872,26 @@ function todos() {
         href:href('yearend',lastYear), cta:'Deschide dosarul anului',
     });
 
-    // Monthly backup
-    add({
+    // Monthly backup, in the last days of the month
+    if (today >= month + '-20') add({
         key:'backup:' + month, group:'Siguranță', title:'Backup criptat pentru ' + monthLabel(month),
         detail:'Rulează php src/backup.php export și păstrează copia în afara serverului.', due:monthEnd(month), low:true,
     });
 
     // Calendar / filings deadlines in the next 21 days
-    data.calendar.filter(item => !['Finalizat','Acceptată','Depusă'].includes(item.status) && item.date && daysBetween(today,item.date) <= 21)
+    data.calendar.filter(item => !['Finalizat','Acceptată','Depusă'].includes(item.status) && item.date && daysBetween(today,item.date) <= 21 && item.target_kind !== 'invoices')
         .forEach(item => add({
             key:'cal:' + item.id, manual:false, group:'Termene', title:item.title,
             detail:item.type === 'Obligatoriu' ? 'Termen obligatoriu din calendar.' : 'Termen din calendar.',
             due:item.date, href:href(item.target_kind || 'calendar',item.id), cta:'Deschide',
         }));
 
+    // Tasks of features turned off in Settings.
+    const owner = {'efactura:':'efactura', 'ef-received:':'efactura', 'd390:':'vat', 'd301:':'vat', 'payroll:':'staff', 'd112:':'staff', 'inventory:':'inventory', 'yearend:':'yearend'};
+    const shown = items.filter(item => !Object.entries(owner).some(([prefix,feature]) => item.key.startsWith(prefix) && featureOff(feature)) && !(item.href && pageOff(pageOfHref(item.href))));
     const done = data.todoDone || {};
-    return items.map(item => ({...item, done:Boolean(item.manual && done[item.key])}))
-        .sort((a,b) => (a.low === b.low ? 0 : a.low ? 1 : -1) || String(a.due || '9999').localeCompare(String(b.due || '9999')));
+    return shown.map(item => ({...item, done:Boolean(item.manual && done[item.key])}))
+        .sort((a,b) => String(a.due || '9999').localeCompare(String(b.due || '9999')) || (a.low === b.low ? 0 : a.low ? 1 : -1));
 }
 
 function todoCard() {
@@ -2827,12 +2915,28 @@ function todoCard() {
                 + (item.manual && item.dismiss ? '<button type="button" class="text-button muted-button" data-action="todo" data-key="' + esc(item.key) + '" data-done="1">' + esc(item.dismiss) + '</button>' : '') + '</div>')
             + '</div></li>';
     };
+    // Grouped by when they are due, so what is late or close stands out.
+    const when = item => !item.due ? 'Fără termen' : item.due < data.today ? 'Termen depășit' : daysBetween(data.today,item.due) <= 7 ? 'În următoarele 7 zile' : 'Mai încolo';
+    const sectioned = items => {
+        let last = '', html = '';
+        for (const item of items) {
+            if (when(item) !== last) { html += (html ? '</ul>' : '') + '<h3 class="todo-section">' + esc(last = when(item)) + '</h3><ul class="todo-list">'; }
+            html += row(item);
+        }
+        return html + '</ul>';
+    };
+    // What this month will bring next month, so the declarations are no surprise.
+    const month = monthOf(data.today), next = shiftMonth(month,1), report = vatReport(month);
+    const upcoming = [report.rows.length ? 'D390 pentru ' + monthLabel(month) : '', report.d301Base ? 'D301 pentru ' + monthLabel(month) : '',
+        data.rows.some(row => row.kind === 'employees' && row.date && row.date <= monthEnd(month)) ? 'D112 pentru ' + monthLabel(month) : '']
+        .filter(Boolean).map((label,index,all) => index === all.length - 1 ? label + ', din 1 ' + monthLabel(next).split(' ')[0] + ' (termen 25)' : label);
     return '<section class="card todo-card" id="todo"><header class="todo-head"><div><p class="eyebrow">De făcut</p><h2>'
         + (open.length ? open.length + (open.length === 1 ? ' lucru te așteaptă' : ' lucruri te așteaptă') : 'Ești la zi')
         + '</h2></div><div class="todo-summary">' + (overdue ? '<span class="badge required">' + overdue + ' depășite</span>' : '')
         + '<span class="muted">' + esc(monthLabel(monthOf(data.today))) + '</span></div></header>'
-        + (open.length ? '<ul class="todo-list">' + open.slice(0,6).map(row).join('') + '</ul>'
-            + (open.length > 6 ? '<details class="todo-more"><summary>Arată încă ' + (open.length - 6) + '</summary><ul class="todo-list">' + open.slice(6).map(row).join('') + '</ul></details>' : '') : '<p class="muted">Nicio sarcină recurentă deschisă. Bucură-te de timp pentru clienți noi.</p>')
+        + (open.length ? sectioned(open.slice(0,6))
+            + (open.length > 6 ? '<details class="todo-more"><summary>Arată încă ' + (open.length - 6) + '</summary>' + sectioned(open.slice(6)) + '</details>' : '') : '<p class="muted">Nicio sarcină deschisă. Bucură-te de timp pentru clienți noi.</p>')
+        + (upcoming.length ? '<p class="todo-upcoming"><strong>Urmează:</strong> ' + upcoming.map(esc).join(' · ') + '</p>' : '')
         + (done.length ? '<details class="todo-done"><summary>Făcute în această perioadă (' + done.length + ')</summary><ul class="todo-list">' + done.map(row).join('') + '</ul></details>' : '')
         + '<p role="alert"></p></section>';
 }
@@ -3249,6 +3353,7 @@ function growthPage() {
 }
 
 function growthPreview() {
+    if (featureOff('growth')) return '';
     const g = growthData();
     const insights = growthInsights(g).slice(0,3);
     return '<section class="card"><header class="card-head"><h2>Creștere</h2><a data-nav href="' + href('growth') + '">Toate recomandările →</a></header>'
@@ -3277,11 +3382,62 @@ function scoutOpportunity(item) {
         + '<div class="opportunity-actions"><label class="field compact"><span class="visually-hidden">Stare</span><select data-scout-status="' + esc(item.id) + '">'
         + data.scout.statuses.map(status => '<option' + (status === item.status ? ' selected' : '') + '>' + esc(status) + '</option>').join('') + '</select></label>'
         + (item.contact_email ? '<button type="button" data-scout="write" data-id="' + esc(item.id) + '">✉ Scrie lui ' + esc(item.contact_name || item.contact_email) + '</button>'
-            : '<span class="muted small">Fără e-mail public: aplică direct din anunț.</span>') + '</div></article>';
+            : '<span class="muted small">Fără e-mail public: aplică direct din anunț.</span>') + chatAsk('opportunity',item.id) + '</div></article>';
+}
+
+const scoutFresh = list => (list || []).filter(item => item.status === 'Nou');
+
+function adviceCard(item) {
+    return '<li class="insight' + (item.status === 'Nou' ? ' idea' : '') + '" id="' + esc(item.id) + '"><span class="badge">' + esc(item.area) + '</span> <strong>' + esc(item.title) + '</strong><p>' + esc(item.text) + '</p>'
+        + (item.basis ? '<p class="muted small">Pe baza: ' + esc(item.basis) + '</p>' : '')
+        + (item.step ? '<p><strong>Primul pas:</strong> ' + esc(item.step) + '</p>' : '') + (item.effort ? '<p class="muted small">Efort: ' + esc(item.effort) + '</p>' : '')
+        + '<div class="advice-actions">' + (item.page ? '<a data-nav href="' + href(item.page) + '">Deschide ' + esc(pageTitle(item.page)) + ' →</a>' : '') + chatAsk('advice',item.id)
+        + (item.status === 'Nou' ? '<button type="button" data-scout="advice" data-id="' + esc(item.id) + '" data-status="Făcut">✓ Am făcut</button><button type="button" data-scout="advice" data-id="' + esc(item.id) + '" data-status="Nu mi se potrivește">Nu mi se potrivește</button>'
+            : '<span class="muted small">' + esc(item.status) + '</span><button type="button" class="text-button" data-scout="advice" data-id="' + esc(item.id) + '" data-status="Nou">Adu înapoi</button>') + '</div></li>';
+}
+
+const pageTitle = key => Object.values(groups).flat().find(([page]) => page === key)?.[1] || key;
+
+function adviceSection(s, kind = 'advice') {
+    const growth = kind === 'growth', list = s.advice.filter(item => (item.kind || 'advice') === kind);
+    if (s.settings[growth ? 'do_growth' : 'do_advice'] === '0' && !list.length) return '';
+    const active = scoutFresh(list), handled = list.filter(item => item.status !== 'Nou');
+    return '<section class="card" id="' + kind + '"><header class="card-head"><h2>' + (growth ? 'Creșterea afacerii' : 'Sugestii pentru tine') + '</h2><span class="muted small">'
+        + (growth ? 'Idei pentru următoarele luni, alese după activitatea ta.' : 'Din facturile, orele și cheltuielile tale. Răspunsurile tale le fac mai potrivite data viitoare.') + '</span></header>'
+        + (s.adviceSummary && !growth ? '<p>' + esc(s.adviceSummary) + '</p>' : '')
+        + (active.length ? '<ul class="insight-list">' + active.map(adviceCard).join('') + '</ul>' : '<p class="muted">' + (list.length ? 'Le-ai parcurs pe toate. Altele apar la următoarea rulare.' : 'Apar aici după prima rulare.') + '</p>')
+        + (handled.length ? '<details class="todo-more"><summary>Parcurse (' + handled.length + ')</summary><ul class="insight-list">' + handled.map(adviceCard).join('') + '</ul></details>' : '') + '</section>';
+}
+
+function newsCard(item) {
+    const tone = {mare:'required', medie:'pending'}[item.importance] || '';
+    return '<article class="opportunity' + (item.status === 'Nou' ? ' is-new' : '') + '" id="' + esc(item.id) + '"><header><span class="badge ' + tone + '">Importanță ' + esc(item.importance) + '</span><span class="muted small">'
+        + esc([item.source, shortDate(item.date), item.deadline ? 'termen ' + shortDate(item.deadline) : ''].filter(Boolean).join(' · ')) + '</span></header>'
+        + '<h3><a href="' + esc(item.url) + '" target="_blank" rel="noopener noreferrer">' + esc(item.title) + ' ↗</a></h3>' + (item.summary ? '<p>' + esc(item.summary) + '</p>' : '')
+        + (item.impact ? '<p class="idea-first"><span>Pentru tine:</span> ' + esc(item.impact) + '</p>' : '')
+        + '<div class="opportunity-actions">' + (item.status === 'Nou' ? '<button type="button" data-scout="advice" data-id="' + esc(item.id) + '" data-status="Citit">✓ Am citit</button>' : '') + chatAsk('news',item.id) + '</div></article>';
+}
+
+function newsSection(s) {
+    if (s.settings.do_news === '0' && !s.news.length) return '';
+    const fresh = scoutFresh(s.news), read = s.news.filter(item => item.status !== 'Nou');
+    return '<section class="card" id="news"><header class="card-head"><h2>Noutăți pentru PFA' + (fresh.length ? ' · ' + fresh.length + (fresh.length === 1 ? ' nouă' : ' noi') : '') + '</h2><span class="muted small">Rezumat făcut de AI: citește sursa și confirmă cu contabilul înainte să acționezi.</span></header>'
+        + (fresh.length ? '<div class="opportunity-list">' + fresh.map(newsCard).join('') + '</div>' : '<p class="muted">' + (s.news.length ? 'Nimic necitit.' : 'Apar aici după prima rulare.') + '</p>')
+        + (read.length ? '<details class="todo-more"><summary>Citite (' + read.length + ')</summary><div class="opportunity-list">' + read.map(newsCard).join('') + '</div></details>' : '') + '</section>';
+}
+
+// On the home page: the latest few, only when there is something unread.
+function assistantPreview() {
+    if (featureOff('scout')) return '';
+    const s = data.scout || {};
+    const items = [...scoutFresh(s.news).filter(item => item.importance !== 'mică').slice(0,2).map(item => [item,'Noutate']), ...[scoutFresh(s.advice).find(item => item.kind !== 'growth'), scoutFresh(s.advice).find(item => item.kind === 'growth')].filter(Boolean).map(item => [item,item.area])].slice(0,4);
+    return items.length ? '<section class="card"><header class="card-head"><h2>De la asistentul tău</h2><a data-nav href="' + href('scout') + '">Toate →</a></header><ul class="insight-list">'
+        + items.map(([item,label]) => '<li class="insight idea"><span class="badge">' + esc(label) + '</span> <a data-nav href="' + href('scout') + '#' + esc(item.id) + '"><strong>' + esc(item.title) + '</strong></a><p>' + esc(item.impact || item.text || item.summary) + '</p>'
+            + chatAsk(label === 'Noutate' ? 'news' : 'advice',item.id) + '</li>').join('') + '</ul></section>' : '';
 }
 
 function scoutPage() {
-    const s = data.scout || {settings:{}, providers:{}, opportunities:[], ideas:[], types:[], statuses:[]};
+    const s = data.scout || {settings:{}, providers:{}, opportunities:[], advice:[], news:[], types:[], statuses:[]};
     const o = s.settings;
     const active = s.opportunities.filter(item => item.status !== 'Ignorat');
     const ignored = s.opportunities.length - active.length;
@@ -3297,20 +3453,20 @@ function scoutPage() {
     const usage = s.usage && s.usage.at ? 'Ultima căutare: ' + (s.usage.searches || 0) + ' căutări web, ' + format((s.usage.input || 0) / 1000).replace(/,00$/,'') + 'k tokeni intrare, '
         + format((s.usage.output || 0) / 1000).replace(/,00$/,'') + 'k ieșire · ' + esc(s.usage.model || '') : '';
 
-    return '<header class="page-head"><div><p class="eyebrow">Creștere · asistent AI</p><h1>Oportunități găsite online</h1><p class="muted">Asistentul citește un rezumat al activității tale, caută pe internet proiecte, licitații, joburi, granturi și clienți potriviți '
-        + 'și îți trimite pe e-mail ce merită. Tu decizi ce faci cu ele.</p></div><div class="actions">'
-        + '<button type="button" class="primary" data-scout="run"' + (s.hasKey ? '' : ' disabled') + '>⌕ Caută acum</button><button type="button" data-scout="settings">⚙ Setări</button></div></header>'
-        + '<p class="muted small" data-scout-status-line>' + (s.hasKey ? 'Conectat la ' + esc(provider.label || o.provider) + ' · rulează ' + esc(schedule) + (s.lastRun ? ' · ultima rulare ' + esc(s.lastRun.slice(0,16).replace('T',' ')) : ' · nu a rulat încă') : 'Adaugă o cheie API în setările de mai jos ca să pornești asistentul.')
+    return '<header class="page-head"><div><p class="eyebrow">Creștere · asistent AI</p><h1>Asistentul tău</h1><p class="muted">Se uită la felul în care lucrezi și îți sugerează ce merită schimbat, urmărește noutățile pentru PFA din România și caută pe internet proiecte '
+        + 'și clienți potriviți. Tu decizi ce faci cu ele.</p></div><div class="actions">'
+        + '<button type="button" class="primary" data-scout="run"' + (s.hasKey && !s.running ? '' : ' disabled') + '>⌕ Rulează acum</button>' + (s.hasKey ? '<button type="button" data-chat-panel>💬 Discută</button>' : '') + '<button type="button" data-scout="settings">⚙ Setări</button></div></header>'
+        + '<p class="muted small" data-scout-status-line>' + (s.running ? scoutSearching : s.hasKey ? 'Conectat la ' + esc(provider.label || o.provider) + ' · rulează ' + esc(schedule) + (s.lastRun ? ' · ultima rulare ' + esc(s.lastRun.slice(0,16).replace('T',' ')) : ' · nu a rulat încă') : 'Adaugă o cheie API în setările de mai jos ca să pornești asistentul.')
         + (usage ? '<br>' + usage : '') + '</p><p role="alert"></p>'
-        + (s.error ? '<p class="notice warn">Ultima rulare a eșuat: ' + esc(s.error) + '</p>' : '')
+        + (s.error && !s.running ? '<p class="notice warn" data-scout-error>Ultima rulare a eșuat: ' + esc(s.error) + '</p>' : '')
         + (!s.hasKey ? '<section class="card"><h2>Cum îl pornești</h2><ol class="plan-facts">'
             + '<li>Creează o cheie API: <strong>Claude</strong> în <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> sau <strong>OpenAI</strong> în <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a>. Plata se face direct la furnizor, după utilizare.</li>'
-            + '<li>Descrie-ți activitatea, locația și sursele în setări. Rezumatul din facturi pleacă fără numele, CUI-urile sau adresele clienților.</li>'
+            + '<li>Descrie-ți activitatea, locația și sursele în setări. Din aplicație pleacă doar totaluri (facturat, ore, întârzieri la plată, cheltuieli pe categorii), denumirile și prețurile serviciilor tale și ce scrii în setări. Numele, CUI-urile și adresele clienților și titlurile proiectelor nu sunt trimise.</li>'
             + '<li>Alege cât de des caută și pragul de la care primești e-mail. Căutarea rulează din sarcina programată (cron); o poți porni și manual.</li></ol></section>' : '')
-        + (s.summary || s.ideas.length ? '<section class="card"><h2>Rezumatul ultimei căutări</h2>' + (s.summary ? '<p>' + esc(s.summary) + '</p>' : '')
-            + (s.ideas.length ? '<ul class="insight-list">' + s.ideas.map(idea => '<li class="insight idea"><strong>' + esc(idea.title) + '</strong><p>' + esc(idea.text) + '</p></li>').join('') + '</ul>' : '') + '</section>' : '')
+        + adviceSection(s) + adviceSection(s,'growth') + newsSection(s)
         + '<section class="card"><header class="card-head"><h2>Oportunități' + (fresh ? ' · ' + fresh + (fresh === 1 ? ' nouă' : ' noi') : '') + '</h2><span class="muted small">Verifică fiecare anunț la sursă înainte să aplici.</span></header>'
-        + (active.length ? '<div class="opportunity-list">' + active.map(scoutOpportunity).join('') + '</div>' : '<p class="muted">' + (s.hasKey ? 'Nicio oportunitate încă. Apasă „Caută acum”.' : 'Apar aici după prima căutare.') + '</p>')
+        + (s.summary ? '<p>' + esc(s.summary) + '</p>' : '')
+        + (active.length ? '<div class="opportunity-list">' + active.map(scoutOpportunity).join('') + '</div>' : '<p class="muted">' + (s.hasKey ? 'Nicio oportunitate încă. Apasă „Rulează acum”.' : 'Apar aici după prima căutare.') + '</p>')
         + (ignored ? '<details class="todo-more"><summary>Ignorate (' + ignored + ')</summary><div class="opportunity-list">' + s.opportunities.filter(item => item.status === 'Ignorat').map(scoutOpportunity).join('') + '</div></details>' : '')
         + '</section>'
         + '<section class="card" id="scout-settings"><h2>Setări asistent</h2><form id="scout-form">'
@@ -3319,15 +3475,20 @@ function scoutPage() {
         + '<label class="field"><span>Cheie API' + (s.hasKey ? ' · salvată, lasă gol pentru a o păstra' : '') + '</span><input name="api_key" type="password" autocomplete="off" spellcheck="false" placeholder="' + (o.provider === 'openai' ? 'sk-proj-…' : 'sk-ant-…') + '"></label>'
         + '<label class="field"><span>Model · Opțional</span><input name="model" value="' + esc(o.model) + '" placeholder="Implicit: ' + esc(provider.model || '') + '"><small class="field-help">Lasă gol pentru modelul recomandat.</small></label>'
         + '</div>' + (s.hasKey ? '<button type="button" class="text-button danger-text" data-scout="remove-key">Șterge cheia</button>' : '')
-        + '<p class="form-help">Cheia rămâne pe serverul tău și nu este afișată în pagină. Cost orientativ cu Claude: 10 USD la 1.000 de căutări web, plus tokenii; o rulare cu 8 căutări costă de obicei sub 1 USD.</p></div>'
+        + '<p class="form-help">Cheia rămâne pe serverul tău și nu este afișată în pagină. Cost orientativ cu Claude: 10 USD la 1.000 de căutări web, plus tokenii; o rulare completă (oportunități, sugestii și noutăți) costă orientativ 1–2 USD. Sugestiile și noutățile se actualizează automat cel mult o dată pe zi.</p></div>'
+        + '<div class="profile-section"><h3>De ce se ocupă</h3><div class="fields">'
+        + '<div class="field wide">' + check('do_advice','Sugestii din felul în care lucrez') + check('do_growth','Sfaturi pentru creșterea afacerii') + check('do_news','Noutăți pentru PFA din România') + check('do_opportunities','Oportunități: proiecte, licitații, clienți') + '</div>'
+        + area('news_topics','Subiecte pentru noutăți',3,'Ce te interesează, separat prin virgulă.')
+        + number('news_searches','Căutări web pentru noutăți (maximum)',1,20)
+        + '</div></div>'
         + '<div class="profile-section"><h3>2. Când caută și când îți scrie</h3><div class="fields">'
         + '<label class="field"><span>Frecvență</span><select name="frequency">' + [['off','Oprit'],['instant','Imediat · caută la câteva ore, e-mail pe loc'],['daily','Zilnic'],['weekly','Săptămânal']].map(([v,l]) => option(v,l,o.frequency)).join('') + '</select></label>'
         + number('hour','Ora (pentru zilnic / săptămânal)',0,23)
         + '<label class="field"><span>Ziua (pentru săptămânal)</span><select name="weekday">' + ['Luni','Marți','Miercuri','Joi','Vineri','Sâmbătă','Duminică'].map((day,index) => option(index + 1,day,o.weekday)).join('') + '</select></label>'
         + number('interval','La câte ore (pentru „Imediat”)',1,168)
-        + number('min_score','Trimite e-mail de la scorul',1,10,'Din 10. Primești doar oportunitățile cu potrivire cel puțin atât de bună.')
+        + number('min_score','Trimite e-mail de la scorul',1,10,'Din 10. Doar pentru oportunități. Noutățile importante vin separat, iar sugestiile însoțesc e-mailul sau vin săptămânal.')
         + '</div><p class="form-help">E-mailurile pleacă la ' + esc(data.profile.notification_email || 'adresa pentru notificări din Setări') + '. Sarcina programată (cron) trebuie să ruleze cel puțin o dată pe oră.</p></div>'
-        + '<div class="profile-section"><h3>3. Ce caută</h3><div class="fields">'
+        + '<div class="profile-section"><h3>3. Ce oportunități caută</h3><div class="fields">'
         + area('activity','Ce faci, pe scurt',3,'Domeniu, servicii, tipul de clienți pe care îi vrei, ce nu vrei.', scoutSuggestion() || 'Ex.: dezvoltare web și magazine online pentru firme mici; mentenanță lunară')
         + '<div class="field wide"><button type="button" class="text-button" data-scout="suggest">↺ Completează din facturile mele</button></div>'
         + '<label class="field"><span>Cuvinte-cheie și competențe</span><input name="keywords" value="' + esc(o.keywords) + '" placeholder="Ex.: WordPress, Shopify, React, SEO"></label>'
@@ -3352,7 +3513,30 @@ function scoutPage() {
         + '<div class="actions"><button class="primary">Salvează setările</button></div><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>';
 }
 
+// The search runs on the server; the page asks for news until it ends, also after leaving and coming back.
+const scoutSearching = 'Caută pe internet… durează de obicei câteva minute. Poți folosi aplicația între timp.';
+let scoutTimer = 0;
+function watchScout() {
+    clearTimeout(scoutTimer);
+    scoutTimer = setTimeout(async () => {
+        try { scoutFinished((await api('scout-state')).scout); }
+        catch { watchScout(); }    // no connection for a moment: keep asking
+    },5000);
+}
+function scoutFinished(scout) {
+    data.scout = scout;
+    if (scout.running) return watchScout();
+    if (route().page === 'scout') render();
+    if (scout.error) toast('Căutarea nu a reușit: ' + scout.error,'error');
+    else {
+        const added = scout.added || {}, parts = [[added.opportunities,'oportunitate nouă','oportunități noi'],[added.advice,'sfat','sfaturi'],[added.news,'noutate','noutăți']]
+            .filter(([count]) => count).map(([count,one,many]) => count + ' ' + (count === 1 ? one : many));
+        toast(parts.length ? parts.join(', ') : 'Nimic nou de data aceasta');
+    }
+}
+
 function bindScoutPage() {
+    if (data.scout?.running) watchScout();
     const form = q('#scout-form');
     if (!form) return;
     const refreshScout = scout => { data.scout = scout; render(); };
@@ -3389,16 +3573,22 @@ function bindScoutPage() {
         } else if (action === 'run') {
             trigger.disabled = true;
             const line = q('[data-scout-status-line]');
-            line.textContent = 'Caută pe internet… durează de obicei 1–3 minute. Poți lăsa pagina deschisă.';
+            line.textContent = scoutSearching;
+            q('[data-scout-error]')?.remove();
             try {
-                const result = await api('scout-run',{});
-                refreshScout(result.scout);
-                toast(result.result.added ? result.result.added + (result.result.added === 1 ? ' oportunitate nouă' : ' oportunități noi') : 'Nicio oportunitate nouă de data aceasta');
+                scoutFinished((await api('scout-run',{})).scout);
             } catch (failure) {
+                // The connection may have been cut while the search goes on.
+                const scout = await api('scout-state').then(result => result.scout,() => null);
+                if (scout?.running) return scoutFinished(scout);
                 trigger.disabled = false;
                 line.textContent = '';
                 error(failure.message);
             }
+        } else if (action === 'advice') {
+            trigger.disabled = true;
+            try { refreshScout((await api('scout-advice',{id:trigger.dataset.id, status:trigger.dataset.status})).scout); }
+            catch (failure) { trigger.disabled = false; error(failure.message); }
         } else if (action === 'write') {
             const item = data.scout.opportunities.find(entry => entry.id === trigger.dataset.id);
             if (!item) return;
@@ -3421,6 +3611,322 @@ function bindScoutPage() {
         }
     });
 }
+
+// ---------- Chat with the assistant: from any page, or about one of its suggestions, news or opportunities ----------
+// The panel lives outside #app, so it stays open while moving between pages. The answers come from the server, which asks the AI.
+const CHAT_SECTIONS = [['products','Catalog'],['clients','Clienți'],['suppliers','Furnizori'],['purchases','Achiziții'],['transactions','Încasări și plăți'],['assets','Mijloace fixe'],['vehicles','Vehicule'],['trips','Foaie de parcurs']];
+const CHAT_STARTERS = {
+    general:[['Cum îmi pot crește venitul în anul care vine?'],['Ce am de plătit la stat și până când?'],['Curăță-mi catalogul: denumiri unitare, diacritice și traducerile în engleză.',['products']]],
+    advice:[['De ce crezi că mi se potrivește?'],['Cum fac primul pas, concret?'],['Ce riscuri are?']],
+    news:[['Ce am de făcut concret?'],['Cum mă afectează pe mine?'],['Până când trebuie să fac ceva?']],
+    opportunity:[['Merită să aplic?'],['Scrie-mi un mesaj de prezentare mai bun.'],['Cât să cer pentru un proiect ca ăsta?']],
+};
+const chatState = {list:null, current:null, timer:0, failed:''};
+const chatSection = kind => CHAT_SECTIONS.find(([key]) => key === kind)?.[1] || kind;
+const chatTime = stamp => stamp ? shortDate(stamp.slice(0,10)) + ' ' + stamp.slice(11,16) : '';
+
+// A button for the cards the assistant made: opens the conversation about that item.
+const chatAsk = (kind, id) => data.scout?.hasKey && !featureOff('scout') ? '<button type="button" class="text-button" data-chat-topic="' + kind + '" data-id="' + esc(id) + '">💬 Întreabă</button>' : '';
+
+function chatTopicItem(kind, id) {
+    const s = data.scout || {};
+    const item = (kind === 'opportunity' ? s.opportunities : s[kind])?.find(entry => entry.id === id);
+    return item ? {kind, id, title:item.title, label:kind === 'news' ? 'Noutate' : kind === 'opportunity' ? 'Oportunitate' : item.kind === 'growth' ? 'Creștere' : 'Sugestie'} : null;
+}
+
+// Answers are plain text with a little Markdown: paragraphs, lists, bold, links. Escaped first, so nothing from the answer runs as HTML.
+function chatMarkdown(text) {
+    const inline = line => line
+        .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(all,label,url) => {
+            const raw = url.replace(/&amp;/g,'&');
+            if (/^app:[a-z]+$/.test(raw) && (data.modules[raw.slice(4)] || pageTitle(raw.slice(4)) !== raw.slice(4))) return '<a data-chat-nav href="' + href(raw.slice(4)) + '">' + label + '</a>';
+            return /^https?:\/\//i.test(raw) ? '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + ' ↗</a>' : label;
+        })
+        .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+        .replace(/`([^`]+)`/g,'<code>$1</code>')
+        .replace(/(^|[\s(])_([^_]+)_(?=$|[\s).,;:])/g,'$1<em>$2</em>');
+    const kinds = [[/^\s*[-*•]\s+/,'ul'],[/^\s*\d+[.)]\s+/,'ol']];
+    let html = '', list = '', paragraph = [];
+    const flush = () => {
+        if (paragraph.length) html += '<p>' + paragraph.map(inline).join('<br>') + '</p>';
+        if (list) html += '</' + list + '>';
+        paragraph = [];
+        list = '';
+    };
+    for (const line of esc(text).split('\n')) {
+        const [pattern, tag] = kinds.find(([pattern]) => pattern.test(line)) || [];
+        if (!line.trim()) flush();
+        else if (tag) {
+            if (paragraph.length || list !== tag) { flush(); html += '<' + tag + '>'; list = tag; }
+            html += '<li>' + inline(line.replace(pattern,'')) + '</li>';
+        } else {
+            if (list) flush();
+            paragraph.push(line.replace(/^#{1,6}\s+/,''));
+        }
+    }
+    flush();
+    return html;
+}
+
+// Changes to the data proposed in one answer: before → after, applied only with the owner's click.
+function chatChanges(message, at) {
+    const open = message.changes.filter(change => change.status === 'proposed');
+    const label = (kind, key) => { const value = data.modules[kind]?.[2]?.[key]; return Array.isArray(value) ? value[0] : value || key; };
+    const value = text => text === '' ? '<span class="muted">gol</span>' : esc(text);
+    return '<div class="chat-changes"><header><strong>Modificări propuse · ' + message.changes.length + '</strong>'
+        + (open.length > 1 ? '<span><button type="button" class="small-button" data-chat="decide" data-decision="apply" data-at="' + at + '" data-n="all">✓ Aplică toate (' + open.length + ')</button>'
+            + '<button type="button" class="text-button small-button" data-chat="decide" data-decision="reject" data-at="' + at + '" data-n="all">Respinge toate</button></span>' : '') + '</header><ul>'
+        + message.changes.map(change => '<li class="chat-change is-' + change.status + '"><p><span class="badge">' + esc(chatSection(change.kind)) + '</span> <strong>' + (change.action === 'create' ? 'Nou: ' : '')
+            + (change.status === 'applied' && change.id ? '<a data-chat-nav href="' + href(change.kind,change.id) + '">' + esc(change.title || '(fără denumire)') + '</a>' : esc(change.title || '(fără denumire)')) + '</strong></p>'
+            + '<dl>' + Object.entries(change.fields).map(([key,after]) => '<div><dt>' + esc(label(change.kind,key)) + '</dt><dd>'
+                + (change.action === 'update' ? '<del>' + value(change.before[key] ?? '') + '</del> → ' : '') + '<ins>' + value(after) + '</ins></dd></div>').join('') + '</dl>'
+            + (change.reason ? '<p class="muted small">' + esc(change.reason) + '</p>' : '')
+            + (change.error ? '<p class="chat-change-error small">' + (change.status === 'failed' ? 'Nu poate fi aplicată: ' : '') + esc(change.error) + '</p>' : '')
+            + '<div class="chat-change-actions">' + (change.status === 'proposed'
+                ? '<button type="button" class="small-button" data-chat="decide" data-decision="apply" data-at="' + at + '" data-n="' + change.n + '">✓ Aplică</button><button type="button" class="text-button small-button" data-chat="decide" data-decision="reject" data-at="' + at + '" data-n="' + change.n + '">Respinge</button>'
+                : '<span class="muted small">' + ({applied:'✓ Aplicată', rejected:'Respinsă', failed:'Neaplicabilă'}[change.status] || '') + '</span>') + '</div></li>').join('')
+        + '</ul></div>';
+}
+
+function chatDraw() {
+    const panel = chatPanel();
+    if (panel.hidden) return;
+    const s = data.scout || {}, c = chatState.current;
+    const typed = q('#chat-input',panel)?.value || '';
+    const head = '<header class="chat-head">' + (c ? '<button type="button" class="text-button" data-chat="home" aria-label="Toate conversațiile">←</button>' : '<span class="chat-mark" aria-hidden="true">✧</span>')
+        + '<h2 id="chat-title">' + esc(c ? c.title || 'Conversație nouă' : 'Asistentul tău') + '</h2><button type="button" class="text-button" data-chat="close" aria-label="Închide asistentul">✕</button></header>';
+    if (!s.hasKey) {
+        panel.innerHTML = head + '<div class="chat-body"><p>Ca să vorbești cu asistentul, adaugă o cheie API pentru Claude sau OpenAI.</p><p><a data-chat-nav href="' + href('scout') + '#scout-settings">Deschide setările asistentului →</a></p></div>';
+        return;
+    }
+    const starters = list => '<div class="chat-starters">' + list.map(([text,access]) => '<button type="button" class="chip" data-chat-starter="' + esc(text) + '"' + (access ? ' data-access="' + access.join(' ') + '"' : '') + '>' + esc(text) + '</button>').join('') + '</div>';
+    const access = c?.access || [];
+    const composer = '<form class="chat-form">'
+        + '<details class="chat-access"' + (access.length ? ' open' : '') + '><summary>Date din aplicație' + (access.length ? ' · ' + access.map(chatSection).join(', ') : '') + '</summary>'
+        + '<p class="field-help">Bifează ce poate citi asistentul în această conversație, ca să răspundă sau să propună modificări. Se trimit înregistrările complete (cu nume și CUI-uri) la '
+        + esc(s.providers?.[s.settings?.provider]?.label || 'furnizorul AI') + '. Nicio modificare nu se face fără ca tu să o aprobi.</p><div class="chat-access-list">'
+        + CHAT_SECTIONS.filter(([key]) => !pageOff(key)).map(([key,label]) => '<label class="check"><input type="checkbox" name="access" value="' + key + '"' + (access.includes(key) ? ' checked' : '') + '> ' + esc(label) + '</label>').join('') + '</div></details>'
+        + '<div class="chat-compose"><label class="visually-hidden" for="chat-input">Mesaj pentru asistent</label><textarea id="chat-input" name="message" rows="2" maxlength="4000" placeholder="Scrie-i asistentului… (Enter trimite, Shift+Enter rând nou)"></textarea>'
+        + '<button class="primary"' + (c?.pending ? ' disabled' : '') + '>Trimite</button></div><p role="alert" class="chat-alert">' + esc(chatState.failed) + '</p></form>';
+    let body;
+    if (!c) {
+        const list = chatState.list;
+        body = '<div class="chat-body"><p class="muted">Întreabă-l orice despre afacerea ta: prețuri, taxe, clienți, organizare. Îți cunoaște cifrele (totaluri, fără numele clienților) și ce ți-a sugerat deja.</p>'
+            + starters(CHAT_STARTERS.general)
+            + '<h3>Conversații</h3>' + (list === null ? '<p class="muted small">Se încarcă…</p>' : list.length ? '<ul class="chat-list">' + list.map(item => '<li><button type="button" data-chat-open="' + esc(item.id) + '"><strong>' + esc(item.title) + '</strong><span class="muted small">'
+                + esc([item.topic?.label, chatTime(item.updated), item.pending ? 'răspunde…' : ''].filter(Boolean).join(' · ')) + '</span></button><button type="button" class="text-button" data-chat-delete="' + esc(item.id) + '" aria-label="Șterge conversația ' + esc(item.title) + '">✕</button></li>').join('') + '</ul>'
+                : '<p class="muted small">Nicio conversație încă. Poți începe și de la o sugestie a asistentului, cu „💬 Întreabă”.</p>') + '</div>';
+    } else {
+        const topic = c.topic ? '<p class="chat-topic"><span class="badge">' + esc(c.topic.label) + '</span> <a data-chat-nav href="' + href('scout') + '#' + esc(c.topic.id) + '">' + esc(c.topic.title) + '</a></p>' : '';
+        body = '<div class="chat-body" aria-live="polite">' + topic
+            + c.messages.map((message,at) => '<div class="chat-message ' + message.role + '">' + (message.role === 'user' ? '<p>' + esc(message.text).replace(/\n/g,'<br>') + '</p>' : chatMarkdown(message.text))
+                + (message.changes?.length ? chatChanges(message,at) : '') + '</div>').join('')
+            + (c.pending ? '<div class="chat-message assistant pending"><p><span class="chat-dots" aria-hidden="true"><i></i><i></i><i></i></span> Se gândește… dacă verifică pe internet, durează până la un minut. Poți folosi aplicația între timp.</p></div>' : '')
+            + (c.error && !c.pending ? '<div class="notice warn"><p>' + esc(c.error) + '</p>' + (c.messages.at(-1)?.role === 'user' ? '<button type="button" class="small-button" data-chat="retry">↻ Încearcă din nou</button>' : '') + '</div>' : '')
+            + (!c.messages.length ? starters(CHAT_STARTERS[c.topic?.kind] || CHAT_STARTERS.general) : '') + '</div>';
+    }
+    panel.innerHTML = head + body + composer;
+    q('#chat-input',panel).value = typed;
+    const scroller = q('.chat-body',panel);
+    if (c) scroller.scrollTop = scroller.scrollHeight;
+}
+
+function chatPanel() {
+    let panel = q('#chat-panel');
+    if (panel) return panel;
+    panel = document.createElement('section');
+    panel.id = 'chat-panel';
+    panel.className = 'chat-panel';
+    panel.hidden = true;
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-labelledby','chat-title');
+    document.body.append(panel);
+    panel.addEventListener('click',chatClick);
+    panel.addEventListener('change',event => {
+        if (event.target.name !== 'access') return;
+        const access = Array.from(panel.querySelectorAll('[name=access]:checked')).map(input => input.value);
+        chatState.current = {...(chatState.current || chatDraft()), access};
+        const summary = q('.chat-access summary',panel);
+        summary.textContent = 'Date din aplicație' + (access.length ? ' · ' + access.map(chatSection).join(', ') : '');
+    });
+    panel.addEventListener('submit',event => {
+        event.preventDefault();
+        const input = q('#chat-input',panel), text = input.value.trim();
+        if (!text || chatState.current?.pending) return;
+        input.value = '';
+        chatSend(text);
+    });
+    panel.addEventListener('keydown',event => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.target.id === 'chat-input') { event.preventDefault(); q('.chat-form',panel).requestSubmit(); }
+        if (event.key === 'Escape' && !q('dialog[open]')) { event.preventDefault(); chatClose(); }
+    });
+    return panel;
+}
+
+function chatMount() {
+    q('.chat-launcher')?.toggleAttribute('hidden',featureOff('scout'));
+    if (featureOff('scout')) { if (q('#chat-panel') && !q('#chat-panel').hidden) chatClose(); return; }
+    if (q('.chat-launcher')) return;
+    const launcher = document.createElement('button');
+    launcher.type = 'button';
+    launcher.className = 'chat-launcher';
+    launcher.setAttribute('aria-controls','chat-panel');
+    launcher.setAttribute('aria-expanded','false');
+    launcher.innerHTML = '<span aria-hidden="true">✧</span> Întreabă asistentul';
+    launcher.onclick = () => chatPanel().hidden ? chatOpen() : chatClose();
+    document.body.append(launcher);
+}
+
+const chatDraft = (topic = null) => ({id:'', title:topic?.title || '', topic, messages:[], access:[], pending:false, error:''});
+
+async function chatOpen(id) {
+    const panel = chatPanel(), launcher = q('.chat-launcher');
+    panel.hidden = false;
+    document.body.classList.add('chat-open');
+    launcher?.setAttribute('aria-expanded','true');
+    launcher?.classList.remove('has-news');
+    chatState.failed = '';
+    if (id) {
+        chatState.current = {...chatDraft(), id, title:chatState.list?.find(item => item.id === id)?.title || ''};
+        chatDraw();
+        try { chatUpdate((await api('chat-get',undefined,{id})).chat); }
+        catch (failure) { chatState.current = null; chatState.failed = failure.message; chatDraw(); }
+    } else chatDraw();
+    q('#chat-input',panel)?.focus();
+    if (!chatState.current) chatRefreshList();
+}
+
+function chatClose() {
+    const panel = chatPanel();
+    panel.hidden = true;
+    document.body.classList.remove('chat-open');
+    const launcher = q('.chat-launcher');
+    launcher?.setAttribute('aria-expanded','false');
+    launcher?.focus();
+}
+
+async function chatRefreshList() {
+    try { chatState.list = (await api('chat-list')).chats; }
+    catch (failure) { chatState.list ??= []; chatState.failed = failure.message; }
+    if (!chatState.current) chatDraw();
+}
+
+// From a card: the conversation already started about it, or a new one.
+async function chatOpenTopic(kind, id) {
+    if (!chatState.list) await chatRefreshList();
+    const existing = chatState.list?.find(item => item.topic?.kind === kind && item.topic?.id === id);
+    if (existing) return chatOpen(existing.id);
+    const topic = chatTopicItem(kind,id);
+    if (!topic) return toast('Elementul nu mai există. Reîncarcă pagina.','error');
+    chatState.current = chatDraft(topic);
+    chatOpen();
+}
+
+function chatUpdate(chat) {
+    const entry = {id:chat.id, title:chat.title, updated:chat.updated, pending:chat.pending, topic:chat.topic ? {kind:chat.topic.kind, id:chat.topic.id, label:chat.topic.label} : null};
+    chatState.list = [entry, ...(chatState.list || []).filter(item => item.id !== chat.id)];
+    const current = chatState.current;
+    if (current && (current.id === chat.id || (!current.id && current.pending))) chatState.current = chat;
+    chatDraw();
+    if (chat.pending) chatWatch(chat.id);
+    else if (chatPanel().hidden) { q('.chat-launcher')?.classList.add('has-news'); toast('Asistentul ți-a răspuns'); }
+}
+
+// The answer is written on the server; the page asks for it until it is there, also with the panel closed.
+function chatWatch(id) {
+    clearTimeout(chatState.timer);
+    chatState.timer = setTimeout(async () => {
+        try { chatUpdate((await api('chat-get',undefined,{id})).chat); }
+        catch { chatWatch(id); }
+    },2500);
+}
+
+async function chatSend(text, retry = false) {
+    const before = chatState.current || chatDraft();
+    const messages = retry ? before.messages : [...before.messages.filter((message,index,all) => !(index === all.length - 1 && message.role === 'user')), {role:'user', text, at:''}];
+    chatState.current = {...before, title:before.title || text.slice(0,80), messages, pending:true, error:''};
+    chatState.failed = '';
+    chatDraw();
+    try {
+        chatUpdate((await api('chat-send',{id:before.id, message:text, retry, access:before.access || [], ...(before.id || !before.topic ? {} : {topic:{kind:before.topic.kind, id:before.topic.id}})})).chat);
+    } catch (failure) {
+        chatState.current = before.id || before.topic || before.messages.length ? before : null;
+        chatState.failed = failure.message;
+        chatDraw();
+        const input = q('#chat-input');
+        if (input && !retry) input.value = text;
+    }
+}
+
+async function chatDecide(trigger) {
+    const c = chatState.current, at = Number(trigger.dataset.at), apply = trigger.dataset.decision === 'apply';
+    const changes = c?.messages[at]?.changes || [];
+    const numbers = trigger.dataset.n === 'all' ? changes.filter(change => change.status === 'proposed').map(change => change.n) : [Number(trigger.dataset.n)];
+    if (trigger.dataset.n === 'all' && apply && !await confirmAction('Aplici ' + numbers.length + ' modificări?','Se salvează în aplicație ca și cum le-ai fi făcut tu din formulare. Le poți corecta apoi de mână.','Aplică toate')) return;
+    chatPanel().querySelectorAll('[data-chat=decide]').forEach(button => { button.disabled = true; });
+    try {
+        const result = await api('chat-apply',{id:c.id, at, changes:numbers, decision:apply ? 'apply' : 'reject'});
+        for (const record of result.records) {
+            const index = data.rows.findIndex(row => row.id === record.id);
+            if (index >= 0) data.rows[index] = record; else data.rows.push(record);
+        }
+        chatUpdate(result.chat);
+        const failed = result.chat.messages[at].changes.filter(change => numbers.includes(change.n) && change.status === 'proposed').length;
+        if (apply) toast(result.records.length ? (result.records.length === 1 ? 'O modificare aplicată' : result.records.length + ' modificări aplicate') + (failed ? ', ' + failed + ' nu au putut fi aplicate' : '') : 'Modificarea nu a putut fi aplicată',
+            failed ? 'error' : 'success');
+        if (result.records.length && !route().id) render();    // lists show the new values; an open form is left as it is
+    } catch (failure) {
+        chatState.failed = failure.message;
+        chatDraw();
+    }
+}
+
+async function chatClick(event) {
+    const link = event.target.closest('a[data-chat-nav]');
+    if (link) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+        event.preventDefault();
+        if (flushInvoice && await flushInvoice() === false) return;
+        history.pushState(null,'',link.href);
+        render();
+        if (window.matchMedia?.('(max-width: 760px)').matches) chatClose();
+        const target = location.hash && document.getElementById(location.hash.slice(1));
+        if (target) { target.scrollIntoView({block:'center'}); target.classList.add('highlight'); } else window.scrollTo(0,0);
+        return;
+    }
+    const starter = event.target.closest('[data-chat-starter]');
+    if (starter) {
+        if (starter.dataset.access) chatState.current = {...(chatState.current || chatDraft()), access:[...new Set([...(chatState.current?.access || []), ...starter.dataset.access.split(' ')])]};
+        return chatSend(starter.dataset.chatStarter);
+    }
+    const open = event.target.closest('[data-chat-open]');
+    if (open) return chatOpen(open.dataset.chatOpen);
+    const remove = event.target.closest('[data-chat-delete]');
+    if (remove) {
+        const item = chatState.list.find(entry => entry.id === remove.dataset.chatDelete);
+        if (!item || !await confirmAction('Ștergi conversația?','„' + item.title + '” se șterge definitiv. Modificările deja aplicate rămân.','Șterge')) return;
+        try { chatState.list = (await api('chat-delete',{id:item.id})).chats; chatDraw(); }
+        catch (failure) { chatState.failed = failure.message; chatDraw(); }
+        return;
+    }
+    const action = event.target.closest('[data-chat]')?.dataset.chat;
+    if (action === 'close') chatClose();
+    if (action === 'home') { chatState.current = null; chatState.failed = ''; chatDraw(); chatRefreshList(); }
+    if (action === 'retry') chatSend('',true);
+    if (action === 'decide') chatDecide(event.target.closest('[data-chat]'));
+}
+
+app.addEventListener('click',event => {
+    const trigger = event.target.closest('[data-chat-topic]');
+    if (trigger) chatOpenTopic(trigger.dataset.chatTopic,trigger.dataset.id);
+    if (event.target.closest('[data-chat-panel]')) { chatState.current = null; chatOpen(); }
+    const helper = event.target.closest('[data-chat-with]');
+    if (helper) {
+        // A new conversation with these sections opened and a message to complete (not sent).
+        chatState.current = {...chatDraft(), access:helper.dataset.chatWith.split(' ')};
+        chatOpen().then(() => { const input = q('#chat-input'); if (input) { input.value = helper.dataset.chatDraft || ''; input.focus(); input.setSelectionRange(input.value.indexOf('…'),input.value.indexOf('…') + 1); } });
+    }
+});
 
 // ---------- Time tracking: projects, timer, entries and the live report shared with a client ----------
 const timeProjects = () => data.rows.filter(row => row.kind === 'projects').sort((a,b) => a.title.localeCompare(b.title,'ro'));
@@ -3454,6 +3960,7 @@ function timeValue(entries) {
 
 // Shown in the top bar on every page while the timer runs.
 function timerChip() {
+    if (featureOff('time')) return '';
     const entry = runningEntry();
     return entry ? '<a class="timer-chip" data-nav href="' + href('time') + '" title="' + esc(projectOf(entry).title) + '"><i class="live-dot"></i><span data-elapsed="' + entry.started + '">' + stopwatch(elapsedSeconds(entry.started)) + '</span></a>' : '';
 }
@@ -3689,6 +4196,233 @@ app.addEventListener('click',async event => {
 if (typeof setInterval === 'function') setInterval(() => {
     if (data) document.querySelectorAll('[data-elapsed]').forEach(item => { item.textContent = stopwatch(elapsedSeconds(item.dataset.elapsed)); });
 },1000);
+
+// ---------- Business card: the PFA's details for when someone asks for the CUI or the IBAN. One tap copies a row. ----------
+function cardFields() {
+    const p = data.profile;
+    const ibans = [...new Set([p.iban, ...String(p.bank_accounts || '').split(/\r?\n/)].map(value => String(value || '').replace(/\s+/g,'').toUpperCase()).filter(Boolean))];
+    const address = [p.address, p.city, p.county === 'B' ? 'București' : p.county ? 'jud. ' + p.county : ''].filter(Boolean).join(', ');
+    return [
+        ['CUI', p.taxid], ['Cod TVA', p.vat_payer === 'Da' && p.taxid ? 'RO' + p.taxid : p.vat], ['Nr. Reg. Com.', p.registration], ['Sediu', address],
+        ...ibans.map((iban,index) => [ibans.length > 1 ? 'IBAN ' + (index + 1) : 'IBAN', iban]),
+        ['Telefon', p.phone], ['E-mail', p.email], ['Site', p.website],
+    ].filter(([,value]) => value).map(([label,value]) => ({label, value:String(value)}));
+}
+const cardText = () => [data.profile.name, ...cardFields().map(field => field.label + ': ' + field.value)].join('\n');
+function cardVcard() {
+    const p = data.profile, clean = value => String(value || '').replace(/\\/g,'\\\\').replace(/\n/g,'\\n').replace(/([,;])/g,'\\$1');
+    const notes = cardFields().filter(field => !['Sediu','Telefon','E-mail','Site'].includes(field.label)).map(field => field.label + ': ' + field.value).join('\n');
+    return ['BEGIN:VCARD','VERSION:3.0','FN:' + clean(p.name),'ORG:' + clean(p.name), p.phone ? 'TEL;TYPE=WORK:' + clean(p.phone) : '', p.email ? 'EMAIL;TYPE=WORK:' + clean(p.email) : '',
+        p.website ? 'URL:' + clean(p.website) : '', p.address || p.city ? 'ADR;TYPE=WORK:;;' + clean(p.address) + ';' + clean(p.city) + ';' + clean(p.county) + ';;România' : '', notes ? 'NOTE:' + clean(notes) : '', 'END:VCARD']
+        .filter(Boolean).join('\r\n');
+}
+
+function businessCard() {
+    const p = data.profile, fields = cardFields();
+    const shown = field => field.label.startsWith('IBAN') ? field.value.replace(/(.{4})/g,'$1 ').trim() : field.value;
+    return '<header class="page-head"><div><p class="eyebrow">Carte de vizită</p><h1>Datele firmei</h1><p class="muted">Atinge un rând ca să-l copiezi, de exemplu când îți cere cineva CUI-ul sau contul.</p></div></header>'
+        + '<section class="business-card" aria-label="Carte de vizită"><p class="business-name">' + esc(p.name) + '</p>'
+        + (fields.length ? '<dl>' + fields.map((field,index) => '<div><dt>' + esc(field.label) + '</dt><dd><button type="button" class="card-copy" data-card-copy="' + index + '" aria-label="Copiază ' + esc(field.label) + ': ' + esc(field.value) + '">'
+            + '<span>' + esc(shown(field)) + '</span><small aria-hidden="true">⧉</small></button></dd></div>').join('') + '</dl>'
+            : '<p>Completează CUI-ul, sediul și IBAN-ul în <a data-nav href="' + href('settings') + '">Setări</a>.</p>') + '</section>'
+        + '<div class="actions card-actions">' + (fields.length ? '<button type="button" class="primary" data-card="all">⧉ Copiază toate datele</button>'
+            + (navigator.share ? '<button type="button" data-card="share">↗ Trimite</button>' : '')
+            + '<a class="secondary" download="' + esc(String(p.name || 'firma').replace(/[^\p{L}\p{N}]+/gu,'-')) + '.vcf" href="data:text/vcard;charset=utf-8,' + encodeURIComponent(cardVcard()) + '">⬇ Salvează în contacte</a>' : '')
+        + '<a class="secondary" data-nav href="' + href('settings') + '">✎ Modifică datele</a></div>'
+        + '<p class="muted small">Ajungi aici de oriunde cu butonul 🪪 din bara de sus. Pe telefon, deschide pagina în browser și alege „Adaugă pe ecranul principal”: o ai la o atingere, ca o aplicație.</p>';
+}
+
+async function cardCopy(text, label) {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+        const area = document.createElement('textarea');
+        area.value = text;
+        document.body.append(area);
+        area.select();
+        const copied = document.execCommand('copy');
+        area.remove();
+        if (!copied) return toast('Nu am putut copia. Ține apăsat pe text și copiază-l manual.','error');
+    }
+    toast(label + ' copiat');
+}
+
+app.addEventListener('click',async event => {
+    const row = event.target.closest('[data-card-copy]');
+    if (row) { const field = cardFields()[Number(row.dataset.cardCopy)]; if (field) cardCopy(field.value,field.label); return; }
+    const action = event.target.closest('[data-card]')?.dataset.card;
+    if (action === 'all') cardCopy(cardText(),'Datele firmei');
+    if (action === 'share') { try { await navigator.share({title:data.profile.name, text:cardText()}); } catch {} }
+});
+
+// ---------- Trip log (foaie de parcurs): one tap for a usual drive, and the month filled in from the days worked for clients ----------
+const tripRows = () => data.rows.filter(row => row.kind === 'trips').sort((a,b) => String(b.date).localeCompare(String(a.date)));
+const tripVehicles = () => data.rows.filter(row => row.kind === 'vehicles');
+const tripClient = id => data.rows.find(row => row.kind === 'clients' && row.id === id)?.title || '';
+const tripNorm = vehicleId => { const value = data.rows.find(row => row.kind === 'vehicles' && row.id === vehicleId)?.consumption; return value ? String(value).replace('.',',') + ' l/100 km' : ''; };
+const tripKey = trip => [String(trip.route || '').trim().toLowerCase(), String(trip.title || '').trim().toLowerCase(), trip.client || ''].join('|');
+
+// The usual drives, learned from the ones already recorded: most frequent first.
+function tripRoutes() {
+    const routes = new Map();
+    for (const trip of tripRows()) {
+        if (!trip.route) continue;
+        const entry = routes.get(tripKey(trip)) || {route:trip.route, title:trip.title, client:trip.client || '', quantity:trip.quantity, vehicle:trip.vehicle, count:0, last:trip.date};
+        entry.count++;
+        routes.set(tripKey(trip),entry);
+    }
+    return [...routes.values()].sort((a,b) => b.count - a.count || String(b.last).localeCompare(String(a.last))).slice(0,8);
+}
+
+// Drives the month probably had, from what the app already knows. Nothing is saved until the owner picks them.
+function tripProposals(month, vehicle) {
+    const trips = tripRows();
+    const known = new Set(trips.map(trip => trip.date + '|' + String(trip.route || '').trim().toLowerCase()));
+    const byClient = new Map();
+    [...trips].reverse().forEach(trip => { if (trip.client && trip.route) byClient.set(trip.client,trip); });
+    const proposals = new Map(), missing = new Map();
+    const propose = (date, trip, source) => {
+        const key = date + '|' + String(trip.route).trim().toLowerCase();
+        if (date > data.today || known.has(key) || proposals.has(key)) return;
+        proposals.set(key,{date, route:trip.route, quantity:String(trip.quantity || ''), title:trip.title, client:trip.client || '', vehicle:vehicle || trip.vehicle, source});
+    };
+    // Days with hours for a client the owner has driven to before.
+    const projects = new Map(data.rows.filter(row => row.kind === 'projects').map(row => [row.id,row]));
+    data.rows.filter(row => row.kind === 'time' && !row.running && monthOf(row.date) === month).forEach(entry => {
+        const client = projects.get(entry.project)?.client;
+        if (!client) return;
+        const trip = byClient.get(client);
+        if (trip) propose(entry.date,trip,'Ai lucrat pentru ' + tripClient(client));
+        else missing.set(client,tripClient(client));
+    });
+    // Drives repeated on the same weekday last month (at least twice): proposed on the same weekdays.
+    const previous = shiftMonth(month,-1), weekday = date => new Date(date + 'T00:00:00Z').getUTCDay();
+    const repeated = new Map();
+    trips.filter(trip => monthOf(trip.date) === previous && trip.route).forEach(trip => {
+        const key = weekday(trip.date) + '#' + tripKey(trip);
+        repeated.set(key,{trip, day:weekday(trip.date), count:(repeated.get(key)?.count || 0) + 1});
+    });
+    const days = ['duminică','luni','marți','miercuri','joi','vineri','sâmbătă'];
+    for (const {trip, day, count} of repeated.values()) {
+        if (count < 2) continue;
+        for (let date = month + '-01'; monthOf(date) === month; date = addInvoiceDays(date,1)) {
+            if (weekday(date) === day) propose(date,trip,'Drum făcut în fiecare ' + days[day] + ' în ' + monthLabel(previous).split(' ')[0]);
+        }
+    }
+    return {proposals:[...proposals.values()].sort((a,b) => a.date.localeCompare(b.date)), missing:[...missing].map(([id,title]) => ({id, title}))};
+}
+
+let tripMonth = '';
+function tripsPage() {
+    const vehicles = tripVehicles(), trips = tripRows();
+    const month = tripMonth || (Number(data.today.slice(8,10)) <= 10 ? shiftMonth(monthOf(data.today),-1) : monthOf(data.today));
+    tripMonth = month;
+    const lastVehicle = trips[0]?.vehicle || vehicles[0]?.id || '';
+    const vehicleName = id => vehicles.find(row => row.id === id)?.title || '';
+    const routes = tripRoutes();
+    const inMonth = trips.filter(trip => monthOf(trip.date) === month).sort((a,b) => String(a.date).localeCompare(String(b.date)));
+    const total = inMonth.reduce((sum,trip) => sum + (Number(trip.quantity) || 0),0);
+    const vehicleControl = name => vehicles.length > 1 ? '<label class="field"><span>Vehicul</span><select name="' + name + '">' + vehicles.map(row => '<option value="' + esc(row.id) + '"' + (row.id === lastVehicle ? ' selected' : '') + '>'
+        + esc(row.title + (row.registration ? ' · ' + row.registration : '')) + '</option>').join('') + '</select></label>' : '<input type="hidden" name="' + name + '" value="' + esc(lastVehicle) + '">';
+    const helper = data.scout?.hasKey && !featureOff('scout') ? '<button type="button" data-chat-with="trips vehicles clients" data-chat-draft="Am fost cu mașina la …, pe …. Adaugă drumurile în foaia de parcurs.">💬 Spune-i asistentului unde ai fost</button>' : '';
+    const norm = Number(String(vehicles.find(row => row.id === lastVehicle)?.consumption || '').replace(',','.')) || 0;
+    const rules = '<details class="card trip-rules no-print"' + (trips.length ? '' : ' open') + '><summary><h2>Sunt obligatorii foile de parcurs?</h2></summary>'
+        + '<p>Nu în general. Ele contează pentru <strong>cât din cheltuielile cu mașina deduci</strong> (carburant, revizii, asigurare, rovinietă, leasing):</p><ul>'
+        + '<li><strong>50% deductibil, fără foi de parcurs</strong>: autoturismul (cel mult 3,5 tone și 9 locuri) e folosit și în scop personal. Este situația cea mai des întâlnită.</li>'
+        + '<li><strong>100% deductibil, cu foi de parcurs</strong>: mașina e folosită <em>exclusiv</em> pentru activitate, iar foaia de parcurs o dovedește: data, traseul, scopul, km și consumul normat pentru fiecare drum. Un singur drum personal (concediu, cumpărături) contrazice folosirea exclusivă.</li>'
+        + '<li><strong>Integral, fără limita de 50%</strong>, prin excepție: vehicule folosite pentru intervenții, pază, curierat, transport de persoane cu plată, închiriere, școli de șoferi sau de agenți de vânzări. Și aici foaia de parcurs ajută la control.</li></ul>'
+        + '<p>Dacă mașina e pe numele tău, o dai PFA-ului printr-un <a data-nav href="' + href('tutorials','km') + '">contract de comodat</a>; fără el, cheltuielile nu țin de PFA. Chiar și la 50%, o foaie de parcurs ținută ușor arată la un control că drumurile au fost pentru activitate.</p>'
+        + '<p class="form-help">Pe scurt, după Codul fiscal (limitarea de 50% pentru vehiculele care nu sunt folosite exclusiv în activitate, aplicată și PFA). Regulile se schimbă: confirmă cu contabilul pentru situația ta.</p></details>';
+    return '<header class="page-head"><div><p class="eyebrow">Evidență · mașină</p><h1>Foaie de parcurs</h1><p class="muted">Un drum obișnuit se adaugă dintr-o atingere; luna se completează din zilele în care ai lucrat pentru clienți. Tu alegi ce rămâne.</p></div>'
+        + '<div class="actions">' + helper + '<a class="secondary" data-nav href="' + href('trips','new') + '">＋ Formular complet</a></div></header>'
+        + (!vehicles.length ? '<section class="card"><h2>Adaugă întâi mașina</h2><p>Foaia de parcurs se ține pe vehicul. Dacă mașina e pe numele tău, alege tipul „Comodat” și trece consumul normat: se completează singur la fiecare drum.</p>'
+            + '<a class="primary" data-nav href="' + newRecord('vehicles',{type:'Comodat'}) + '">＋ Adaugă mașina</a></section>' + rules
+        : '<section class="card no-print" id="trip-quick"><h2>Drum nou</h2>'
+            + (routes.length ? '<p class="form-help">Drumurile tale obișnuite: atinge unul, verifică data și salvează.</p><div class="chat-starters trip-routes">' + routes.map((route,index) => '<button type="button" class="chip" data-trip-route="' + index + '">'
+                + esc(route.route) + ' <span>' + esc(route.quantity || '?') + ' km</span></button>').join('') + '</div>' : '<p class="form-help">După primele drumuri, cele obișnuite apar aici ca scurtături.</p>')
+            + '<form id="trip-form"><div class="fields">' + vehicleControl('vehicle')
+            + '<label class="field"><span>Data</span><input name="date" type="date" required value="' + esc(data.today) + '"></label>'
+            + '<label class="field"><span>Traseu</span><input name="route" required list="trip-route-list" placeholder="Ex.: Cluj-Napoca → Turda → Cluj-Napoca"></label>'
+            + '<label class="field"><span>Kilometri</span><input name="quantity" type="number" min="1" max="5000" step="1" required inputmode="numeric"></label>'
+            + '<label class="field"><span>Scop</span><input name="title" required placeholder="Ex.: Întâlnire la client"></label>'
+            + related('client','Client · Opțional','clients','')
+            + '</div><datalist id="trip-route-list">' + [...new Set(trips.map(trip => trip.route).filter(Boolean))].slice(0,40).map(route => '<option value="' + esc(route) + '">').join('') + '</datalist>'
+            + '<label class="check"><input type="checkbox" name="round"> ↔ Dus-întors: dublează km și adaugă întoarcerea la traseu</label>'
+            + '<div class="actions"><button class="primary">Salvează drumul</button></div><p role="alert"></p></form></section>'
+        + '<section class="card no-print" id="trip-auto"><h2>Completează luna</h2><p class="form-help">Propun drumuri din zilele cu ore lucrate pentru clienții la care ai mai fost și din drumurile repetate săptămânal luna trecută. Bifează-le pe cele făcute.</p>'
+            + '<form id="trip-auto-form"><div class="fields"><label class="field"><span>Luna</span><input name="month" type="month" required value="' + esc(month) + '" max="' + esc(monthOf(data.today)) + '"></label>'
+            + vehicleControl('auto_vehicle') + '</div><div class="actions"><button class="secondary">⌕ Propune drumurile</button></div></form><div id="trip-proposals"></div></section>' + rules)
+        + '<section class="card" id="trip-sheet"><header class="card-head"><h2>Foaia pentru ' + esc(monthLabel(month)) + '</h2><span class="muted">' + inMonth.length + ' drumuri · ' + total.toLocaleString('ro-RO') + ' km'
+            + (norm && total ? ' · ≈ ' + Math.round(total * norm / 100).toLocaleString('ro-RO') + ' l carburant justificați' : '') + '</span></header>'
+        + (inMonth.length ? '<div class="table-wrap"><table class="records-table"><thead><tr><th>Data</th><th>Traseu</th><th>Scop</th><th>Km</th>' + (vehicles.length > 1 ? '<th>Vehicul</th>' : '') + '<th>Normă</th></tr></thead><tbody>'
+            + inMonth.map(trip => '<tr><td data-label="Data"><a data-nav href="' + href('trips',trip.id) + '">' + esc(shortDate(trip.date)) + '</a></td><td data-label="Traseu">' + esc(trip.route) + '</td><td data-label="Scop">' + esc(trip.title)
+                + (trip.client ? ' <span class="muted small">· ' + esc(tripClient(trip.client)) + '</span>' : '') + '</td><td data-label="Km">' + esc(trip.quantity) + '</td>' + (vehicles.length > 1 ? '<td data-label="Vehicul">' + esc(vehicleName(trip.vehicle)) + '</td>' : '')
+                + '<td data-label="Normă">' + esc(trip.reference) + '</td></tr>').join('') + '</tbody></table></div>'
+            + '<div class="actions no-print"><button type="button" data-action="print">⎙ Tipărește foaia lunii</button></div>'
+            : '<p class="muted">Niciun drum în această lună.</p>')
+        + '<p class="field-help no-print">Alege altă lună din „Completează luna”.</p></section>';
+}
+
+function bindTripsPage() {
+    const form = q('#trip-form'), auto = q('#trip-auto-form');
+    const routes = tripRoutes();
+    q('#trip-quick')?.addEventListener('click',event => {
+        const chip = event.target.closest('[data-trip-route]');
+        if (!chip) return;
+        const route = routes[Number(chip.dataset.tripRoute)];
+        form.elements.route.value = route.route;
+        form.elements.quantity.value = route.quantity || '';
+        form.elements.title.value = route.title || '';
+        form.elements.round.checked = false;
+        if (route.client) setPicker(form.elements.client,route.client,tripClient(route.client));
+        if (route.vehicle && form.elements.vehicle.tagName === 'SELECT') form.elements.vehicle.value = route.vehicle;
+        form.querySelectorAll('[data-trip-route]').forEach(other => other.setAttribute('aria-pressed',String(other === chip)));
+        form.elements.date.focus();
+    });
+    if (form) form.onsubmit = async event => {
+        event.preventDefault();
+        await submitForm(form,async () => {
+            const fields = values(form);
+            const round = form.elements.round.checked;
+            const start = fields.route.split('→')[0].trim();
+            const record = {kind:'trips', vehicle:fields.vehicle, date:fields.date, title:fields.title, client:fields.client || '', reference:tripNorm(fields.vehicle),
+                route:round && start ? fields.route.trim() + ' → ' + start : fields.route.trim(), quantity:String(round ? Number(fields.quantity) * 2 : Number(fields.quantity))};
+            const result = await api('save',record);
+            data.rows.push(result.record);
+            tripMonth = monthOf(record.date);
+            render();
+            toast('Drum salvat: ' + record.quantity + ' km');
+        });
+    };
+    if (auto) auto.onsubmit = event => {
+        event.preventDefault();
+        const month = auto.elements.month.value, vehicle = auto.elements.auto_vehicle.value;
+        const {proposals, missing} = tripProposals(month,vehicle);
+        tripProposalsShown = proposals;
+        q('#trip-proposals').innerHTML = (proposals.length ? '<form id="trip-pick"><ul class="trip-proposals">' + proposals.map((trip,index) => '<li><label class="check"><input type="checkbox" name="pick" value="' + index + '" checked> <strong>'
+                + esc(shortDate(trip.date)) + '</strong> · ' + esc(trip.route) + ' · ' + esc(trip.title) + '</label><label class="trip-km"><span class="visually-hidden">Kilometri</span><input name="km-' + index + '" type="number" min="1" max="5000" value="' + esc(trip.quantity) + '"> km</label>'
+                + '<small class="muted">' + esc(trip.source) + '</small></li>').join('') + '</ul><div class="actions"><button class="primary">＋ Adaugă drumurile bifate</button></div><p role="alert"></p></form>'
+            : '<p class="muted">Nimic de propus pentru ' + esc(monthLabel(month)) + '. Adaugă drumurile de mai sus; cele obișnuite vor fi propuse de acum.</p>')
+            + (missing.length ? '<p class="form-help">Ai lucrat și pentru ' + missing.map(client => '<strong>' + esc(client.title) + '</strong>').join(', ') + ', dar nu am un drum la ei. Dacă ai fost cu mașina, adaugă unul o dată (cu clientul ales) și îl propun automat.</p>' : '');
+        const pick = q('#trip-pick');
+        if (pick) pick.onsubmit = async submit => {
+            submit.preventDefault();
+            await submitForm(pick,async () => {
+                const chosen = [...pick.querySelectorAll('[name=pick]:checked')].map(input => Number(input.value));
+                if (!chosen.length) throw new Error('Bifează cel puțin un drum.');
+                for (const index of chosen) {
+                    const trip = tripProposalsShown[index];
+                    const result = await api('save',{kind:'trips', vehicle:trip.vehicle, date:trip.date, title:trip.title, client:trip.client, route:trip.route,
+                        quantity:String(pick.elements['km-' + index].value || trip.quantity), reference:tripNorm(trip.vehicle)});
+                    data.rows.push(result.record);
+                }
+                tripMonth = month;
+                render();
+                toast(chosen.length === 1 ? 'Un drum adăugat' : chosen.length + ' drumuri adăugate');
+            });
+        };
+    };
+}
+let tripProposalsShown = [];
 
 // ---------- Toasts ----------
 function toast(message, tone = 'success') {
@@ -3934,10 +4668,11 @@ const stripTags = value => String(value ?? '').replace(/<[^>]*>/g,' ').replace(/
 
 // Extra words people may type for a page, besides its name.
 const pageKeywords = {
+    card:'cui cif cod fiscal cod tva iban cont bancar date firma carte de vizita registrul comertului sediu adresa telefon copiaza',
     home:'acasa dashboard rezumat sarcini', invoices:'factura facturi emise ciorne storno incasari restante', clients:'client clienti cumparator beneficiar',
     transactions:'banca extras plata incasare registru numerar csv', purchases:'cheltuieli achizitii furnizor bon factura primita',
     time:'pontaj cronometru timer ore lucrate proiecte proiect raport client link partajare timp time tracking',
-    growth:'crestere oferte prospect retainer', scout:'asistent ai claude openai codex chatgpt oportunitati proiecte licitatii joburi granturi clienti noi cautare internet contactare automata', reports:'raport anual venit client moneda diferente de curs d212 statistici', yearend:'dosar inchidere an tiparire printare registru incasari plati registru inventar fise mijloace fixe arhiva sfarsit de an', tutorials:'ajutor help ghid cum fac', documents:'contract oferta proces verbal comodat model',
+    growth:'crestere oferte prospect retainer', scout:'asistent ai claude openai codex chatgpt oportunitati proiecte licitatii joburi granturi clienti noi cautare internet contactare automata sugestii personalizate sfaturi afacere crestere marketing nisa noutati legislatie stiri pfa anaf', reports:'raport anual venit client moneda diferente de curs d212 statistici', yearend:'dosar inchidere an tiparire printare registru incasari plati registru inventar fise mijloace fixe arhiva sfarsit de an', tutorials:'ajutor help ghid cum fac', documents:'contract oferta proces verbal comodat model',
     employees:'angajat salariat reges', payroll:'salariu stat de plata', guides:'declaratii anaf d212 d301 d390 d700 d112 formular 150 spv',
     efactura:'efactura e-factura spv anaf xml upload oauth', filings:'recipisa depuneri index incarcare', taxes:'impozit cas cass d212 calcul taxe',
     calendar:'termene sarcini', vat:'d390 d301 tva intracomunitar recapitulativa taxare inversa achizitii servicii ue vies', suppliers:'furnizori', products:'catalog nomenclator servicii produse traducere engleza unitate',
@@ -3994,7 +4729,7 @@ function searchIndex() {
             href('efactura'),[message.cif, message.id, summary.total, message.details]);
     }
     // Help: tutorials, guides, explanations, tasks
-    for (const [key,item] of Object.entries(tutorials)) add('Ajutor',item.icon + ' ' + item.title,'Tutorial · ' + item.time,href('tutorials',key),[stripTags(item.intro), ...item.steps.map(([text]) => stripTags(text)), stripTags(item.example)]);
+    for (const [key,item] of shownTutorials()) add('Ajutor',item.icon + ' ' + item.title,'Tutorial · ' + item.time,href('tutorials',key),[stripTags(item.intro), ...item.steps.map(([text]) => stripTags(text)), stripTags(item.example)]);
     for (const [key,[title,,steps]] of Object.entries(data.guides || {})) add('Ajutor',title,'Ghid ANAF',href('guides',['f150','d700'].includes(key) ? key : ''),steps);
     for (const [key,[icon,what,example]] of Object.entries(explainers)) add('Ajutor',icon + ' Ce înseamnă: ' + data.modules[key]?.[0],'Explicație',href(key),[stripTags(what), stripTags(example)]);
     for (const item of todos().filter(todo => !todo.done)) add('Sarcini',item.title,'Sarcină' + (item.due ? ' · termen ' + item.due : ''),item.href || href('home'),[item.detail, item.group]);
@@ -4002,7 +4737,7 @@ function searchIndex() {
         item.labelKey = lookupNormalize(item.label);
         item.key = lookupNormalize([item.label, item.detail, ...item.fields].join(' '));
     }
-    return items;
+    return items.filter(item => !pageOff(pageOfHref(item.url)));
 }
 
 // Your own records come before tasks and help texts.
@@ -4136,21 +4871,23 @@ function render() {
     const urgent = openTodos.filter(item => item.due && daysBetween(data.today,item.due) <= 5).length;
     const overdueInvoices = issuedInvoices().filter(item => invoiceState(item) === 'Restantă').length;
     const counts = {home:openTodos.length ? [openTodos.length, urgent ? 'hot' : ''] : null, invoices:overdueInvoices ? [overdueInvoices,'hot'] : null};
-    const nav = Object.entries(groups).map(([group,links]) => '<section><p>' + group + '</p>' + links.map(([key,label,icon]) =>
+    const nav = Object.entries(groups).map(([group,links]) => [group,links.filter(([key]) => !pageOff(key))]).filter(([,links]) => links.length).map(([group,links]) => '<section><p>' + group + '</p>' + links.map(([key,label,icon]) =>
         '<a data-nav href="' + href(key) + '"' + (page === key ? ' aria-current="page"' : '') + '><span>' + icon + '</span>' + label
         + (counts[key] ? '<em class="nav-count ' + counts[key][1] + '">' + counts[key][0] + '</em>' : '') + '</a>').join('') + '</section>').join('');
-    const content = page === 'home' ? dashboard() : page === 'growth' ? growthPage() : page === 'scout' ? scoutPage() : page === 'time' ? timePage(id) : page === 'documents' ? (id ? documentForm(row) : documentsPage()) : page === 'guides' ? guides(id) : page === 'tutorials' ? tutorialsPage(id) : page === 'vat' ? vatPage(id) : page === 'reports' ? reportsPage(id) : page === 'yearend' ? yearEndPage(id) : page === 'search' ? searchPage(params.get('q') || '') : page === 'taxes' ? taxScreen() : page === 'settings' ? settings() : page === 'efactura' ? efacturaPage()
+    const content = pageOff(page) ? featureOffPage(page) : page === 'home' ? dashboard() : page === 'card' ? businessCard() : page === 'trips' && !id ? tripsPage() : page === 'growth' ? growthPage() : page === 'scout' ? scoutPage() : page === 'time' ? timePage(id) : page === 'documents' ? (id ? documentForm(row) : documentsPage()) : page === 'guides' ? guides(id) : page === 'tutorials' ? tutorialsPage(id) : page === 'vat' ? vatPage(id) : page === 'reports' ? reportsPage(id) : page === 'yearend' ? yearEndPage(id) : page === 'search' ? searchPage(params.get('q') || '') : page === 'taxes' ? taxScreen() : page === 'settings' ? settings() : page === 'efactura' ? efacturaPage()
         : data.modules[page] ? (id === 'import' && page === 'transactions' ? importForm() : id === 'estimate' && page === 'payroll' ? payrollEstimate() : id ? (page === 'invoices' ? invoiceForm(row) : standardForm(page,row)) : list(page))
         : '<h1>Pagina nu există</h1>';
     app.innerHTML = '<div class="layout"><aside id="main-navigation"><button type="button" data-action="menu" class="menu-close" aria-label="Închide meniul" aria-controls="main-navigation" aria-expanded="false">✕</button><a class="brand" data-nav href="' + href('home') + '"><span class="logo">C</span> Contur</a><nav>' + nav
         + '</nav></aside><div class="workspace"><button type="button" data-action="menu" class="menu-backdrop" aria-label="Închide meniul" tabindex="-1"></button><header class="topbar"><button type="button" data-action="menu" class="menu" aria-label="Meniu" aria-controls="main-navigation" aria-expanded="false">☰</button>'
-        + '<button type="button" class="palette-trigger" data-action="palette" aria-keyshortcuts="Control+K Meta+K"><span>⌕ Caută sau sari la…</span><kbd>' + (/Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl') + ' K</kbd></button>'
+        + '<button type="button" class="palette-trigger" data-action="palette" aria-keyshortcuts="Control+K Meta+K"><span>⌕ Caută sau sari la…</span><kbd>' + (/Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl') + ' K</kbd></button><a class="card-trigger" data-nav href="' + href('card') + '"' + (page === 'card' ? ' aria-current="page"' : '') + ' title="Datele firmei: CUI, IBAN" aria-label="Datele firmei: CUI, IBAN"><span aria-hidden="true">🪪</span> CUI</a>'
         + '<div class="topbar-actions">' + timerChip() + '<a class="primary small-button" data-nav href="' + href('invoices','new') + '">＋ Factură</a><span class="topbar-name">' + esc(data.profile.name) + '</span>'
         + button('Ieși','logout','class="text-button"') + '</div></header><main id="content" tabindex="-1">' + content + '</main>' + appFooter() + '</div></div>';
     if (q('#filter')) q('#filter').oninput = () => filterList(page);
     if (q('#year-filter')) q('#year-filter').onchange = () => { invoiceYear = q('#year-filter').value; filterList(page); };
     if (page === 'yearend') syncYearEndSheets();
+    if (pageOff(page)) return;
     if (page === 'scout') bindScoutPage();
+    if (page === 'trips' && !id) bindTripsPage();
     if (page === 'time') bindTimePage();
     if (page === 'documents') bindDocuments(row);
     if (page === 'clients' && q('#record-form')) bindClientForm(q('#record-form'));
@@ -4273,6 +5010,7 @@ function render() {
         render();
     };
     if (q('#theme-card')) bindThemeCard();
+    if (q('#features-card')) bindFeaturesCard();
     if (q('#profile')) q('#profile').onsubmit = async event => {
         event.preventDefault();
         const form = event.currentTarget;
@@ -4379,7 +5117,7 @@ function filterList(page) {
     const needle = lookupNormalize(q('#filter')?.value || '');
     const chip = q('.chip[aria-pressed=true]')?.dataset.filter || 'all';
     const source = page === 'calendar' ? data.calendar : data.rows.filter(item => item.kind === page);
-    const shown = source.filter(item => (page !== 'invoices' || (invoiceChip(item,chip) && inYearFilter(item)))
+    const shown = source.filter(item => (chip !== 'uncategorised' || missingCategory(item)) && (page !== 'invoices' || (invoiceChip(item,chip) && inYearFilter(item)))
         && lookupNormalize([item.title,item.date,item.status,item.type,item.period,item.taxid,item.reference,item.kind === 'invoices' ? clientName(item) : '',item.total,item.amount].join(' ')).includes(needle));
     q('#list').innerHTML = table(shown,page);
     if (q('#list-totals')) q('#list-totals').innerHTML = invoiceTotals(shown);
@@ -4947,6 +5685,7 @@ window.addEventListener('popstate',async () => {
 async function load() {
     data = await api('data');
     render();
+    chatMount();
 }
 if (document.body.dataset.state === 'app') {
     load().catch(failure => { app.innerHTML = '<main class="welcome"><p role="alert">' + esc(failure.message) + '</p></main>'; });

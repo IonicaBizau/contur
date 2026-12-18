@@ -17,13 +17,31 @@ const MODULES = [
     'purchases' => ['Achiziții', 'Achiziție', ['title' => 'Explicație', 'supplier' => 'Furnizor', 'date' => 'Data facturii', 'reference' => 'Număr factură / bon', 'amount' => 'Valoare', 'currency' => 'Monedă', 'rate' => 'Curs în lei', 'category' => 'Categorie', 'deductible' => 'Procent deductibil (0–100)']],
     'inventory' => ['Stoc și inventar', 'Mișcare de stoc', ['title' => 'Articol', 'date' => 'Data', 'type' => ['Mișcare','Intrare','Ieșire','Inventar'], 'quantity' => 'Cantitate', 'reference' => 'Document', 'amount' => 'Valoare (lei)']],
     'assets' => ['Mijloace fixe', 'Mijloc fix', ['title' => 'Denumire', 'date' => 'Data punerii în funcțiune', 'amount' => 'Valoare de intrare (lei, fără TVA dedusă)', 'life' => 'Durata de amortizare (luni)', 'reference' => 'Factura de achiziție', 'body' => 'Observații']],
-    'vehicles' => ['Vehicule', 'Vehicul', ['title' => 'Vehicul', 'registration' => 'Număr de înmatriculare', 'vin' => 'Serie șasiu', 'type' => ['Drept de folosință','Proprietate','Comodat'], 'owner' => 'Proprietar', 'reference' => 'Document de folosință']],
-    'trips' => ['Foaie de parcurs', 'Deplasare', ['title' => 'Scop', 'vehicle' => 'Vehicul', 'date' => 'Data', 'route' => 'Traseu', 'quantity' => 'Kilometri', 'reference' => 'Norma de consum']],
+    'vehicles' => ['Vehicule', 'Vehicul', ['title' => 'Vehicul', 'registration' => 'Număr de înmatriculare', 'vin' => 'Serie șasiu', 'type' => ['Drept de folosință','Proprietate','Comodat'], 'owner' => 'Proprietar', 'reference' => 'Document de folosință', 'consumption' => 'Consum normat (l/100 km)']],
+    'trips' => ['Foaie de parcurs', 'Deplasare', ['title' => 'Scop', 'vehicle' => 'Vehicul', 'date' => 'Data', 'route' => 'Traseu', 'quantity' => 'Kilometri', 'client' => 'Client', 'reference' => 'Norma de consum']],
     'employees' => ['Angajați', 'Angajat', ['title' => 'Nume și prenume', 'date' => 'Prima zi de lucru', 'role' => 'Funcție / cod COR', 'location' => 'Locul muncii','schedule' => ['Normă','Întreagă','Parțială'], 'amount' => 'Salariu brut lunar', 'address' => 'Adresă']],
     'payroll' => ['Salarizare', 'Stat de plată', ['title' => 'Denumire', 'employee' => 'Angajat', 'period' => 'Luna', 'gross' => 'Brut confirmat', 'cas' => 'CAS confirmat', 'cass' => 'CASS confirmat', 'tax' => 'Impozit confirmat', 'cam' => 'CAM confirmată', 'extra' => 'Alte contribuții suportate de angajator']],
     'documents' => ['Documente', 'Document', ['title' => 'Titlu', 'type' => ['Model','Contract de servicii','Anexă livrabile','Proces-verbal de recepție','Ofertă','Confirmare comandă','Comodat auto','Predare-primire auto','Declarație folosire auto','Contract individual de muncă','Fișa postului'], 'client' => 'Client', 'vehicle' => 'Vehicul', 'employee' => 'Angajat', 'date' => 'Data', 'expires' => 'Expiră la', 'language' => ['Limbă','Română','Engleză'], 'body' => 'Conținut editabil']],
     'filings' => ['Depuneri și recipise', 'Depunere', ['title' => 'Denumire', 'type' => ['Formular','F150','D112','D212','D301','D390','D700'], 'period' => 'Perioada', 'date' => 'Termen', 'amount' => 'Sumă de plată', 'paid' => 'Sumă plătită', 'status' => ['Stare','De pregătit','De verificat','Depusă','Acceptată','Respinsă'], 'reference' => 'Index de încărcare', 'body' => 'Observații']],
     'calendar' => ['Calendar', 'Sarcină', ['title' => 'Sarcină', 'date' => 'Termen', 'type' => ['Aplicabilitate','Obligatoriu','După caz','Opțional'], 'body' => 'Instrucțiuni / condiții', 'status' => ['Stare','Deschis','Finalizat']]],
+];
+
+// Features the owner can turn off in Settings: [label, what goes away, pages]. Invoices, clients, payments, purchases and settings always stay.
+// Turning one off hides it everywhere and stops its scheduled work; the data stays and comes back when it is turned on again.
+const FEATURES = [
+    'time' => ['Timp lucrat', 'Proiecte, cronometru și raportul live pentru client.', ['time']],
+    'growth' => ['Creștere', 'Analiza clienților și ideile de pe prima pagină.', ['growth']],
+    'scout' => ['Asistent AI', 'Sugestii, noutăți, oportunități și conversații. Se oprește și rularea programată.', ['scout']],
+    'efactura' => ['e-Factura', 'Conectarea la SPV, transmiterea și facturile primite. Se oprește și sincronizarea programată.', ['efactura']],
+    'vat' => ['TVA UE · D390 și D301', 'Pentru cine are cod special de TVA. Declarațiile lunare dispar și din „De făcut”.', ['vat']],
+    'staff' => ['Angajați și salarizare', 'Angajare, state de plată și D112.', ['employees', 'payroll']],
+    'vehicles' => ['Vehicule și foaie de parcurs', 'Mașina folosită pentru activitate și drumurile cu ea.', ['vehicles', 'trips']],
+    'inventory' => ['Stoc și inventar', 'Mișcări de stoc și inventarierea anuală.', ['inventory']],
+    'assets' => ['Mijloace fixe', 'Echipamente amortizate.', ['assets']],
+    'documents' => ['Documente', 'Contracte, oferte, procese-verbale și modele.', ['documents']],
+    'yearend' => ['Dosarul anului', 'Registrele de tipărit la sfârșit de an.', ['yearend']],
+    'calendar' => ['Calendar', 'Sarcinile tale cu termen.', ['calendar']],
+    'tutorials' => ['Tutoriale', 'Ghidurile scurte cu exemple.', ['tutorials']],
 ];
 
 const HIRING = [
