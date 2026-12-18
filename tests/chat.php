@@ -9,6 +9,7 @@ require ROOT . '/src/service.php';
 require ROOT . '/src/efactura.php';
 require ROOT . '/src/notify.php';
 require ROOT . '/src/scout.php';
+require ROOT . '/src/time.php';
 
 $fail = static function (string $message): never { fwrite(STDERR, $message . "\n"); exit(1); };
 $db = db(['dsn' => 'sqlite::memory:']);
@@ -193,6 +194,27 @@ if (query($db, 'SELECT action FROM audit_log WHERE record_id = ? ORDER BY rowid 
 [, $back] = chatUndo($db, $cleanup['id'], $at, 0);
 $row = record($db, $extra['id']);
 if ($back['id'] !== $extra['id'] || $row['title'] !== 'Serviciu vechi' || $row['price'] !== '50' || $row['kind'] !== 'products') $fail('Pus la loc: ' . json_encode($row, JSON_UNESCAPED_UNICODE));
+
+// Time entries: the projects go with them; new, corrected and deleted entries go through the timesheet's own checks.
+$project = writeRecord($db, 'projects', ['title' => 'Magazin online', 'client' => $client['id'], 'rate' => '50', 'currency' => 'EUR', 'archived' => '0'], null);
+$entry = writeRecord($db, 'time', ['project' => $project['id'], 'title' => 'Pagina de produs', 'date' => '2026-12-15', 'minutes' => 90, 'billable' => '1', 'running' => false, 'started' => 0, 'created' => 1], null);
+$extraEntry = writeRecord($db, 'time', ['project' => $project['id'], 'title' => 'Dublură', 'date' => '2026-12-15', 'minutes' => 30, 'billable' => '1', 'running' => false, 'started' => 0, 'created' => 2], null);
+$reply = $block([['action' => 'create', 'kind' => 'time', 'fields' => ['project' => $project['id'], 'title' => 'Coș de cumpărături', 'date' => '2026-12-17', 'minutes' => '180', 'billable' => '1']],
+    ['action' => 'update', 'kind' => 'time', 'id' => $entry['id'], 'fields' => ['minutes' => '120', 'title' => 'Pagina de produs și filtre']], ['action' => 'delete', 'kind' => 'time', 'id' => $extraEntry['id']],
+    ['action' => 'create', 'kind' => 'time', 'fields' => ['project' => $project['id'], 'title' => 'În viitor', 'date' => '2099-01-01', 'minutes' => '60']],
+    ['action' => 'create', 'kind' => 'time', 'fields' => ['project' => 'nu-exista', 'title' => 'X', 'date' => '2026-12-17', 'minutes' => '60']]]);
+$timesheet = chatAnswer($db, chatStart($db, '', 'Ieri am lucrat 3 ore la coș.', '', '', $now, false, ['time'])['id'], $claude);
+$sent = end($requests)['messages'][0]['content'];
+if (!str_contains($sent, 'PROIECTE') || !str_contains($sent, '"title":"Magazin online"') || !str_contains($sent, 'TIMP LUCRAT (kind time') || !str_contains($sent, '"minutes":"90"')) $fail('Pontajul trimis: ' . $sent);
+$at = count($timesheet['messages']) - 1;
+$status = array_column($timesheet['messages'][$at]['changes'], 'status');
+if ($status !== ['proposed', 'proposed', 'proposed', 'failed', 'failed']) $fail('Propuneri pontaj: ' . json_encode($timesheet['messages'][$at]['changes'], JSON_UNESCAPED_UNICODE));
+[$timesheet, $saved] = chatDecide($db, $timesheet['id'], $at, [0, 1, 2], true);
+$created = array_values(array_filter(records($db, 'time'), static fn(array $row): bool => $row['title'] === 'Coș de cumpărături'))[0] ?? null;
+if (!$created || $created['minutes'] !== 180 || $created['project'] !== $project['id'] || record($db, $entry['id'])['minutes'] !== 120 || query($db, 'SELECT COUNT(*) FROM records WHERE id = ?', [$extraEntry['id']])->fetchColumn() != 0) $fail('Aplicat în pontaj: ' . json_encode($saved));
+chatUndo($db, $timesheet['id'], $at, 1);
+chatUndo($db, $timesheet['id'], $at, 2);
+if (record($db, $entry['id'])['minutes'] !== 90 || record($db, $entry['id'])['title'] !== 'Pagina de produs' || record($db, $extraEntry['id'])['minutes'] !== 30) $fail('Anulat în pontaj.');
 
 // Without the section opened, nothing can be proposed for it.
 $reply = $block([['action' => 'update', 'kind' => 'products', 'id' => $product['id'], 'fields' => ['title' => 'Y']]]);

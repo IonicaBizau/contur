@@ -78,6 +78,8 @@ window.fetch = async (url, options = {}) => {
         reference:'BF 42', title:'Carburant', category:'Combustibil', liters:'33.5', readable:'da', note:'', supplier_id:'', warnings:['Pe bon nu se vede CUI-ul PFA-ului tău.']}} : {error:'bad image'})
     : api === 'theme' ? (sent.theme === 'roz' ? {theme:'roz'} : {error:'Nu s-a salvat'})
     : api === 'save' ? {record:{...sent, id:'new1', revision:1}}
+    : api === 'time-save' ? {record:{...(DATA.rows.find(row => row.id === sent.id) || {}), id:sent.id || 'tnew', kind:'time', project:sent.project, title:sent.title, date:sent.date, billable:sent.billable ? '1' : '0', running:false,
+        minutes:sent.duration.includes(':') ? Number(sent.duration.split(':')[0]) * 60 + Number(sent.duration.split(':')[1]) : Math.round(parseFloat(sent.duration) * 60), revision:Number(sent.revision || 0) + 1}}
     : api && api.startsWith('time-') ? {record:{}, ok:true}
     : api && api.startsWith('scout-') ? {scout:DATA.scout}
     : {error:'unexpected ' + api};
@@ -635,6 +637,36 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const empty = duties();
     return /Nu depui D301: ești plătitor de TVA/.test(payer[1]) && /Depui D390/.test(payer[0]) && !payerTask && /Nu depui D390/.test(empty[0]) && /Nu există D390 „cu zero”/.test(empty[0]) && /Nu depui D301/.test(empty[1])
       || (() => { throw new Error('payer/empty ' + payer.join(' | ') + ' // ' + empty.join(' | ') + ' task ' + payerTask); })();
+  });
+  await step('timesheet: edit time entries in a table, cell by cell', async () => {
+    history.replaceState(null, '', '/time'); render(); await wait(20);
+    click('[data-time-view=table]'); await wait(20);
+    const table = document.querySelector('table.timesheet');
+    const rows = () => [...table.querySelectorAll('tbody tr')];
+    if (!table || rows().length !== 2 || rows()[0].dataset.id !== '' || rows()[1].dataset.id !== 'tm1' || rows()[1].querySelector('[name=duration]').value !== '1:30') throw new Error('table ' + rows().length);
+    const existing = rows()[1], hours = existing.querySelector('[name=duration]');
+    hours.value = '2'; hours.dispatchEvent(new Event('change', {bubbles:true})); await wait(40);
+    const saved = calls.filter(call => call.api === 'time-save').pop().body;
+    if (saved.id !== 'tm1' || saved.revision !== '1' || saved.duration !== '2' || saved.project !== 'pj1' || hours.value !== '2:00' || existing.querySelector('.sheet-state').textContent !== '✓'
+      || !/2h 00m/.test(table.querySelector('[data-sheet-total]').textContent)) throw new Error('edit ' + JSON.stringify(saved) + ' ' + hours.value);
+    const fresh = rows()[0], savesBefore = calls.filter(call => call.api === 'time-save').length;
+    fresh.querySelector('[name=title]').value = 'Coș de cumpărături';
+    fresh.querySelector('[name=title]').dispatchEvent(new Event('change', {bubbles:true})); await wait(20);
+    if (calls.filter(call => call.api === 'time-save').length !== savesBefore) throw new Error('saved before duration');
+    fresh.querySelector('[name=duration]').value = '1:15';
+    fresh.querySelector('[name=duration]').dispatchEvent(new Event('change', {bubbles:true})); await wait(60);
+    const created = calls.filter(call => call.api === 'time-save').pop().body;
+    const after = document.querySelector('table.timesheet');
+    if (created.id || created.title !== 'Coș de cumpărături' || created.duration !== '1:15' || after.querySelectorAll('tbody tr').length !== 3 || after.querySelector('tbody tr').dataset.id !== '') throw new Error('create ' + JSON.stringify(created));
+    after.querySelector('tr[data-id=tnew] [data-sheet=delete]').click(); await wait(20);
+    document.querySelector('dialog[open] button.primary').click(); await wait(80);
+    const removed = calls.filter(call => call.api === 'time-delete').pop();
+    const card = chatChanges({changes:[{n:0, action:'update', kind:'time', id:'tm1', title:'', fields:{minutes:'120', project:'pj1'}, before:{minutes:'90'}, reason:'', status:'proposed', error:''}]}, 1);
+    data.rows = data.rows.filter(row => row.id !== 'tnew'); timeView = 'list';
+    try { localStorage.removeItem('contur-time-view'); } catch {}
+    const box = document.createElement('div'); box.innerHTML = card;
+    return removed && removed.body.id === 'tnew' && !document.querySelector('tr[data-id=tnew]') && /1h 30m → 2h 00m/.test(box.textContent) && /Proiect.*Magazin online/.test(box.textContent)
+      || (() => { throw new Error('delete/chat ' + box.textContent); })();
   });
   await step('catalog list shows the price and unit', async () => {
     history.replaceState(null, '', '/products'); render(); await wait(20);

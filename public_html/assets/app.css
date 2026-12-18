@@ -1334,3 +1334,33 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .vat-rules-table { margin-top: .7rem; font-size: .92rem; }
 .vat-rules-table th, .vat-rules-table td { vertical-align: top; }
 .vat-rules-table tbody th { font-weight: 600; color: var(--ink); max-width: 14rem; }
+
+/* Timesheet: an editable table, saved cell by cell. */
+.sheet-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .4rem 1.2rem; margin-bottom: .6rem; }
+.sheet-tools .field { width: 11rem; margin: 0; }
+.sheet-tools .form-help { flex: 1 1 18rem; margin: 0; }
+.timesheet { min-width: 46rem; }
+.timesheet td { padding: .25rem .3rem; vertical-align: middle; }
+.timesheet input, .timesheet select { width: 100%; min-height: 2.3rem; padding: .3rem .45rem; border: 1px solid transparent; border-radius: .4rem; background: transparent; font: inherit; }
+.timesheet input:hover, .timesheet select:hover { border-color: var(--line); }
+.timesheet input:focus, .timesheet select:focus { border-color: var(--brand); background: var(--surface); outline: none; box-shadow: 0 0 0 2px var(--tint-4); }
+.timesheet td:nth-child(1) { width: 9.5rem; }
+.timesheet td:nth-child(2) { width: 12rem; }
+.timesheet td:nth-child(4) { width: 6rem; }
+.timesheet td:nth-child(4) input { text-align: right; font-variant-numeric: tabular-nums; }
+.timesheet .sheet-check { width: 5.5rem; text-align: center; }
+.timesheet .sheet-check input { width: auto; min-height: 0; }
+.timesheet .sheet-actions { width: 4rem; white-space: nowrap; text-align: right; }
+.timesheet tbody tr[data-id=""] td { background: var(--tint-1); }
+.timesheet tr.has-error td { background: #fdf0ec; }
+.timesheet tr.is-running td { color: var(--muted); padding: .55rem .75rem; }
+.sheet-state { display: inline-block; min-width: 1.2rem; color: var(--brand); font-weight: 700; }
+.timesheet tr.has-error .sheet-state { color: #8a3b2b; cursor: help; }
+.timesheet tfoot th, .timesheet tfoot td { font-weight: 700; padding: .55rem .75rem; border-top: 2px solid var(--line); }
+.timesheet { table-layout: fixed; width: 100%; }
+.timesheet th:nth-child(1) { width: 10rem; }
+.timesheet th:nth-child(2) { width: 12.5rem; }
+.timesheet th:nth-child(4) { width: 6rem; text-align: right; }
+.timesheet th:nth-child(5) { width: 6.5rem; text-align: center; }
+.timesheet th:nth-child(6) { width: 3.2rem; }
+.timesheet tfoot td[data-sheet-total] { text-align: right; }

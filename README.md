@@ -207,6 +207,8 @@ Modelele sunt un punct de pornire, nu consultanță juridică: verifică-le cu u
 
 În **Timp lucrat** creezi un proiect (client, tarif pe oră, buget de ore) și pornești cronometrul; merge un singur cronometru odată și se vede în bara de sus pe orice pagină. Poți adăuga și intervale manuale: `1:30`, `1.5` (ore) sau `45m`. Duratele se rotunjesc la minut.
 
+**Pontajul ca tabel.** Comutatorul „Listă / Tabel” (pe pagina Timp lucrat și pe fiecare proiect) arată intervalele unei luni într-un tabel editabil: data, proiectul, ce ai lucrat, durata și dacă e facturabil. Fiecare celulă se salvează când ieși din ea, primul rând adaugă un interval nou, Enter trece pe rândul următor, iar jos ai totalul lunii și orele facturabile. În chat, cu secțiunea „Timp lucrat” bifată, asistentul vede intervalele și proiectele și poate propune intervale noi, corecturi sau ștergeri, pe care le aprobi (și le poți anula).
+
 Pe pagina proiectului, **🔗 Creează linkul** generează o adresă unică (`/report/…`) pe care o trimiți clientului. Raportul se deschide fără cont, în limba aleasă la proiect (română sau engleză; opțional, cu un buton EN / RO pentru vizitator), și se actualizează singur la 15 secunde:
 
 - la ce lucrezi acum, totalurile, graficul orelor pe zi și intervalele cu descrieri, filtrate pe lună;
@@ -383,7 +385,7 @@ Cum funcționează:
 
 **Modificări în date, cu aprobarea ta.** În panou, la „Date din aplicație”, bifezi ce poate citi asistentul în acea conversație: catalogul, clienții, furnizorii, achizițiile, încasările și plățile, mijloacele fixe, vehiculele sau foaia de parcurs. Abia atunci se trimit înregistrările complete ale secțiunii (cu nume și CUI-uri), la fiecare mesaj, citite din nou de fiecare dată. Îi poți cere o schimbare anume („pune mentenanța la 350 EUR”) sau să curețe datele (diacritice, denumiri unitare, traduceri în engleză, categorii). Asistentul nu scrie nimic singur: fiecare propunere apare ca „înainte → după” și se aplică doar când apeși „Aplică”, prin aceleași verificări ca formularele și cu înregistrare în jurnal. Limite:
 
-- poate adăuga doar în catalog, la clienți, la furnizori și în foaia de parcurs, și poate propune ștergeri doar din catalog (dubluri, servicii pe care nu le mai oferi; facturile emise rămân neschimbate);
+- poate adăuga doar în catalog, la clienți, la furnizori, în foaia de parcurs și în pontaj, și poate propune ștergeri doar din catalog (dubluri, servicii pe care nu le mai oferi; facturile emise rămân neschimbate);
 - la achiziții, încasări și plăți și mijloace fixe nu poate schimba sumele, datele, monedele, cursurile, tipul, mijlocul de plată și legăturile cu facturile sau achizițiile;
 - facturile, seriile, documentele, depunerile, angajații și salarizarea nu îi sunt accesibile;
 - o propunere pentru o înregistrare modificată între timp nu se mai aplică; cere una nouă.

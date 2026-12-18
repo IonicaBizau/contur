@@ -3941,7 +3941,7 @@ function bindScoutPage() {
 
 // ---------- Chat with the assistant: from any page, or about one of its suggestions, news or opportunities ----------
 // The panel lives outside #app, so it stays open while moving between pages. The answers come from the server, which asks the AI.
-const CHAT_SECTIONS = [['products','Catalog'],['clients','Clienți'],['suppliers','Furnizori'],['purchases','Achiziții'],['transactions','Încasări și plăți'],['assets','Mijloace fixe'],['vehicles','Vehicule'],['trips','Foaie de parcurs']];
+const CHAT_SECTIONS = [['products','Catalog'],['clients','Clienți'],['suppliers','Furnizori'],['purchases','Achiziții'],['transactions','Încasări și plăți'],['assets','Mijloace fixe'],['vehicles','Vehicule'],['trips','Foaie de parcurs'],['time','Timp lucrat']];
 const CHAT_STARTERS = {
     general:[['Cum îmi pot crește venitul în anul care vine?'],['Ce am de plătit la stat și până când?'],['Curăță-mi catalogul: denumiri unitare, diacritice și traducerile în engleză.',['products']]],
     advice:[['De ce crezi că mi se potrivește?'],['Cum fac primul pas, concret?'],['Ce riscuri are?']],
@@ -3998,16 +3998,20 @@ function chatMarkdown(text) {
 // Changes to the data proposed in one answer: before → after, applied only with the owner's click.
 function chatChanges(message, at) {
     const open = message.changes.filter(change => change.status === 'proposed');
-    const label = (kind, key) => { const value = data.modules[kind]?.[2]?.[key]; return Array.isArray(value) ? value[0] : value || key; };
-    const value = text => text === '' ? '<span class="muted">gol</span>' : esc(text);
+    const timeLabels = {title:'Ce ai lucrat', project:'Proiect', date:'Data', minutes:'Durată', billable:'Facturabil'};
+    const label = (kind, key) => { if (kind === 'time') return timeLabels[key] || key; const value = data.modules[kind]?.[2]?.[key]; return Array.isArray(value) ? value[0] : value || key; };
+    // Time entries: the project's name and a readable duration instead of an id and minutes.
+    const shown = (kind, key, text) => kind !== 'time' ? text : key === 'project' ? data.rows.find(row => row.id === text)?.title || text : key === 'minutes' && /^\d+$/.test(text) ? duration(Number(text))
+        : key === 'billable' ? (text === '0' ? 'nu' : 'da') : text;
+    const value = (text, kind = '', key = '') => text === '' ? '<span class="muted">gol</span>' : esc(shown(kind,key,String(text)));
     return '<div class="chat-changes"><header><strong>Modificări propuse · ' + message.changes.length + '</strong>'
         + (open.length > 1 ? '<span><button type="button" class="small-button" data-chat="decide" data-decision="apply" data-at="' + at + '" data-n="all">✓ Aplică toate (' + open.length + ')</button>'
             + '<button type="button" class="text-button small-button" data-chat="decide" data-decision="reject" data-at="' + at + '" data-n="all">Respinge toate</button></span>' : '') + '</header><ul>'
         + message.changes.map(change => '<li class="chat-change is-' + change.status + '"><p><span class="badge">' + esc(chatSection(change.kind)) + '</span> <strong>' + (change.action === 'create' ? 'Nou: ' : change.action === 'delete' ? 'Șterge: ' : '')
             + (change.status === 'applied' && change.id ? '<a data-chat-nav href="' + href(change.kind,change.id) + '">' + esc(change.title || '(fără denumire)') + '</a>' : esc(change.title || '(fără denumire)')) + '</strong></p>'
-            + '<dl>' + (change.action === 'delete' ? Object.entries(change.before || {}).map(([key,before]) => '<div><dt>' + esc(label(change.kind,key)) + '</dt><dd><del>' + value(before) + '</del></dd></div>').join('') : '')
+            + '<dl>' + (change.action === 'delete' ? Object.entries(change.before || {}).map(([key,before]) => '<div><dt>' + esc(label(change.kind,key)) + '</dt><dd><del>' + value(before,change.kind,key) + '</del></dd></div>').join('') : '')
             + Object.entries(change.fields).map(([key,after]) => '<div><dt>' + esc(label(change.kind,key)) + '</dt><dd>'
-                + (change.action === 'update' ? '<del>' + value(change.before[key] ?? '') + '</del> → ' : '') + '<ins>' + value(after) + '</ins></dd></div>').join('') + '</dl>'
+                + (change.action === 'update' ? '<del>' + value(change.before[key] ?? '',change.kind,key) + '</del> → ' : '') + '<ins>' + value(after,change.kind,key) + '</ins></dd></div>').join('') + '</dl>'
             + (change.reason ? '<p class="muted small">' + esc(change.reason) + '</p>' : '')
             + (change.error ? '<p class="chat-change-error small">' + (change.status === 'failed' ? 'Nu poate fi aplicată: ' : '') + esc(change.error) + '</p>' : '')
             + '<div class="chat-change-actions">' + (change.status === 'proposed'
@@ -4383,7 +4387,7 @@ function timePage(id) {
             + (project.archived === '1' ? ' ' + badge('Arhivat') : '') + '</p></div><div class="actions"><button type="button" data-time="project" data-id="' + esc(project.id) + '">✎ Modifică proiectul</button>'
             + '<button type="button" data-time="add" data-project="' + esc(project.id) + '">＋ Interval manual</button></div></header>'
             + timerCard(project) + timeMetrics(entries) + (Number(project.budget) ? '<section class="card"><h2>Buget de ore</h2>' + budgetBar(project,timeTotal(entries)) + '</section>' : '') + shareCard(project)
-            + '<section class="card"><h2>Ore lucrate</h2>' + (timeEntryList(entries,false) || '<p class="muted">Pornește cronometrul sau adaugă un interval manual.</p>') + '</section>'
+            + '<section class="card"><header class="card-head"><h2>Ore lucrate</h2>' + timeViewSwitch() + '</header>' + (timeView === 'table' ? timesheet(project.id) : timeEntryList(entries,false) || '<p class="muted">Pornește cronometrul sau adaugă un interval manual.</p>') + '</section>'
             + '<button type="button" class="text-button danger-text" data-time="project-delete" data-id="' + esc(project.id) + '">Șterge proiectul</button>';
     }
     const entries = timeEntries();
@@ -4394,7 +4398,8 @@ function timePage(id) {
         + timerCard() + (projects.length ? timeMetrics(entries) : '')
         + (active.length ? '<div class="project-grid">' + active.map(projectCard).join('') + '</div>' : '')
         + (archived.length ? '<details class="todo-more"><summary>Proiecte arhivate (' + archived.length + ')</summary><div class="project-grid">' + archived.map(projectCard).join('') + '</div></details>' : '')
-        + (entries.length ? '<section class="card"><h2>Intervale recente</h2>' + timeEntryList(entries.slice(0,30),true) + '</section>' : '');
+        + (projects.length ? '<section class="card"><header class="card-head"><h2>' + (timeView === 'table' ? 'Pontaj' : 'Intervale recente') + '</h2>' + timeViewSwitch() + '</header>'
+            + (timeView === 'table' ? timesheet() : entries.length ? timeEntryList(entries.slice(0,30),true) : '<p class="muted">Pornește cronometrul sau adaugă un interval manual.</p>') + '</section>' : '');
 }
 
 function timeDialog(title, content, submit, work) {
@@ -4458,6 +4463,7 @@ function entryDialog(entry = {}, projectId = '') {
 // The description of the running timer is saved as soon as you leave the field, so the live report shows it.
 let timerNote = Promise.resolve();
 function bindTimePage() {
+    bindTimesheet();
     const title = q('#timer-title');
     if (!title) return;
     if (title.dataset.running) title.addEventListener('change',() => {
@@ -5075,6 +5081,106 @@ function bindPartnersPage() {
         partnerFilter = chip.dataset.partnerFilter;
         document.querySelectorAll('[data-partner-filter]').forEach(other => other.setAttribute('aria-pressed',String(other === chip)));
         draw();
+    });
+}
+
+// ---------- Timesheet: the entries of a month in an editable table; each cell is saved when you leave it ----------
+let timeView = (() => { try { return localStorage.getItem('contur-time-view') || 'list'; } catch { return 'list'; } })();
+let sheetMonth = '';
+const hm = minutes => Math.floor(minutes / 60) + ':' + String(minutes % 60).padStart(2,'0');
+
+function timeViewSwitch() {
+    return '<div class="chips" role="group" aria-label="Cum arăt orele">' + [['list','Listă'],['table','Tabel']].map(([value,label]) =>
+        '<button type="button" class="chip" data-time-view="' + value + '" aria-pressed="' + (timeView === value) + '">' + label + '</button>').join('') + '</div>';
+}
+
+function timesheet(projectId = '') {
+    const month = sheetMonth || monthOf(data.today);
+    const projects = timeProjects();
+    const rows = timeEntries(projectId).filter(entry => monthOf(entry.date) === month);
+    const defaultProject = projectId || timeEntries()[0]?.project || projects.find(item => item.archived !== '1')?.id || '';
+    const options = current => projects.filter(item => item.archived !== '1' || item.id === current).map(item => '<option value="' + esc(item.id) + '"' + (item.id === current ? ' selected' : '') + '>' + esc(item.title) + '</option>').join('');
+    const row = entry => entry.running
+        ? '<tr class="is-running"><td>' + esc(shortDate(entry.date)) + '</td><td>' + esc(projectOf(entry).title) + '</td><td>' + esc(entry.title || '') + '</td><td><i class="live-dot"></i> în curs</td><td></td><td></td></tr>'
+        : '<tr data-id="' + esc(entry.id || '') + '" data-revision="' + esc(entry.revision || '') + '">'
+            + '<td><input type="date" name="date" value="' + esc(entry.date || data.today) + '" max="' + data.today + '" aria-label="Data"></td>'
+            + '<td><select name="project" aria-label="Proiect">' + options(entry.project || defaultProject) + '</select></td>'
+            + '<td><input name="title" value="' + esc(entry.title || '') + '" maxlength="500" placeholder="' + (entry.id ? '' : 'Ce ai lucrat') + '" aria-label="Ce ai lucrat"></td>'
+            + '<td><input name="duration" value="' + (entry.id ? hm(entry.minutes) : '') + '" placeholder="1:30" inputmode="decimal" aria-label="Durată"></td>'
+            + '<td class="sheet-check"><input type="checkbox" name="billable" aria-label="Facturabil"' + (entry.billable === '0' ? '' : ' checked') + '></td>'
+            + '<td class="sheet-actions"><span class="sheet-state" aria-live="polite">' + (entry.id ? '' : '＋') + '</span>' + (entry.id ? '<button type="button" class="text-button" data-sheet="delete" aria-label="Șterge intervalul">✕</button>' : '') + '</td></tr>';
+    const total = timeTotal(rows), billable = timeTotal(rows.filter(entry => entry.billable !== '0'));
+    return '<div class="sheet-tools"><label class="field"><span>Luna</span><input type="month" data-sheet-month value="' + month + '" max="' + monthOf(data.today) + '"></label>'
+        + '<p class="form-help">Fiecare celulă se salvează când ieși din ea. Durata: 1:30, 1.5 sau 45m. Enter te duce pe rândul următor. Primul rând e pentru un interval nou.</p></div>'
+        + (projects.length ? '<div class="table-wrap"><table class="timesheet" data-project="' + esc(projectId) + '"><thead><tr><th>Data</th><th>Proiect</th><th>Ce ai lucrat</th><th>Durată</th><th>Facturabil</th><th><span class="visually-hidden">Acțiuni</span></th></tr></thead><tbody>'
+            + (month === monthOf(data.today) || !rows.length ? row({date:month === monthOf(data.today) ? data.today : month + '-01', project:defaultProject}) : '')
+            + rows.map(row).join('') + '</tbody><tfoot><tr><th colspan="3">Total ' + esc(monthLabel(month)) + '</th><td data-sheet-total>' + duration(total) + '</td><td data-sheet-billable>' + duration(billable) + ' facturabil</td><td></td></tr></tfoot></table></div>'
+            : '<p class="muted">Adaugă întâi un proiect.</p>');
+}
+
+function bindTimesheet() {
+    document.querySelectorAll('[data-time-view]').forEach(chip => chip.onclick = () => {
+        timeView = chip.dataset.timeView;
+        try { localStorage.setItem('contur-time-view',timeView); } catch {}
+        render();
+    });
+    const month = q('[data-sheet-month]');
+    if (month) month.onchange = () => { sheetMonth = month.value || monthOf(data.today); render(); };
+    const table = q('table.timesheet');
+    if (!table) return;
+    const totals = () => {
+        const rows = timeEntries(table.dataset.project).filter(entry => monthOf(entry.date) === (sheetMonth || monthOf(data.today)));
+        q('[data-sheet-total]',table).textContent = duration(timeTotal(rows));
+        q('[data-sheet-billable]',table).textContent = duration(timeTotal(rows.filter(entry => entry.billable !== '0'))) + ' facturabil';
+    };
+    const save = async tr => {
+        const field = name => q('[name=' + name + ']',tr);
+        if (!tr.dataset.id && !field('duration').value.trim()) return;    // a new row waits for its duration
+        const state = q('.sheet-state',tr);
+        state.textContent = '…';
+        state.title = '';
+        tr.classList.remove('has-error');
+        try {
+            const {record} = await api('time-save',{id:tr.dataset.id, revision:tr.dataset.revision, date:field('date').value, project:field('project').value, title:field('title').value,
+                duration:field('duration').value, billable:field('billable').checked ? '1' : ''});
+            const index = data.rows.findIndex(item => item.id === record.id);
+            if (index >= 0) data.rows[index] = record; else data.rows.push(record);
+            if (!tr.dataset.id) {
+                // A new entry: the table is drawn again, with a fresh empty row to keep typing.
+                render();
+                q('table.timesheet tbody tr:not(.is-running) [name=title]')?.focus();
+                return toast('Interval adăugat');
+            }
+            tr.dataset.revision = record.revision;
+            field('duration').value = hm(record.minutes);
+            state.textContent = '✓';
+            totals();
+        } catch (failure) {
+            tr.classList.add('has-error');
+            state.textContent = '⚠';
+            state.title = failure.message;
+            toast(failure.message,'error');
+        }
+    };
+    table.addEventListener('change',event => { const tr = event.target.closest('tr[data-id]'); if (tr) save(tr); });
+    table.addEventListener('keydown',event => {
+        if (event.key !== 'Enter' || event.target.tagName === 'SELECT') return;
+        event.preventDefault();
+        const name = event.target.name, rows = [...table.querySelectorAll('tbody tr[data-id]')], index = rows.indexOf(event.target.closest('tr'));
+        event.target.blur();
+        q('[name=' + name + ']',rows[index + 1] || rows[0])?.focus();
+    });
+    table.addEventListener('click',async event => {
+        if (!event.target.closest('[data-sheet=delete]')) return;
+        const tr = event.target.closest('tr');
+        if (!await confirmAction('Ștergi intervalul?','Intervalul din ' + shortDate(q('[name=date]',tr).value) + ' se șterge definitiv.','Șterge')) return;
+        try {
+            await api('time-delete',{id:tr.dataset.id});
+            data.rows = data.rows.filter(item => item.id !== tr.dataset.id);
+            tr.remove();
+            totals();
+            toast('Interval șters');
+        } catch (failure) { toast(failure.message,'error'); }
     });
 }
 
