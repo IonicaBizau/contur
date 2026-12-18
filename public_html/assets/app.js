@@ -4367,7 +4367,7 @@ function timerCard(project) {
 function timeMetrics(entries) {
     const month = entries.filter(entry => monthOf(entry.date) === monthOf(data.today));
     const tiles = [['Azi',entries.filter(entry => entry.date === data.today)], ['Săptămâna aceasta',entries.filter(entry => entry.date >= weekStart(data.today))], ['Luna aceasta',month], ['Total',entries]];
-    return '<div class="metrics">' + tiles.map(([label,rows]) => '<article class="card metric"><p>' + label + '</p><strong>' + duration(timeTotal(rows)) + '</strong><span class="muted small">' + (timeValue(rows) || '&nbsp;') + '</span></article>').join('') + '</div>';
+    return '<div class="card metrics time-strip">' + tiles.map(([label,rows]) => '<div class="time-stat"><span>' + label + '</span><strong>' + duration(timeTotal(rows)) + '</strong>' + (timeValue(rows) ? '<small>' + timeValue(rows) + '</small>' : '') + '</div>').join('') + '</div>';
 }
 
 function timeEntryList(entries, withProject) {
@@ -4391,10 +4391,31 @@ function budgetBar(project, minutes) {
 function projectCard(project) {
     const entries = timeEntries(project.id);
     const running = runningEntries().some(entry => entry.project === project.id);
-    return '<article class="card project-card' + (running ? ' is-running' : '') + '"><header><div><h3><a data-nav href="' + href('time',project.id) + '">' + esc(project.title) + '</a></h3><p class="muted small">' + (project.rate ? format(Number(project.rate)) + ' ' + (project.currency || 'EUR') + ' / oră' : 'Fără tarif') + '</p></div>'
-        + (running ? '<span class="live-dot" title="Cronometrul merge"></span>' : project.archived === '1' ? badge('Arhivat') : '<button type="button" class="round-play" data-time="start" data-project="' + esc(project.id) + '" aria-label="Pornește cronometrul pentru ' + esc(project.title) + '">▶</button>') + '</header>'
-        + '<p class="project-hours"><strong>' + duration(timeTotal(entries)) + '</strong> <span class="muted">' + duration(timeTotal(entries.filter(entry => monthOf(entry.date) === monthOf(data.today)))) + ' luna aceasta</span></p>'
-        + budgetBar(project,timeTotal(entries)) + (!project.client && project.share ? '<footer class="small muted">🔗 Raport partajat</footer>' : '') + '</article>';
+    const month = timeTotal(entries.filter(entry => monthOf(entry.date) === monthOf(data.today)));
+    const used = Number(project.budget) ? timeTotal(entries) / 60 / Number(project.budget) * 100 : 0;
+    return '<li class="project-row' + (running ? ' is-running' : '') + (project.archived === '1' ? ' is-archived' : '') + '">'
+        + (running ? '<span class="row-live" title="Cronometrul merge"><i class="live-dot"></i></span>' : project.archived === '1' ? '<span class="row-live" aria-hidden="true">·</span>'
+            : '<button type="button" class="round-play" data-time="start" data-project="' + esc(project.id) + '" aria-label="Pornește cronometrul pentru ' + esc(project.title) + '">▶</button>')
+        + '<div class="row-name"><a data-nav href="' + href('time',project.id) + '">' + esc(project.title) + '</a><small>' + (project.rate ? format(Number(project.rate)) + ' ' + esc(project.currency || 'EUR') + ' / oră' : 'fără tarif')
+            + (!project.client && project.share ? ' · 🔗 raport' : '') + '</small></div>'
+        + '<div class="row-num"><strong>' + (month ? duration(month) : '—') + '</strong><small>luna aceasta</small></div>'
+        + '<div class="row-num"><strong>' + duration(timeTotal(entries)) + '</strong><small>total</small></div>'
+        + '<div class="row-budget">' + (used ? '<progress class="bar" max="100" value="' + Math.min(100,used) + '"></progress><small class="' + (used > 100 ? 'overdue-text' : '') + '">' + Math.round(used) + '% din ' + esc(Number(project.budget)) + 'h</small>' : '') + '</div>'
+        + '<button type="button" class="icon-button" data-time="project" data-id="' + esc(project.id) + '" aria-label="Modifică ' + esc(project.title) + '" title="Modifică proiectul">✎</button></li>';
+}
+
+// Budgets and the client's report on one line: the project's budget, the client's (all projects), the report link.
+function projectOverview(project, entries) {
+    const parts = [];
+    if (Number(project.budget)) parts.push('<div class="overview-item"><span>Buget proiect</span>' + budgetBar(project,timeTotal(entries)) + '</div>');
+    if (project.client && clientBudget(project.client)) parts.push('<div class="overview-item"><span>Buget client · toate proiectele</span>' + clientBudgetBar(project.client) + '</div>');
+    if (!project.client) return (parts.length ? '<section class="card project-overview">' + parts.join('') + '</section>' : '') + shareCard(project);
+    const settings = clientReportOf(project.client);
+    parts.push('<div class="overview-item overview-report"><span>Raport pentru ' + esc(timeClient(project)) + '</span><div class="overview-actions">'
+        + (settings?.share ? '<span class="badge success">Activ</span> ' : '<small class="muted">un link pentru toate proiectele</small>')
+        + '<button type="button" class="small-button" data-client-report="' + esc(project.client) + '">🔗 ' + (settings?.share ? 'Linkul' : 'Raport și buget') + '</button></div></div>');
+    return '<section class="card project-overview">' + parts.join('') + '</section>'
+        + (project.share ? '<p class="form-help old-link">Proiectul are și un link vechi, doar al lui, încă activ. <button type="button" class="text-button danger-text" data-time="share" data-mode="off">Oprește linkul vechi</button></p><p role="alert"></p>' : '');
 }
 
 function shareCard(project) {
@@ -4445,21 +4466,20 @@ function timePage(id) {
             + [timeClient(project) ? '<a data-nav href="' + href('clients',project.client) + '">' + esc(timeClient(project)) + '</a>' : 'Fără client', Number(project.rate) ? format(project.rate) + ' ' + esc(project.currency) + ' / oră' : ''].filter(Boolean).join(' · ')
             + (project.archived === '1' ? ' ' + badge('Arhivat') : '') + '</p></div><div class="actions"><button type="button" data-time="project" data-id="' + esc(project.id) + '">✎ Modifică proiectul</button>'
             + '<button type="button" data-time="add" data-project="' + esc(project.id) + '">＋ Interval manual</button></div></header>'
-            + timerCard(project) + timeMetrics(entries) + (Number(project.budget) ? '<section class="card"><h2>Buget de ore</h2>' + budgetBar(project,timeTotal(entries)) + '</section>' : '')
-            + (project.client && clientBudget(project.client) ? '<section class="card"><h2>Bugetul clientului</h2><p class="muted small">' + esc(timeClient(project)) + ', pe toate proiectele</p>' + clientBudgetBar(project.client) + '</section>' : '') + shareCard(project)
+            + timerCard(project) + timeMetrics(entries) + projectOverview(project, entries)
             + projectRequests(project)
             + '<section class="card"><header class="card-head"><h2>Ore lucrate</h2>' + timeViewSwitch() + '</header>' + (timeView === 'table' ? timesheet(project.id) : timeEntryList(entries,false) || '<p class="muted">Pornește cronometrul sau adaugă un interval manual.</p>') + '</section>'
             + '<button type="button" class="text-button danger-text" data-time="project-delete" data-id="' + esc(project.id) + '">Șterge proiectul</button>';
     }
     const entries = timeEntries();
     const active = projects.filter(item => item.archived !== '1'), archived = projects.filter(item => item.archived === '1');
-    return '<header class="page-head"><div><h1>Timp lucrat</h1><p class="muted">Cronometrează munca pe proiecte și trimite clientului un raport live.</p></div><div class="actions">'
+    return '<header class="page-head"><div><h1>Timp lucrat</h1><p class="muted">Proiectele, pe clienți. Un raport live pentru fiecare client.</p></div><div class="actions">'
         + (active.length > 1 ? '<label class="check parallel-switch"><input type="checkbox" data-time-parallel' + (data.timeParallel ? ' checked' : '') + '> Cronometre în paralel</label>' : '')
         + (active.length ? '<button type="button" data-time="add">＋ Interval manual</button>' : '') + '<button type="button" class="' + (active.length ? '' : 'primary') + '" data-time="project">＋ Proiect</button></div></header>'
         + (!projects.length ? '<section class="card empty"><h2>Adaugă primul proiect</h2><p class="muted">Alege clientul și, dacă vrei, tariful pe oră. Apoi pornești cronometrul dintr-un click și îi trimiți clientului un link cu orele lucrate și facturile lui.</p><button type="button" class="primary" data-time="project">＋ Proiect</button></section>' : '')
         + timerCard() + (projects.length ? timeMetrics(entries) : '')
         + (active.length ? projectGroups(active) : '')
-        + (archived.length ? '<details class="todo-more"><summary>Proiecte arhivate (' + archived.length + ')</summary><div class="project-grid">' + archived.map(projectCard).join('') + '</div></details>' : '')
+        + (archived.length ? '<details class="todo-more archived-projects"><summary>Proiecte arhivate (' + archived.length + ')</summary><ul class="project-rows card">' + archived.map(projectCard).join('') + '</ul></details>' : '')
         + (projects.length ? '<section class="card"><header class="card-head"><h2>' + (timeView === 'table' ? 'Pontaj' : 'Intervale recente') + '</h2>' + timeViewSwitch() + '</header>'
             + (timeView === 'table' ? timesheet() : entries.length ? timeEntryList(entries.slice(0,30),true) : '<p class="muted">Pornește cronometrul sau adaugă un interval manual.</p>') + '</section>' : '');
 }
@@ -4574,7 +4594,7 @@ app.addEventListener('click',async event => {
     const action = trigger.dataset.time;
     const row = data.rows.find(item => item.id === trigger.dataset.id);
     const project = data.rows.find(item => item.kind === 'projects' && item.id === route().id);
-    if (action === 'project') return projectDialog(row);
+    if (action === 'project') return projectDialog(row || (trigger.dataset.client ? {client:trigger.dataset.client} : undefined));
     if (action === 'add') return entryDialog({},trigger.dataset.project);
     if (action === 'edit') return entryDialog(row);
     trigger.disabled = true;
@@ -5292,11 +5312,14 @@ function projectGroups(projects) {
         .map(([clientId, list]) => {
             const client = data.rows.find(row => row.id === clientId);
             const settings = clientReportOf(clientId);
-            return '<section class="client-group"><header class="client-group-head"><div><h2>' + (client ? '<a data-nav href="' + href('clients',client.id) + '">' + esc(client.title) + '</a>' : 'Fără client') + '</h2>'
-                + '<p class="muted small">' + (list.length === 1 ? 'un proiect' : list.length + ' proiecte') + ' · ' + duration(monthMinutes(list)) + ' luna aceasta</p></div>'
-                + (client ? '<button type="button" class="' + (settings?.share ? 'is-shared' : '') + '" data-client-report="' + esc(client.id) + '">' + (settings?.share ? '🔗 Raport activ' : '🔗 Raport și buget') + '</button>' : '') + '</header>'
-                + (client && clientBudget(client.id) ? '<div class="client-budget"><span class="small muted">Bugetul clientului, pe toate proiectele</span>' + clientBudgetBar(client.id) + '</div>' : '')
-                + '<div class="project-grid">' + list.map(projectCard).join('') + '</div></section>';
+            const budget = client ? clientBudget(client.id) : 0;
+            const used = budget ? clientMinutes(client.id) / 60 / budget * 100 : 0;
+            return '<section class="card client-group"><header class="client-group-head"><div class="client-name"><h2>' + (client ? '<a data-nav href="' + href('clients',client.id) + '">' + esc(client.title) + '</a>' : 'Fără client') + '</h2>'
+                + '<small>' + (list.length === 1 ? 'un proiect' : list.length + ' proiecte') + ' · ' + duration(monthMinutes(list)) + ' luna aceasta</small></div>'
+                + (budget ? '<div class="client-budget" title="Bugetul clientului, pe toate proiectele"><progress class="bar" max="100" value="' + Math.min(100,used) + '"></progress><small class="' + (used > 100 ? 'overdue-text' : '') + '">Buget client: ' + Math.round(used) + '% din ' + esc(budget) + 'h</small></div>' : '')
+                + '<div class="client-actions">' + (client ? '<button type="button" class="small-button' + (settings?.share ? ' is-shared' : '') + '" data-client-report="' + esc(client.id) + '">' + (settings?.share ? '🔗 Raport activ' : '🔗 Raport și buget') + '</button>' : '')
+                + '<button type="button" class="small-button" data-time="project" data-client="' + esc(clientId) + '" aria-label="Proiect nou' + (client ? ' pentru ' + esc(client.title) : '') + '">＋ Proiect</button></div></header>'
+                + '<ul class="project-rows">' + list.map(projectCard).join('') + '</ul></section>';
         }).join('');
 }
 
@@ -5809,7 +5832,7 @@ function render() {
         + '</nav></aside><div class="workspace"><button type="button" data-action="menu" class="menu-backdrop" aria-label="Închide meniul" tabindex="-1"></button><header class="topbar"><button type="button" data-action="menu" class="menu" aria-label="Meniu" aria-controls="main-navigation" aria-expanded="false">☰</button>'
         + '<button type="button" class="palette-trigger" data-action="palette" aria-keyshortcuts="Control+K Meta+K"><span>⌕ Caută sau sari la…</span><kbd>' + (/Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl') + ' K</kbd></button><a class="card-trigger" data-nav href="' + href('card') + '"' + (page === 'card' ? ' aria-current="page"' : '') + ' title="Datele firmei: CUI, IBAN" aria-label="Datele firmei: CUI, IBAN"><span aria-hidden="true">🪪</span> CUI</a>'
         + '<div class="topbar-actions">' + timerChip() + '<a class="primary small-button" data-nav href="' + href('invoices','new') + '">＋ Factură</a><span class="topbar-name">' + esc(data.profile.name) + '</span>'
-        + button('Ieși','logout','class="text-button"') + '</div></header><main id="content" tabindex="-1">' + content + '</main>' + appFooter() + '</div></div>';
+        + button('Ieși','logout','class="text-button"') + '</div></header><main id="content" tabindex="-1" data-page="' + esc(page) + '">' + content + '</main>' + appFooter() + '</div></div>';
     if (q('#filter')) q('#filter').oninput = () => filterList(page);
     if (q('#year-filter')) q('#year-filter').onchange = () => { invoiceYear = q('#year-filter').value; filterList(page); };
     if (page === 'yearend') syncYearEndSheets();
