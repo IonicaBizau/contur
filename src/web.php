@@ -714,6 +714,9 @@ try {
     if ($action === 'recurring' && $method === 'POST') {
         respond(['recurring' => (object) saveRecurring($db, $input)]);
     }
+    if ($action === 'reminder-done' && $method === 'POST') {
+        respond(['record' => reminderDone($db, (string) ($input['id'] ?? ''))]);
+    }
     if ($action === 'backup-settings' && $method === 'POST') {
         respond(['backup' => saveAutoBackup($db, $input)]);
     }

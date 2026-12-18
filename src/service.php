@@ -56,6 +56,19 @@ function saveStandard(PDO $db, string $kind, array $input, ?array $existing): ar
             throw new DomainException('Seria are deja facturi emise. Următorul număr continuă de la ultima factură.');
         }
     }
+    if ($kind === 'reminders') {
+        if (!dateValue($values['date'])) {
+            throw new DomainException('Alege data mementoului.');
+        }
+        $values['repeat'] = $values['repeat'] ?: 'O singură dată';
+        $values['lead'] = $values['lead'] === '' ? '7' : $values['lead'];
+        if (!preg_match('/^\d{1,3}$/D', $values['lead']) || (int) $values['lead'] > 365) {
+            throw new DomainException('Anunțul se dă cu 0 până la 365 de zile înainte.');
+        }
+        $values['lead'] = (string) (int) $values['lead'];
+        $values['status'] = $existing['status'] ?? 'Activ';
+        $values['done_at'] = $existing['done_at'] ?? '';
+    }
     if ($kind === 'suppliers' && $values['deductible'] !== '') {
         if (!is_numeric($values['deductible']) || $values['deductible'] < 0 || $values['deductible'] > 100) {
             throw new DomainException('Procentul deductibil trebuie să fie între 0 și 100.');
@@ -504,6 +517,52 @@ function estimate2026(array $rows, array $input): array
     ];
 }
 
+// The next date of a repeating reminder; the day of the month is kept (31 → the last day of shorter months).
+function reminderNext(string $date, string $repeat): string
+{
+    $months = ['Lunar' => 1, 'La 3 luni' => 3, 'La 6 luni' => 6, 'Anual' => 12][$repeat] ?? 0;
+    if ($months === 0) {
+        return '';
+    }
+    $day = (int) substr($date, 8, 2);
+    $first = (new DateTimeImmutable(substr($date, 0, 7) . '-01'))->modify('+' . $months . ' months');
+    return $first->format('Y-m-') . sprintf('%02d', min($day, (int) $first->format('t')));
+}
+
+// "Done" for the current date: a repeating reminder moves to its next date, a one-time one is finished.
+function reminderDone(PDO $db, string $id, ?DateTimeImmutable $now = null): array
+{
+    $reminder = record($db, $id);
+    if ($reminder['kind'] !== 'reminders') {
+        throw new DomainException('Mementoul nu există.');
+    }
+    $next = reminderNext((string) $reminder['date'], (string) ($reminder['repeat'] ?? ''));
+    $values = array_diff_key($reminder, ['id' => 1, 'kind' => 1, 'revision' => 1]);
+    $values['done_at'] = ($now ?? new DateTimeImmutable())->format('Y-m-d');
+    if ($next !== '') {
+        $values['date'] = $next;
+    } else {
+        $values['status'] = 'Finalizat';
+    }
+    return writeRecord($db, 'reminders', $values, $reminder);
+}
+
+// Reminders whose notice period has started: [reminder, first day of notice].
+function remindersDue(array $rows, DateTimeImmutable $today): array
+{
+    $due = [];
+    foreach ($rows as $row) {
+        if ($row['kind'] !== 'reminders' || ($row['status'] ?? 'Activ') === 'Finalizat' || !dateValue((string) ($row['date'] ?? ''))) {
+            continue;
+        }
+        $from = (new DateTimeImmutable($row['date']))->modify('-' . (int) ($row['lead'] ?? 7) . ' days');
+        if ($from <= $today) {
+            $due[] = [$row, $from->format('Y-m-d')];
+        }
+    }
+    return $due;
+}
+
 // Odometer readings per vehicle and month: {vehicleId: {YYYY-MM: {start, end}}}. Compared on the trip log with the km recorded.
 function odometers(PDO $db): array
 {
@@ -662,6 +721,9 @@ function calendarItems(array $rows, ?DateTimeImmutable $today = null, array $off
                 'status' => in_array($row['efactura']['status'] ?? '', ['Validată', 'În prelucrare'], true) ? 'Finalizat' : 'Deschis',
                 'target_kind' => 'invoices', 'id' => $row['id'],
             ];
+        }
+        if ($row['kind'] === 'reminders' && ($row['status'] ?? 'Activ') !== 'Finalizat' && dateValue((string) ($row['date'] ?? '')) && !in_array('reminders', $off, true)) {
+            $items[] = ['title' => 'Memento · ' . $row['title'], 'type' => 'După caz', 'date' => $row['date'], 'status' => 'Deschis', 'target_kind' => 'reminders', 'id' => $row['id'], 'source' => 'reminder'];
         }
         if ($row['kind'] === 'documents' && !empty($row['expires'])) {
             $items[] = [

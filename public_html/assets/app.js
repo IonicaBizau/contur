@@ -324,7 +324,7 @@ function auth(state) {
 }
 
 const groups = {
-    'Activitate': [['home','Acasă','◈'], ['invoices','Facturi','▤'], ['clients','Clienți','◎'], ['time','Timp lucrat','◷'], ['transactions','Încasări și plăți','⇄'], ['purchases','Achiziții','⊞'], ['growth','Creștere','↗'], ['scout','Asistent AI','✧'], ['reports','Raport anual','▨'], ['yearend','Dosarul anului','▦'], ['tutorials','Tutoriale','✦']],
+    'Activitate': [['home','Acasă','◈'], ['invoices','Facturi','▤'], ['reminders','Mementouri','⏰'], ['clients','Clienți','◎'], ['time','Timp lucrat','◷'], ['transactions','Încasări și plăți','⇄'], ['purchases','Achiziții','⊞'], ['growth','Creștere','↗'], ['scout','Asistent AI','✧'], ['reports','Raport anual','▨'], ['yearend','Dosarul anului','▦'], ['tutorials','Tutoriale','✦']],
     'Administrare': [['card','Datele firmei','🪪'], ['documents','Documente','▱'], ['employees','Angajați','◉'], ['payroll','Salarizare','▥'], ['guides','Declarații ANAF','◇'], ['vat','TVA UE · D390','€'], ['efactura','e-Factura','⇪'], ['filings','Depuneri și recipise','▢'], ['taxes','Taxe anuale','◐'], ['calendar','Calendar','▦']],
     'Evidență': [['suppliers','Furnizori','◌'], ['products','Catalog','⊡'], ['series','Serii facturi','№'], ['inventory','Stoc și inventar','▧'], ['assets','Mijloace fixe','▣'], ['vehicles','Vehicule','▰'], ['trips','Foaie de parcurs','⇢'], ['settings','Setări','⚙']],
 };
@@ -774,6 +774,7 @@ function bindFinancialForm(form, page, row) {
 }
 
 const formGuides = {
+    reminders: 'Scrie ce ai de făcut și când. Pentru o factură care se repetă (reînnoirea unui domeniu, un abonament), alege clientul și factura de copiat: la termen, butonul din „De făcut” o pregătește.',
     clients: 'Introdu numele clientului. Alege tipul și completează datele de identificare și contact dacă le ai.',
     suppliers: 'Introdu denumirea furnizorului. Completează datele fiscale și adresa dacă le ai; pentru țară folosește codul ISO, de exemplu RO.',
     products: 'Introdu denumirea în română și, pentru facturi bilingve, în engleză. Descrierile apar sub denumire pe factură. Data viitoare alegi serviciul din listă și se completează totul automat.',
@@ -796,6 +797,7 @@ const optionalFields = {
     vehicles: ['owner','reference','consumption'],
     assets: ['reference','body'],
     trips: ['client','reference'],
+    reminders: ['invoice','body'],
     employees: ['address'],
     filings: ['amount','paid','reference','body'],
     calendar: ['body','status'],
@@ -809,6 +811,7 @@ const requiredFields = {
 
 function standardForm(page, row) {
     const [title,singular,fields] = data.modules[page];
+    if (page === 'reminders' && !row.id) { row.repeat ||= 'Anual'; row.lead ||= '14'; }
     // A receipt ("＋ Bon fiscal"): fuel by default, paid, 50% deductible from the category.
     if (page === 'purchases' && !row.id && new URLSearchParams(location.search).get('bon') === '1') {
         row.title ||= 'Carburant';
@@ -1037,6 +1040,8 @@ function efacturaDeadline(issued) {
     }
     return day;
 }
+
+const dateValid = date => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && Number.isFinite(Date.parse(date + 'T00:00:00Z'));
 
 function addInvoiceDays(date, days) {
     if (!date) return '';
@@ -1289,7 +1294,9 @@ function invoiceView(row) {
     return '<a data-nav class="back" href="' + href('invoices') + '">← Facturi</a><header class="page-head"><div class="title-row"><h1>' + esc(row.title) + '</h1>' + badge(state) + '</div><div class="actions">'
         + (canPay ? button('✓ Înregistrează încasarea','pay','class="primary"') : '')
         + (invoiceLock(row) ? '' : '<a class="secondary" data-nav href="' + href('invoices',row.id) + '?edit=1">✎ Modifică factura</a>')
-        + button('✉ Trimite pe e-mail','email-invoice') + button('Tipărește / salvează PDF','print') + button('Duplică factura','duplicate') + button('Creează ciornă storno','storno') + '</div></header><p role="alert"></p>'
+        + button('✉ Trimite pe e-mail','email-invoice') + button('Tipărește / salvează PDF','print') + button('Duplică factura','duplicate') + button('Creează ciornă storno','storno')
+        + (pageOff('reminders') || !dateValid(row.date) ? '' : '<a class="secondary" data-nav href="' + newRecord('reminders',{title:'Facturează din nou: ' + ((row.lines || [])[0]?.title || row.title), client:row.client || '', invoice:row.id, date:shiftMonth(monthOf(row.date),12) + row.date.slice(7), repeat:'Anual'}) + '">⏰ Amintește-mi</a>')
+        + '</div></header><p role="alert"></p>'
         + emailHistory(row)
         + (row.amended_at ? '<p class="muted small">Modificată ' + (row.amendments > 1 ? 'de ' + row.amendments + ' ori, ultima dată ' : '') + esc(String(row.amended_at).slice(0,16).replace('T',' ')) + '.</p>' : '')
         + (vatIds.warning ? '<p class="notice warn">' + vatIds.warning + '</p>' : '')
@@ -1458,6 +1465,7 @@ const formExamples = {
     assets: {title:'Ex.: Laptop MacBook Pro', amount:'Ex.: 6000.00', life:'Ex.: 36', reference:'Ex.: Factura EMAG 123456'},
     inventory: {title:'Ex.: Cană albă 330 ml', quantity:'Ex.: 24', reference:'Ex.: Factura furnizor FCT-118', amount:'Ex.: 180.00'},
     vehicles: {title:'Ex.: Dacia Logan gri', registration:'Ex.: CJ 12 ABC', vin:'Ex.: 17 caractere, din talon', owner:'Ex.: Ion Popescu (tu, ca persoană fizică)', reference:'Ex.: Comodat nr. 1 din 02.01.2026'},
+    reminders: {title:'Ex.: Facturează reînnoirea domeniului exemplu.ro', lead:'Ex.: 14', body:'Ex.: 1 an, 89 lei; plătește înainte de 20 martie'},
     trips: {title:'Ex.: Montaj la client Pixel Pirați', route:'Ex.: Cluj-Napoca → Turda → Cluj-Napoca', quantity:'Ex.: 64', reference:'Ex.: 6,5 l/100 km'},
     employees: {title:'Ex.: Maria Ionescu', role:'Ex.: Asistent manager · 334302', location:'Ex.: Sediul PFA, Cluj-Napoca', amount:'Ex.: 4325', address:'Ex.: Str. Lalelelor nr. 2, Cluj-Napoca'},
     payroll: {title:'Ex.: Salariu martie · Maria'},
@@ -1467,6 +1475,7 @@ const formExamples = {
 
 // [emoji, ce este, exemplu, tutorial asociat]
 const explainers = {
+    reminders: ['⏰','Mementourile te anunță la timp, în aplicație și pe e-mail: o factură de reînnoire (domeniu, găzduire, abonament), un contract care expiră, orice ai de ținut minte. Cele care se repetă trec singure la data următoare.','„Facturează reînnoirea domeniului exemplu.ro” · anual, pe 15 martie · anunță-mă cu 14 zile înainte · client Pixel Pirați.'],
     clients: ['🤝','Oamenii și firmele care te plătesc. Îi salvezi o dată, apoi îi alegi din listă pe fiecare factură.','Pixel Pirați SRL, CUI RO12345678, Cluj-Napoca. Pentru o firmă din UE treci codul de TVA cu prefixul țării, de exemplu DE123456789.'],
     suppliers: ['🏪','Cei de la care cumperi pentru PFA: magazine, programe, contabil, benzinărie.','Papetăria Veselă SRL, de la care iei hârtie și tonere.'],
     products: ['🍽️','Catalogul este „meniul” tău: ce vinzi, în ce unitate și la ce preț. Îl alegi din listă pe factură și nu mai scrii de fiecare dată.','„Mentenanță site” · lună · 300 lei. „Oră de consultanță” · oră · 150 lei.'],
@@ -2866,6 +2875,18 @@ function todos() {
         });
     });
 
+    // Reminders the owner set: from the notice day on, until marked done (a repeating one then moves to its next date).
+    data.rows.filter(row => row.kind === 'reminders' && row.status !== 'Finalizat' && row.date && addInvoiceDays(row.date,-Number(row.lead ?? 7)) <= today).forEach(row => {
+        const client = row.client && data.rows.find(item => item.id === row.client)?.title;
+        const source = row.invoice && data.rows.find(item => item.id === row.invoice && item.kind === 'invoices');
+        add({
+            key:'reminder:' + row.id, group:'Mementouri', title:row.title,
+            detail:[client, row.repeat && row.repeat !== 'O singură dată' ? row.repeat.toLowerCase() : '', row.body].filter(Boolean).join(' · ') || 'Memento',
+            due:row.date, href:source ? href('invoices','new') + '?from=' + encodeURIComponent(source.id) : row.client ? href('invoices','new') + '?client=' + encodeURIComponent(row.client) : href('reminders',row.id),
+            cta:source || row.client ? 'Pregătește factura' : 'Deschide', dismiss:row.repeat && row.repeat !== 'O singură dată' ? '✓ Gata, până data viitoare' : '✓ Gata',
+        });
+    });
+
     // Unpaid issued invoices past due
     issued.filter(row => invoiceState(row) === 'Restantă').forEach(row => add({
         key:'unpaid:' + row.id, manual:false, group:'Încasări',
@@ -3007,7 +3028,7 @@ function todos() {
     });
 
     // Calendar / filings deadlines in the next 21 days
-    data.calendar.filter(item => !['Finalizat','Acceptată','Depusă'].includes(item.status) && item.date && daysBetween(today,item.date) <= 21 && item.target_kind !== 'invoices' && item.source !== 'declaration')
+    data.calendar.filter(item => !['Finalizat','Acceptată','Depusă'].includes(item.status) && item.date && daysBetween(today,item.date) <= 21 && item.target_kind !== 'invoices' && item.source !== 'declaration' && item.source !== 'reminder')
         .forEach(item => add({
             key:'cal:' + item.id, manual:false, group:'Termene', title:item.title,
             detail:item.type === 'Obligatoriu' ? 'Termen obligatoriu din calendar.' : 'Termen din calendar.',
@@ -3015,7 +3036,7 @@ function todos() {
         }));
 
     // Tasks of features turned off in Settings.
-    const owner = {'efactura:':'efactura', 'ef-received:':'efactura', 'd390:':'vat', 'd301:':'vat', 'payroll:':'staff', 'd112:':'staff', 'inventory:':'inventory', 'yearend:':'yearend'};
+    const owner = {'reminder:':'reminders', 'efactura:':'efactura', 'ef-received:':'efactura', 'd390:':'vat', 'd301:':'vat', 'payroll:':'staff', 'd112:':'staff', 'inventory:':'inventory', 'yearend:':'yearend'};
     const shown = items.filter(item => !Object.entries(owner).some(([prefix,feature]) => item.key.startsWith(prefix) && featureOff(feature)) && !(item.href && pageOff(pageOfHref(item.href))));
     const done = data.todoDone || {};
     return shown.map(item => ({...item, done:Boolean(item.manual && done[item.key])}))
@@ -4868,6 +4889,7 @@ const stripTags = value => String(value ?? '').replace(/<[^>]*>/g,' ').replace(/
 
 // Extra words people may type for a page, besides its name.
 const pageKeywords = {
+    reminders:'memento amintire reminder reinnoire domeniu gazduire hosting abonament anual lunar factura de emis termen client',
     card:'cui cif cod fiscal cod tva iban cont bancar date firma carte de vizita registrul comertului sediu adresa telefon copiaza',
     home:'acasa dashboard rezumat sarcini', invoices:'factura facturi emise ciorne storno incasari restante', clients:'client clienti cumparator beneficiar',
     transactions:'banca extras plata incasare registru numerar csv', purchases:'cheltuieli achizitii furnizor bon factura primita',
@@ -5700,7 +5722,14 @@ app.addEventListener('click',async event => {
         if (action === 'pay' && row) recordPayment(row);
         if (action === 'email-invoice' && row) emailInvoice(row,'invoice');
         if (action === 'email-reminder' && row) emailInvoice(row,'reminder');
-        if (action === 'todo') {
+        if (action === 'todo' && trigger.dataset.key.startsWith('reminder:')) {
+            // A reminder done: it moves to its next date (or ends), instead of being ticked for this month.
+            trigger.disabled = true;
+            const {record} = await api('reminder-done',{id:trigger.dataset.key.slice(9)});
+            data.rows = data.rows.map(item => item.id === record.id ? record : item);
+            render();
+            toast(record.status === 'Finalizat' ? 'Memento încheiat' : 'Următorul memento: ' + shortDate(record.date) + ' ' + record.date.slice(0,4));
+        } else if (action === 'todo') {
             trigger.disabled = true;
             const result = await api('todo',{key:trigger.dataset.key,done:Boolean(trigger.dataset.done)});
             data.todoDone = result.todoDone;

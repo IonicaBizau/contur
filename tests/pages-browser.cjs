@@ -38,7 +38,7 @@ const data = {...catalog, countries, scout, profile:{name:'Test PFA', taxid:'123
         {id:'p1', kind:'purchases', title:'Workspace', supplier:'s1', date:'2026-11-01', amount:'12', currency:'EUR', rate:'5', ron:'60'},
         {id:'p2', kind:'purchases', title:'Revizie', date:'2026-11-20', amount:'300.00', currency:'RON', rate:'1', ron:'300.00', category:'Întreținere auto', deductible:'50.00'},
     ]};
-const pages = ['home','card','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
+const pages = ['home','card','reminders','reminders&id=new','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
     'tutorials','tutorials&id=km','documents','documents&id=new','documents&id=new&free=1','documents&id=new&type=Comodat auto','documents&id=new&type=Ofertă&client=c1','clients&id=c1','employees','payroll','guides','guides&id=f150','vat','vat&id=2026-11','efactura','filings','taxes','calendar','suppliers','products',
     'series','inventory','assets','assets&id=a1','assets&id=new','vehicles','trips','settings','search&q=kunde','purchases&id=new&bon=1','purchases&id=p2','transactions&id=new'];
 
@@ -66,6 +66,7 @@ window.fetch = async (url, options = {}) => {
         changes:[{n:0, action:'update', kind:'products', id:'pr1', title:'Mentenanță site', fields:{price:'350'}, before:{price:'300'}, reason:'Inflație', status:'proposed', error:''}]}]}, {chat:CHAT})
     : api === 'chat-apply' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'applied'}]}]}), records:[{...DATA.rows.find(row => row.id === 'pr1'), price:'350', revision:2}]}
     : api === 'features' ? {featuresOff:sent.off}
+    : api === 'reminder-done' ? {record:{...DATA.rows.find(row => row.id === sent.id), date:'2027-12-05', done_at:'2026-12-02', revision:2}}
     : api === 'backup-settings' ? (sent.passphrase === sent.passphrase_again ? {backup:{...DATA.backup, frequency:sent.frequency, keep:sent.keep, ready:true}} : {error:'Parolele nu se potrivesc.'})
     : api === 'chat-undo' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'undone'}]}]}), record:{...DATA.rows.find(row => row.id === 'pr1'), revision:3}, deleted:''}
     : api === 'odometer' ? {odometer:{[sent.vehicle]:{[sent.month]:{start:sent.start, end:sent.end}}}}
@@ -490,6 +491,27 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const failed = todos().find(item => item.key.startsWith('backup-error:'));
     data.today = today; data.backup = DATA.backup = {};
     return /în afara serverului/.test(task.title) && failed && failed.detail === 'Directorul pentru copii nu poate fi creat.';
+  });
+  await step('reminders: due in the to-do list, invoice prepared, done moves it on', async () => {
+    const reminder = {id:'rm1', kind:'reminders', revision:1, title:'Facturează reînnoirea domeniului', date:'2026-12-05', repeat:'Anual', lead:'14', client:'c1', invoice:'i1', body:'89 lei', status:'Activ'};
+    DATA.rows.push(reminder); data.rows.push(reminder);
+    try {
+      history.replaceState(null, '', '/'); render(); await wait(20);
+      const item = todos().find(entry => entry.key === 'reminder:rm1');
+      if (!item || item.href !== '/invoices/new?from=i1' || item.cta !== 'Pregătește factura' || !/Kunde GmbH · anual · 89 lei/.test(item.detail)) throw new Error('task ' + JSON.stringify(item));
+      const dismiss = [...document.querySelectorAll('#todo [data-key="reminder:rm1"]')].pop();
+      dismiss.click(); await wait(60);
+      if (!calls.some(call => call.api === 'reminder-done' && call.body.id === 'rm1') || data.rows.find(row => row.id === 'rm1').date !== '2027-12-05' || todos().some(entry => entry.key === 'reminder:rm1')) throw new Error('done');
+      history.replaceState(null, '', '/invoices/i1'); render(); await wait(20);
+      const link = [...document.querySelectorAll('a')].find(a => a.textContent.includes('Amintește-mi'));
+      const params = new URL(link.href).searchParams;
+      if (new URL(link.href).pathname !== '/reminders/new' || params.get('invoice') !== 'i1' || params.get('client') !== 'c1' || params.get('date') !== '2027-11-15' || params.get('repeat') !== 'Anual') throw new Error('link ' + link.href);
+      history.replaceState(null, '', link.pathname + link.search); render(); await wait(20);
+      const form = document.getElementById('record-form');
+      return form.elements.repeat.value === 'Anual' && form.elements.lead.value === '14' && form.elements.date.value === '2027-11-15' && form.elements.invoice.value === 'i1';
+    } finally {
+      DATA.rows = DATA.rows.filter(row => row.id !== 'rm1'); data.rows = data.rows.filter(row => row.id !== 'rm1');
+    }
   });
   await step('payments without a category are marked', async () => {
     const payment = (id, more) => ({id, kind:'transactions', type:'Plată', title:'Plata ' + id, date:'2026-11-21', amount:'10', currency:'RON', rate:'1', ron:'10', deductible:'100', method:'Bancă', ...more});

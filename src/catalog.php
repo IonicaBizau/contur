@@ -11,6 +11,7 @@ const MODULES = [
     'clients' => ['Clienți', 'Client', ['title' => 'Nume / denumire', 'taxid' => 'CUI / cod TVA', 'country' => 'Țară', 'address' => 'Adresă', 'city' => 'Localitate', 'county' => 'Județ', 'email' => 'E-mail', 'type' => ['Tip','Firmă','Persoană fizică']]],
     'suppliers' => ['Furnizori', 'Furnizor', ['title' => 'Denumire', 'taxid' => 'CUI / cod TVA', 'country' => 'Țară (cod ISO)', 'address' => 'Adresă', 'note' => 'Explicație implicită pentru achiziții', 'category' => 'Categorie implicită', 'deductible' => 'Procent deductibil implicit (0–100)']],
     'products' => ['Catalog', 'Produs sau serviciu', ['title' => 'Denumire (română)', 'title_en' => 'Denumire (engleză)', 'type' => ['Tip','Produs','Serviciu'], 'unit' => 'Unitate (română)', 'unit_en' => 'Unitate (engleză)', 'price' => 'Preț unitar', 'currency' => 'Monedă', 'description' => 'Descriere detaliată (română)', 'description_en' => 'Descriere detaliată (engleză)']],
+    'reminders' => ['Mementouri', 'Memento', ['title' => 'Ce ai de făcut', 'date' => 'Data', 'repeat' => ['Repetare', 'O singură dată', 'Lunar', 'La 3 luni', 'La 6 luni', 'Anual'], 'lead' => 'Anunță-mă cu câte zile înainte', 'client' => 'Client', 'invoice' => 'Factura de copiat', 'body' => 'Detalii']],
     'series' => ['Serii facturi', 'Serie nouă', ['title' => 'Cod serie (ex. WEB)', 'start' => 'Primul număr']],
     'invoices' => ['Facturi', 'Factură', []],
     'transactions' => ['Încasări și plăți', 'Tranzacție', ['title' => 'Explicație', 'date' => 'Data', 'type' => ['Tip','Încasare','Plată'], 'amount' => 'Valoare în moneda originală', 'currency' => 'Monedă', 'rate' => 'Curs în lei', 'method' => ['Mijloc','Bancă','Numerar'], 'invoice' => 'Factură asociată', 'purchase' => 'Achiziție plătită', 'deductible' => 'Procent deductibil (0–100)', 'reference' => 'Document justificativ / referință', 'category' => 'Categorie']],
@@ -41,6 +42,7 @@ const FEATURES = [
     'documents' => ['Documente', 'Contracte, oferte, procese-verbale și modele.', ['documents']],
     'yearend' => ['Dosarul anului', 'Registrele de tipărit la sfârșit de an.', ['yearend']],
     'calendar' => ['Calendar', 'Sarcinile tale cu termen.', ['calendar']],
+    'reminders' => ['Mementouri', 'Facturi de emis la timp (reînnoiri de domenii, abonamente) și alte lucruri de ținut minte.', ['reminders']],
     'tutorials' => ['Tutoriale', 'Ghidurile scurte cu exemple.', ['tutorials']],
 ];
 

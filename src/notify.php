@@ -199,6 +199,18 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
             'detail' => mb_substr((string) $ef['last_error'], 0, 300), 'url' => 'efactura', 'action' => 'Verifică e-Factura'];
     }
 
+    // Reminders set by the owner (an invoice to issue, a domain to renew): when the notice starts, and on the day.
+    foreach (in_array('reminders', $off, true) ? [] : remindersDue($rows, $today) as [$reminder, $from]) {
+        $client = array_values(array_filter($rows, static fn(array $row): bool => $row['id'] === ($reminder['client'] ?? '')))[0]['title'] ?? '';
+        $onDay = $reminder['date'] <= $day;
+        $alerts[] = ['key' => 'reminder:' . $reminder['id'] . ':' . $reminder['date'] . ($onDay ? ':day' : ''), 'group' => 'todo',
+            'title' => $reminder['title'] . ($client !== '' ? ' · ' . $client : ''),
+            'detail' => ($onDay ? ($reminder['date'] === $day ? 'Azi' : 'De pe ' . $reminder['date']) : 'Pe ' . $reminder['date']) . (($reminder['body'] ?? '') !== '' ? ' · ' . mb_substr((string) $reminder['body'], 0, 300) : '')
+                . (($reminder['repeat'] ?? '') !== '' && $reminder['repeat'] !== 'O singură dată' ? ' · se repetă ' . mb_strtolower((string) $reminder['repeat']) : ''),
+            'url' => ($reminder['invoice'] ?? '') !== '' ? 'invoices/new?from=' . rawurlencode($reminder['invoice']) : (($reminder['client'] ?? '') !== '' ? 'invoices/new?client=' . rawurlencode($reminder['client']) : 'reminders/' . rawurlencode($reminder['id'])),
+            'action' => ($reminder['invoice'] ?? '') !== '' || ($reminder['client'] ?? '') !== '' ? 'Pregătește factura' : 'Deschide'];
+    }
+
     // Mandatory deadlines: a week before, the day before and once overdue.
     foreach (calendarItems($rows, $today, $off, $done) as $item) {
         if ($item['type'] !== 'Obligatoriu' || in_array($item['status'], ['Finalizat', 'Acceptată'], true) || !dateValue((string) $item['date'])) {

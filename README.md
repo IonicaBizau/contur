@@ -266,6 +266,12 @@ Lista „De făcut” de pe prima pagină arată fiecare sarcină abia când îi
 - dacă un furnizor din străinătate pe care îl plătești lunar lipsește luna trecută, apare întrebarea „Lipsește factura de la …?”;
 - transmiterea în e-Factura dispare când factura e validată sau în prelucrare; **D212** apare din martie; backup-ul, în ultimele zile ale lunii.
 
+### Mementouri: facturi de emis la timp
+
+În **Mementouri** îți notezi ce ai de făcut și când: de exemplu „Facturează reînnoirea domeniului exemplu.ro”, anual pe 15 martie, cu 14 zile înainte, pentru un client, copiind factura de anul trecut. Repetarea poate fi o singură dată, lunar, la 3 luni, la 6 luni sau anual. Pe o factură emisă, „⏰ Amintește-mi” creează mementoul peste un an, cu clientul și factura completate.
+
+Când vine vremea, mementoul apare în „De făcut” cu butonul „Pregătește factura” (o copie a facturii alese sau o factură nouă pentru client) și primești e-mail la începutul perioadei de anunț și în ziua respectivă. „✓ Gata” îl mută la data următoare (sau îl încheie, dacă nu se repetă). Mementourile apar și în Calendar.
+
 ### Datele firmei (carte de vizită)
 
 Butonul **🪪 CUI** din bara de sus, vizibil și pe telefon, deschide datele PFA: CUI, cod TVA, nr. registrul comerțului, sediu, IBAN-uri, telefon, e-mail și site. O atingere pe un rând îl copiază; poți copia tot, trimite din telefon sau salva ca contact (.vcf). Telefonul, e-mailul de contact și site-ul se completează în Setări. Pe telefon, adaugă pagina pe ecranul principal ca să o ai la o atingere.
@@ -427,6 +433,7 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `node tests/pages-browser.cjs` |
 | `php tests/receipt.php` |
 | `php tests/recurring.php` |
+| `php tests/reminders.php` |
 | `php tests/scout.php` |
 | `node tests/search.cjs` |
 | `node tests/select-browser.cjs` |
