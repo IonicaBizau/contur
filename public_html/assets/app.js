@@ -2898,7 +2898,7 @@ function todos() {
     });
 
     // Calendar / filings deadlines in the next 21 days
-    data.calendar.filter(item => !['Finalizat','Acceptată','Depusă'].includes(item.status) && item.date && daysBetween(today,item.date) <= 21 && item.target_kind !== 'invoices')
+    data.calendar.filter(item => !['Finalizat','Acceptată','Depusă'].includes(item.status) && item.date && daysBetween(today,item.date) <= 21 && item.target_kind !== 'invoices' && item.source !== 'declaration')
         .forEach(item => add({
             key:'cal:' + item.id, manual:false, group:'Termene', title:item.title,
             detail:item.type === 'Obligatoriu' ? 'Termen obligatoriu din calendar.' : 'Termen din calendar.',

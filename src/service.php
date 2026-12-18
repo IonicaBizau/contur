@@ -533,8 +533,74 @@ function efacturaDeadline(string $issued): string
     return $day->format('Y-m-d');
 }
 
-function calendarItems(array $rows): array
+const EU_COUNTRIES = ['AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'EL', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'SK', 'SI', 'ES', 'SE'];
+const MONTHS_RO = ['ianuarie', 'februarie', 'martie', 'aprilie', 'mai', 'iunie', 'iulie', 'august', 'septembrie', 'octombrie', 'noiembrie', 'decembrie'];
+
+// Monthly declarations of the last six finished months, as the page's to-do list computes them (vatReport, todos):
+// D390 for services billed to EU companies or bought from EU suppliers, D301 for services bought from abroad, D112 with employees.
+// Due on the 25th of the next month; gone once a filing is recorded or the owner marked it as filed.
+function monthlyDeclarations(array $rows, DateTimeImmutable $today, array $off = [], array $done = []): array
 {
+    $byId = array_column($rows, null, 'id');
+    $ron = static fn(array $row): float => (float) ($row['ron'] ?? 0) ?: (float) ($row['total'] ?? $row['amount'] ?? 0) * (float) (($row['rate'] ?? '') ?: 1);
+    $country = static fn(array $party): string => strtoupper((string) ($party['country'] ?? ''));
+    $filed = static fn(string $type, string $period): bool => (bool) array_filter($rows, static fn(array $row): bool => $row['kind'] === 'filings' && ($row['type'] ?? '') === $type
+        && in_array($row['status'] ?? '', ['Depusă', 'Acceptată'], true) && str_contains((string) ($row['period'] ?? ''), $period));
+    $items = [];
+    for ($back = 6; $back >= 1; $back--) {
+        $month = $today->modify('first day of this month')->modify('-' . $back . ' months');
+        $period = $month->format('Y-m');
+        $label = MONTHS_RO[(int) $month->format('n') - 1] . ' ' . $month->format('Y');
+        $due = $month->modify('+1 month')->format('Y-m') . '-25';
+        $add = static function (string $key, string $title, string $kind, string $id) use (&$items, $due, $done): void {
+            if (empty($done[$key])) {
+                $items[] = ['title' => $title, 'type' => 'Obligatoriu', 'date' => $due, 'status' => 'Deschis', 'target_kind' => $kind, 'id' => $id, 'source' => 'declaration', 'key' => $key];
+            }
+        };
+        if (!in_array('vat', $off, true)) {
+            $partners = [];
+            $outside = 0.0;
+            foreach ($rows as $row) {
+                if (substr((string) ($row['date'] ?? ''), 0, 7) !== $period) {
+                    continue;
+                }
+                if ($row['kind'] === 'invoices' && ($row['status'] ?? '') === 'Emisă') {
+                    $client = ($row['client_snapshot'] ?? null) ?: ($byId[$row['client'] ?? ''] ?? []);
+                    $code = $country($client) ?: 'RO';
+                    if ($code !== 'RO' && in_array($code, EU_COUNTRIES, true) && ($client['type'] ?? '') !== 'Persoană fizică') {
+                        $partners['P|' . ($client['taxid'] ?? $row['client'] ?? '')] = ($partners['P|' . ($client['taxid'] ?? $row['client'] ?? '')] ?? 0) + $ron($row);
+                    }
+                } elseif ($row['kind'] === 'purchases') {
+                    $supplier = $byId[$row['supplier'] ?? ''] ?? [];
+                    $code = $country($supplier);
+                    if ($code !== '' && $code !== 'RO' && in_array($code, EU_COUNTRIES, true)) {
+                        $partners['S|' . ($supplier['taxid'] ?? $row['supplier'])] = ($partners['S|' . ($supplier['taxid'] ?? $row['supplier'])] ?? 0) + $ron($row);
+                    } elseif ($code !== '' && $code !== 'RO') {
+                        $outside += $ron($row);
+                    }
+                }
+            }
+            $d301 = array_sum(array_map('round', array_filter($partners, static fn(string $key): bool => $key[0] === 'S', ARRAY_FILTER_USE_KEY))) + round($outside);
+            if ($partners && !$filed('D390', $period)) {
+                $add('d390:' . $period, 'Depune D390 pentru ' . $label, 'vat', $period);
+            }
+            if ($d301 > 0 && !$filed('D301', $period)) {
+                $add('d301:' . $period, 'Depune D301 pentru ' . $label . ' și plătește TVA-ul', 'vat', $period);
+            }
+        }
+        $staff = array_filter($rows, static fn(array $row): bool => $row['kind'] === 'employees' && ($row['date'] ?? '') !== '' && $row['date'] <= $month->format('Y-m-t'));
+        if (!in_array('staff', $off, true) && $staff && !$filed('D112', $period)) {
+            $add('d112:' . $period, 'Depune D112 pentru ' . $label, 'guides', 'd112');
+        }
+    }
+    return $items;
+}
+
+// Deadlines: the owner's calendar, REGES, recorded filings, e-Factura uploads, document expiry and the monthly declarations.
+// $off: features turned off in Settings; $done: tasks the owner marked as done (todo_done).
+function calendarItems(array $rows, ?DateTimeImmutable $today = null, array $off = [], array $done = []): array
+{
+    $today ??= new DateTimeImmutable('today');
     $items = array_values(array_filter($rows, static fn(array $row): bool => $row['kind'] === 'calendar'));
     foreach ($rows as $row) {
         if ($row['kind'] === 'employees' && !empty($row['date'])) {
@@ -552,9 +618,9 @@ function calendarItems(array $rows): array
                 'target_kind' => 'filings', 'id' => $row['id'],
             ];
         }
-        if ($row['kind'] === 'invoices' && ($row['status'] ?? '') === 'Emisă' && dateValue($row['date'] ?? '')
+        if ($row['kind'] === 'invoices' && !in_array('efactura', $off, true) && ($row['status'] ?? '') === 'Emisă' && dateValue($row['date'] ?? '')
             && strtoupper((string) (($row['client_snapshot']['country'] ?? '') ?: 'RO')) === 'RO'
-            && $row['date'] >= (new DateTimeImmutable('-60 days'))->format('Y-m-d')) {
+            && $row['date'] >= $today->modify('-60 days')->format('Y-m-d')) {
             $items[] = [
                 'title' => 'Transmite în e-Factura · ' . $row['title'], 'type' => 'Obligatoriu',
                 'date' => efacturaDeadline($row['date']),
@@ -570,6 +636,7 @@ function calendarItems(array $rows): array
             ];
         }
     }
+    $items = array_merge($items, monthlyDeclarations($rows, $today, $off, $done));
     usort($items, static fn(array $a, array $b): int => $a['date'] <=> $b['date']);
     return $items;
 }

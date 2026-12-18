@@ -84,4 +84,19 @@ try { saveMailerSend($db, ['token' => 'scurt']); $fail('Token invalid acceptat.'
 
 $digest = digestEmail("Rezumat Contur pentru noiembrie 2026 · X\n\nÎncasări: 1,00 lei\n  · WEB-8 · restant\n", '');
 if (!str_contains($digest['html'], 'Rezumat Contur pentru noiembrie 2026') || !str_contains($digest['text'], 'WEB-8 · restant')) $fail('Rezumatul lunar.');
+// Monthly declarations: D390 for November (invoice to a German company) is e-mailed a week before 25 December,
+// and not once it is filed, marked as filed on the home page, or the VAT feature is off. D112 with an employee.
+$near = new DateTimeImmutable('2026-12-20');
+$staff = [...$rows, ['id' => 'e1', 'kind' => 'employees', 'title' => 'Ana', 'date' => '2026-11-03']];
+$declared = static fn(array $list, array $off = [], array $done = []): array => array_values(array_filter(array_column(collectAlerts($list, [], [], '', $near, $off, $done), 'title'),
+    static fn(string $title): bool => str_starts_with($title, 'Depune')));
+if ($declared($staff) !== ['Depune D390 pentru noiembrie 2026', 'Depune D112 pentru noiembrie 2026']) $fail('Declarațiile lunii: ' . json_encode($declared($staff), JSON_UNESCAPED_UNICODE));
+$d390 = array_values(array_filter(collectAlerts($rows, [], [], '', $near), static fn(array $alert): bool => str_contains($alert['title'], 'D390')))[0];
+if ($d390['url'] !== 'vat/2026-11' || $d390['action'] !== 'Vezi declarația' || !str_contains($d390['detail'], '2026-12-25')) $fail('Alerta D390: ' . json_encode($d390, JSON_UNESCAPED_UNICODE));
+if ($declared([...$rows, ['id' => 'f1', 'kind' => 'filings', 'type' => 'D390', 'status' => 'Depusă', 'period' => '2026-11', 'title' => 'D390']])) $fail('Declarație depusă.');
+if ($declared($rows, [], ['d390:2026-11' => true]) || $declared($rows, ['vat']) || $declared($staff, ['vat', 'staff'])) $fail('Marcată ca depusă sau funcție oprită.');
+if (array_filter(collectAlerts($rows, $messages, $ef, '2026-12-01T00:00:00+02:00', $today, ['efactura']), static fn(array $alert): bool => str_starts_with($alert['key'], 'ef-'))) $fail('e-Factura oprită.');
+// December is still running: its declarations come in January.
+if (array_filter(calendarItems($rows, new DateTimeImmutable('2026-12-20')), static fn(array $item): bool => ($item['key'] ?? '') === 'd390:2026-12')) $fail('Luna curentă nu e încă de declarat.');
+
 echo "Notification tests passed.\n";

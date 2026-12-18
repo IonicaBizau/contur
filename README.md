@@ -316,7 +316,7 @@ Adaugă în hPanel o sarcină PHP pentru fișierul privat `src/cron.php`: zilnic
 
 - apare o factură nouă în e-Factura (cu furnizorul, numărul, suma și arhiva ANAF atașată), ca s-o adaugi la achiziții;
 - ANAF respinge o factură transmisă de tine;
-- se apropie un termen obligatoriu din calendar (cu 7 zile înainte, cu o zi înainte și când e depășit), inclusiv termenul de 5 zile pentru e-Factura;
+- se apropie un termen obligatoriu din calendar (cu 7 zile înainte, cu o zi înainte și când e depășit), inclusiv termenul de 5 zile lucrătoare pentru e-Factura și declarațiile lunare **D390, D301 și D112** pentru lunile în care ai avut operațiuni (nu și pentru cele înregistrate ca depuse, marcate „Am depus-o deja” sau cu funcția oprită);
 - o factură emisă nu a fost încasată după scadență;
 - o factură recurentă a fost pregătită ca ciornă și trebuie emisă;
 - accesul la e-Factura expiră în mai puțin de 14 zile sau sincronizarea cu SPV eșuează.

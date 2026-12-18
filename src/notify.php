@@ -149,10 +149,15 @@ function sendOwnerEmail(PDO $db, array $profile, array $message, ?callable $http
 // ---------- Alerts ----------
 
 // Everything the owner has to act on today. Each alert has a stable key, so it is e-mailed once.
-// $messages: e-Factura messages (efMessages); $ef: e-Factura config; $since: alerts only for messages fetched after it.
-function collectAlerts(array $rows, array $messages, array $ef, string $since, DateTimeImmutable $today): array
+// $messages: e-Factura messages (efMessages); $ef: e-Factura config; $since: alerts only for messages fetched after it;
+// $off: features turned off in Settings; $done: tasks marked as done on the home page.
+function collectAlerts(array $rows, array $messages, array $ef, string $since, DateTimeImmutable $today, array $off = [], array $done = []): array
 {
     $alerts = [];
+    $efactura = !in_array('efactura', $off, true);
+    if (!$efactura) {
+        [$messages, $ef] = [[], []];
+    }
     $day = $today->format('Y-m-d');
     $money = static fn($value, string $currency): string => number_format((float) $value, 2, ',', '.') . ' ' . ($currency ?: 'RON');
 
@@ -171,7 +176,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
 
     // Own invoices rejected by ANAF.
     foreach ($rows as $row) {
-        if ($row['kind'] === 'invoices' && in_array($row['efactura']['status'] ?? '', ['Respinsă', 'Eroare'], true)) {
+        if ($row['kind'] === 'invoices' && $efactura && in_array($row['efactura']['status'] ?? '', ['Respinsă', 'Eroare'], true)) {
             $alerts[] = ['key' => 'ef-rejected:' . $row['id'] . ':' . ($row['efactura']['checked_at'] ?? ''), 'group' => 'todo',
                 'title' => 'Factura ' . $row['title'] . ' a fost respinsă în e-Factura',
                 'detail' => mb_substr((string) ($row['efactura']['message'] ?? ''), 0, 300) ?: 'Corectează datele și transmite din nou.',
@@ -195,7 +200,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
     }
 
     // Mandatory deadlines: a week before, the day before and once overdue.
-    foreach (calendarItems($rows) as $item) {
+    foreach (calendarItems($rows, $today, $off, $done) as $item) {
         if ($item['type'] !== 'Obligatoriu' || in_array($item['status'], ['Finalizat', 'Acceptată'], true) || !dateValue((string) $item['date'])) {
             continue;
         }
@@ -208,7 +213,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
             'title' => $item['title'],
             'detail' => match ($stage) { 'overdue' => 'Termen depășit: ' . $item['date'], 'now' => ($days === 0 ? 'Termen azi: ' : 'Termen mâine: ') . $item['date'], default => 'Termen: ' . $item['date'] . ' (în ' . $days . ' zile)' },
             'url' => isset($item['target_kind'], $item['id']) ? $item['target_kind'] . '/' . rawurlencode((string) $item['id']) : 'calendar',
-            'action' => str_starts_with($item['title'], 'Transmite în e-Factura') ? 'Transmite factura' : 'Deschide'];
+            'action' => str_starts_with($item['title'], 'Transmite în e-Factura') ? 'Transmite factura' : (($item['source'] ?? '') === 'declaration' ? 'Vezi declarația' : 'Deschide')];
     }
 
     // Issued invoices past their due date and not fully paid: once, the day after the due date.
@@ -287,7 +292,7 @@ function runAlerts(PDO $db, ?DateTimeImmutable $today = null, ?callable $http = 
     $messages = array_map(static fn(array $row): array => ['id' => $row['id'], 'cif' => $row['cif'], 'type' => $row['type'], 'fetched' => $row['fetched_at'],
         'summary' => json_decode($row['summary'] ?: '{}', true) ?: []], query($db, 'SELECT * FROM efactura_messages')->fetchAll());
     $sent = json_decode(setting($db, 'alerts_sent') ?: '{}', true) ?: [];
-    $alerts = array_values(array_filter(collectAlerts(records($db), $messages, efConfig($db), $since, $today),
+    $alerts = array_values(array_filter(collectAlerts(records($db), $messages, efConfig($db), $since, $today, featuresOff($db), json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
         static fn(array $alert): bool => !isset($sent[$alert['key']])));
     if (!$alerts) {
         return 0;
