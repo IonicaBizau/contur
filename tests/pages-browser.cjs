@@ -79,6 +79,7 @@ window.fetch = async (url, options = {}) => {
     : api === 'theme' ? (sent.theme === 'roz' ? {theme:'roz'} : {error:'Nu s-a salvat'})
     : api === 'save' ? {record:{...sent, id:'new1', revision:1}}
     : api === 'time-parallel' ? {parallel:Boolean(sent.on)}
+    : api === 'time-client-report' ? {clientReports:{c1:{share:sent.mode === 'off' ? '' : 'b'.repeat(40), shared_at:'2026-12-18', language:sent.language || 'Română', show_invoices:'1', show_budget:'1', show_requests:'1'}}}
     : api === 'time-save' ? {record:{...(DATA.rows.find(row => row.id === sent.id) || {}), id:sent.id || 'tnew', kind:'time', project:sent.project, title:sent.title, date:sent.date, billable:sent.billable ? '1' : '0', running:false,
         minutes:sent.duration.includes(':') ? Number(sent.duration.split(':')[0]) * 60 + Number(sent.duration.split(':')[1]) : Math.round(parseFloat(sent.duration) * 60), revision:Number(sent.revision || 0) + 1}}
     : api && api.startsWith('time-') ? {record:{}, ok:true}
@@ -237,7 +238,18 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   await step('time tracking: value, share link, start and manual entry', async () => {
     history.replaceState(null, '', '/time/pj1'); render(); await wait(30);
     if (!/1h 30m/.test(document.querySelector('.metrics').textContent) || !/60,00 EUR/.test(document.querySelector('.metrics').textContent)) throw new Error('totals');
-    if (!document.getElementById('share-url').value.endsWith('/report/' + 'a'.repeat(40))) throw new Error('link');
+    // A project with a client: the report is the client's, the project's old link can be stopped.
+    if (document.getElementById('share-url') || !/link vechi/.test(document.querySelector('.share-card').textContent)) throw new Error('project link');
+    click('.share-card [data-client-report=c1]'); await wait(20);
+    click('dialog[open] [data-client-link=on]'); await wait(80);
+    const made = calls.filter(call => call.api === 'time-client-report');
+    if (made.map(call => call.body.mode).join() !== 'save,on' || !document.querySelector('dialog[open] #client-report-url')?.value.endsWith('/report/' + 'b'.repeat(40))) throw new Error('client link ' + JSON.stringify(made.map(call => call.body)));
+    document.querySelector('dialog[open] .dialog-cancel').click(); await wait(10);
+    history.replaceState(null, '', '/time'); render(); await wait(20);
+    const group = document.querySelector('.client-group');
+    if (!group || !group.querySelector('.project-card, [data-project], a') || !/Raport activ/.test(group.querySelector('[data-client-report]').textContent)) throw new Error('grouped by client');
+    delete data.clientReports;
+    history.replaceState(null, '', '/time/pj1'); render(); await wait(30);
     document.getElementById('timer-title').value = 'Coș'; click('[data-time=start]'); await wait(60);
     if (!calls.some(call => call.api === 'time-start' && call.body.project === 'pj1' && call.body.title === 'Coș')) throw new Error('start');
     click('[data-time=add]'); await wait(20);

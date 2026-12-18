@@ -150,6 +150,33 @@ $ideas = array_values(array_filter(records($db, 'requests'), static fn(array $ro
 $byMessage = array_column($ideas, 'project', 'message');
 if (($byMessage['Idee pentru blog: rețete.'] ?? '') !== $blog['id'] || ($byMessage['Altă idee, cheie străină.'] ?? '') !== $open['id'] || !str_contains(end($mails)['html'] ?? '', 'Site cafenea')) $fail('Cererea pe proiectul privit: ' . json_encode($byMessage));
 
+// One report per client: its own settings for all projects, one link; renewing stops the old one.
+$refused(static fn() => saveClientReport($db, ['client' => $open['id'], 'mode' => 'on']), 'Raport pe ceva ce nu e client.');
+$reports = saveClientReport($db, ['client' => $client['id'], 'mode' => 'on']);
+$settings = $reports[$client['id']];
+if (!preg_match('/^[a-f0-9]{40}$/D', $settings['share']) || $settings['language'] !== 'Română' || $settings['show_invoices'] !== '1' || $settings['show_amounts'] !== '0') $fail('Raport client nou: ' . json_encode($settings));
+$viaLink = sharedProject($db, $settings['share']);
+if (!$viaLink || empty($viaLink['client_report']) || $viaLink['title'] !== 'Cafea SRL') $fail('Linkul clientului: ' . json_encode($viaLink));
+$clientReport = timeReport($db, $viaLink, $now);
+if ($clientReport['title'] !== 'Cafea SRL' || array_column($clientReport['projects'], 'title') !== ['Blog cafenea', 'Site cafenea'] || $clientReport['projects'][0]['rate'] !== '' || $clientReport['projects'][0]['budget'] !== '10') $fail('Raportul clientului: ' . json_encode($clientReport['projects'], JSON_UNESCAPED_UNICODE));
+saveClientReport($db, ['client' => $client['id'], 'mode' => 'save', 'language' => 'Engleză', 'show_amounts' => '1', 'show_invoices' => '1', 'show_requests' => '1']);
+$clientReport = timeReport($db, sharedProject($db, $settings['share']), $now);
+if ($clientReport['language'] !== 'en' || $clientReport['projects'][0]['rate'] !== '50' || $clientReport['projects'][1]['rate'] !== '200' || $clientReport['projects'][0]['budget'] !== '') $fail('Setările clientului peste proiecte: ' . json_encode($clientReport['projects']));
+reportRequest($db, sharedProject($db, $settings['share']), ['type' => 'call', 'message' => 'Putem vorbi luni?', 'email' => 'ana@cafea.ro', 'shown' => 8000], $now + 30000, $mailer);
+$call = array_values(array_filter(records($db, 'requests'), static fn(array $row): bool => $row['type'] === 'call' && $row['message'] === 'Putem vorbi luni?'))[0] ?? null;
+if (($call['project'] ?? '') !== $blog['id']) $fail('Cererea din raportul clientului merge la proiectul cel mai recent: ' . json_encode($call));
+$renewed = saveClientReport($db, ['client' => $client['id'], 'mode' => 'renew'])[$client['id']]['share'];
+if ($renewed === $settings['share'] || sharedProject($db, $settings['share']) !== null || sharedProject($db, $renewed) === null) $fail('Linkul înlocuit.');
+saveClientReport($db, ['client' => $client['id'], 'mode' => 'off']);
+if (sharedProject($db, $renewed) !== null) $fail('Linkul oprit.');
+$solo = saveStandard($db, 'clients', ['title' => 'Solo GmbH', 'country' => 'DE'], null);
+$soloProject = $act('time-project', ['title' => 'Logo', 'client' => $solo['id'], 'currency' => 'EUR', 'rate' => '60', 'budget' => '5'])['record'];
+$act('time-save', ['project' => $soloProject['id'], 'title' => 'Schițe', 'date' => '2026-12-15', 'duration' => '1:00', 'billable' => '1']);
+$soloLink = saveClientReport($db, ['client' => $solo['id'], 'mode' => 'on'])[$solo['id']];
+saveClientReport($db, ['client' => $solo['id'], 'mode' => 'save', 'language' => $soloLink['language'], 'show_amounts' => '1', 'show_budget' => '1']);
+$single = timeReport($db, sharedProject($db, $soloLink['share']), $now);
+if ($soloLink['language'] !== 'Engleză' || $single['projects'] !== [] || $single['title'] !== 'Logo' || $single['rate'] !== '60' || $single['budget'] !== '5' || count($single['entries']) !== 1) $fail('Client cu un proiect: ' . json_encode($single));
+
 // Feedback: a rating from 1 to 5; the comment and the e-mail may be left out.
 $refused(static fn() => $ask(['type' => 'feedback', 'rating' => 6, 'message' => '', 'email' => ''], 7300), 'Notă peste 5.');
 $refused(static fn() => $ask(['type' => 'feedback', 'rating' => 4, 'email' => 'nu-e-mail'], 7300), 'E-mail invalid la feedback.');

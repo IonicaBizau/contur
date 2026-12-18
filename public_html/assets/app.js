@@ -4391,13 +4391,22 @@ function budgetBar(project, minutes) {
 function projectCard(project) {
     const entries = timeEntries(project.id);
     const running = runningEntries().some(entry => entry.project === project.id);
-    return '<article class="card project-card' + (running ? ' is-running' : '') + '"><header><div><h3><a data-nav href="' + href('time',project.id) + '">' + esc(project.title) + '</a></h3><p class="muted small">' + (esc(timeClient(project)) || 'Fără client') + '</p></div>'
+    return '<article class="card project-card' + (running ? ' is-running' : '') + '"><header><div><h3><a data-nav href="' + href('time',project.id) + '">' + esc(project.title) + '</a></h3><p class="muted small">' + (project.rate ? format(Number(project.rate)) + ' ' + (project.currency || 'EUR') + ' / oră' : 'Fără tarif') + '</p></div>'
         + (running ? '<span class="live-dot" title="Cronometrul merge"></span>' : project.archived === '1' ? badge('Arhivat') : '<button type="button" class="round-play" data-time="start" data-project="' + esc(project.id) + '" aria-label="Pornește cronometrul pentru ' + esc(project.title) + '">▶</button>') + '</header>'
         + '<p class="project-hours"><strong>' + duration(timeTotal(entries)) + '</strong> <span class="muted">' + duration(timeTotal(entries.filter(entry => monthOf(entry.date) === monthOf(data.today)))) + ' luna aceasta</span></p>'
-        + budgetBar(project,timeTotal(entries)) + '<footer class="small muted">' + (project.share ? '🔗 Raport partajat' : 'Nepartajat') + '</footer></article>';
+        + budgetBar(project,timeTotal(entries)) + (!project.client && project.share ? '<footer class="small muted">🔗 Raport partajat</footer>' : '') + '</article>';
 }
 
 function shareCard(project) {
+    // A project with a client is shared through the client's report; an older link of the project itself still works until stopped.
+    if (project.client) {
+        const settings = clientReportOf(project.client);
+        return '<section class="card share-card' + (settings?.share ? ' is-shared' : '') + '"><header class="card-head"><h2>Raport live pentru client</h2>' + (settings?.share ? '<span class="badge success">Activ</span>' : '') + '</header>'
+            + '<p>Raportul se trimite pe client: <strong>' + esc(timeClient(project)) + '</strong> primește un singur link cu toate proiectele lui, inclusiv acesta.</p>'
+            + '<div class="actions"><button type="button" class="primary" data-client-report="' + esc(project.client) + '">🔗 Raportul clientului</button></div>'
+            + (project.share ? '<p class="form-help">Acest proiect are și un link vechi, doar al lui, încă activ (' + esc(reportLink(project)) + '). <button type="button" class="text-button danger-text" data-time="share" data-mode="off">Oprește linkul vechi</button></p>' : '')
+            + '<p role="alert"></p></section>';
+    }
     if (!project.share) {
         return '<section class="card share-card"><h2>Raport live pentru client</h2><p>Creează un link unic pe care îl trimiți clientului. Vede orele pe acest proiect, actualizate în timp real, fără cont și fără parolă.</p>'
             + '<div class="actions"><button type="button" class="primary" data-time="share" data-mode="on">🔗 Creează linkul</button></div><p role="alert"></p></section>';
@@ -4448,7 +4457,7 @@ function timePage(id) {
         + (active.length ? '<button type="button" data-time="add">＋ Interval manual</button>' : '') + '<button type="button" class="' + (active.length ? '' : 'primary') + '" data-time="project">＋ Proiect</button></div></header>'
         + (!projects.length ? '<section class="card empty"><h2>Adaugă primul proiect</h2><p class="muted">Alege clientul și, dacă vrei, tariful pe oră. Apoi pornești cronometrul dintr-un click și îi trimiți clientului un link cu orele lucrate și facturile lui.</p><button type="button" class="primary" data-time="project">＋ Proiect</button></section>' : '')
         + timerCard() + (projects.length ? timeMetrics(entries) : '')
-        + (active.length ? '<div class="project-grid">' + active.map(projectCard).join('') + '</div>' : '')
+        + (active.length ? projectGroups(active) : '')
         + (archived.length ? '<details class="todo-more"><summary>Proiecte arhivate (' + archived.length + ')</summary><div class="project-grid">' + archived.map(projectCard).join('') + '</div></details>' : '')
         + (projects.length ? '<section class="card"><header class="card-head"><h2>' + (timeView === 'table' ? 'Pontaj' : 'Intervale recente') + '</h2>' + timeViewSwitch() + '</header>'
             + (timeView === 'table' ? timesheet() : entries.length ? timeEntryList(entries.slice(0,30),true) : '<p class="muted">Pornește cronometrul sau adaugă un interval manual.</p>') + '</section>' : '');
@@ -4476,8 +4485,9 @@ function projectDialog(project = {}) {
     const check = (key, label, on) => '<label class="check"><input type="checkbox" name="' + key + '" value="1"' + (on ? ' checked' : '') + '> ' + label + '</label>';
     const form = timeDialog(isNew ? 'Proiect nou' : 'Modifică proiectul','<div class="fields">' + field('title','Nume proiect',project.title,'text',true) + searchPicker('client','Client','clients',project.client || '')
         + field('rate','Tarif pe oră · Opțional',project.rate) + currencyInput(project.currency || 'EUR') + field('budget','Buget de ore · Opțional',project.budget)
-        + '<label class="field"><span>Limba raportului</span><select name="language">' + ['Română','Engleză'].map(item => '<option' + (item === project.language ? ' selected' : '') + '>' + item + '</option>').join('') + '</select></label></div>'
-        + '<div class="profile-section"><h3>Ce vede clientul în raport</h3><p class="form-help">Orele și descrierile apar mereu. În plus:</p>'
+        + '<label class="field" data-own-report><span>Limba raportului</span><select name="language">' + ['Română','Engleză'].map(item => '<option' + (item === project.language ? ' selected' : '') + '>' + item + '</option>').join('') + '</select></label></div>'
+        + '<p class="form-help" data-client-report-note hidden>Raportul pentru client se setează pe client: un singur link cu toate proiectele lui, din „🔗 Raport pentru client” de pe pagina Timp lucrat.</p>'
+        + '<div class="profile-section" data-own-report><h3>Ce vede clientul în raport</h3><p class="form-help">Orele și descrierile apar mereu. În plus:</p>'
         + check('language_switch','Butonul EN / RO, ca să poată schimba limba. Nebifat: raportul este doar în limba aleasă mai sus',project.language_switch === '1')
         + check('show_invoices','Istoricul facturilor: toate facturile emise către acest client, cu pozițiile și starea plății',isNew || project.show_invoices === '1')
         + check('show_amounts','Tariful și valoarea orelor',project.show_amounts === '1') + check('show_budget','Bugetul de ore și cât s-a folosit',isNew || project.show_budget === '1')
@@ -4489,6 +4499,10 @@ function projectDialog(project = {}) {
         await refreshTime(result.record.id);
         toast(isNew ? 'Proiect creat' : 'Proiect salvat');
     });
+    // With a client, the report is the client's: this project's own report settings are hidden.
+    const ownReport = () => { const withClient = Boolean(form.elements.client.value); form.querySelectorAll('[data-own-report]').forEach(item => { item.hidden = withClient; }); q('[data-client-report-note]',form).hidden = !withClient; };
+    form.elements.client.addEventListener('change',ownReport);
+    ownReport();
     // A new project takes the report language from the client's country.
     if (isNew) form.elements.client.addEventListener('change',() => {
         const client = data.rows.find(row => row.id === form.elements.client.value);
@@ -4519,6 +4533,7 @@ function entryDialog(entry = {}, projectId = '') {
 let timerNote = Promise.resolve();
 function bindTimePage() {
     bindTimesheet();
+    document.querySelectorAll('[data-client-report]').forEach(button => button.onclick = () => clientReportDialog(button.dataset.clientReport));
     document.querySelectorAll('[data-request-done]').forEach(button => button.onclick = async () => {
         button.disabled = true;
         try {
@@ -5252,6 +5267,74 @@ function bindTimesheet() {
             tr.remove();
             totals();
             toast('Interval șters');
+        } catch (failure) { toast(failure.message,'error'); }
+    });
+}
+
+// ---------- One report per client: the projects grouped under their client, one link for all of them ----------
+const clientReportOf = clientId => (data.clientReports || {})[clientId] || null;
+const clientReportLink = settings => location.origin + appBase + 'report/' + settings.share;
+
+function projectGroups(projects) {
+    const groups = new Map();
+    for (const project of projects) {
+        const key = project.client || '';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(project);
+    }
+    const monthMinutes = list => timeTotal(list.flatMap(project => timeEntries(project.id)).filter(entry => monthOf(entry.date) === monthOf(data.today)));
+    return [...groups.entries()].sort(([a],[b]) => (a ? 0 : 1) - (b ? 0 : 1) || (data.rows.find(row => row.id === a)?.title || '').localeCompare(data.rows.find(row => row.id === b)?.title || '','ro'))
+        .map(([clientId, list]) => {
+            const client = data.rows.find(row => row.id === clientId);
+            const settings = clientReportOf(clientId);
+            return '<section class="client-group"><header class="client-group-head"><div><h2>' + (client ? '<a data-nav href="' + href('clients',client.id) + '">' + esc(client.title) + '</a>' : 'Fără client') + '</h2>'
+                + '<p class="muted small">' + (list.length === 1 ? 'un proiect' : list.length + ' proiecte') + ' · ' + duration(monthMinutes(list)) + ' luna aceasta</p></div>'
+                + (client ? '<button type="button" class="' + (settings?.share ? 'is-shared' : '') + '" data-client-report="' + esc(client.id) + '">' + (settings?.share ? '🔗 Raport activ' : '🔗 Raport pentru client') + '</button>' : '') + '</header>'
+                + '<div class="project-grid">' + list.map(projectCard).join('') + '</div></section>';
+        }).join('');
+}
+
+// The link and what the client sees, for all their projects.
+function clientReportDialog(clientId) {
+    const client = data.rows.find(row => row.id === clientId);
+    const settings = clientReportOf(clientId) || {language:(client?.country || 'RO') === 'RO' ? 'Română' : 'Engleză', show_budget:'1', show_invoices:'1', show_requests:'1'};
+    const check = (key, label) => '<label class="check"><input type="checkbox" name="' + key + '" value="1"' + (settings[key] === '1' ? ' checked' : '') + '> ' + label + '</label>';
+    const projects = timeProjects().filter(project => project.client === clientId);
+    const dialog = openDialog('Raport pentru ' + (client?.title || 'client'),'<div class="client-report">'
+        + '<p class="form-help">Un singur link pentru toate proiectele clientului (' + projects.map(project => esc(project.title)).join(', ') + '): orele, actualizate live, fără cont și fără parolă.</p>'
+        + (settings.share ? '<div class="share-link"><input id="client-report-url" readonly value="' + esc(clientReportLink(settings)) + '" aria-label="Linkul raportului"><button type="button" class="primary" data-client-link="copy">Copiază</button>'
+            + '<a class="secondary" href="' + esc(clientReportLink(settings)) + '" target="_blank" rel="noopener">Deschide ↗</a></div>'
+            + '<p class="muted small">Activ din ' + esc(shortDate(settings.shared_at)) + '. <button type="button" class="text-button" data-client-link="renew">↻ Înlocuiește linkul</button> <button type="button" class="text-button danger-text" data-client-link="off">Oprește partajarea</button></p>'
+            : '<div class="actions"><button type="button" class="primary" data-client-link="on">🔗 Creează linkul</button></div>')
+        + '<form><div class="profile-section"><h3>Ce vede clientul</h3><p class="form-help">Orele și descrierile apar mereu. În plus:</p><div class="fields"><label class="field"><span>Limba raportului</span><select name="language">'
+        + ['Română','Engleză'].map(item => '<option' + (item === settings.language ? ' selected' : '') + '>' + item + '</option>').join('') + '</select></label></div>'
+        + check('language_switch','Butonul EN / RO, ca să poată schimba limba') + check('show_invoices','Istoricul facturilor, cu pozițiile și starea plății')
+        + check('show_amounts','Tariful și valoarea orelor, pe fiecare proiect') + check('show_budget','Bugetul de ore al fiecărui proiect')
+        + check('show_requests','Butoane prin care îți cere mai mult (idee nouă, ore în plus, ceva de reparat, o discuție, feedback)') + check('show_services','Și serviciile din catalog') + '</div>'
+        + '<p role="alert"></p><div class="actions"><button type="button" class="dialog-cancel">Închide</button><button class="primary">Salvează</button></div></form></div>');
+    const save = async payload => {
+        data.clientReports = (await api('time-client-report',{client:clientId, ...payload})).clientReports;
+        render();
+    };
+    q('.dialog-cancel',dialog).onclick = () => dialog.close();
+    const form = q('form',dialog);
+    form.onsubmit = async event => {
+        event.preventDefault();
+        await submitForm(form,async () => { await save({mode:'save', ...values(form)}); dialog.close(); toast('Raportul clientului a fost salvat'); });
+    };
+    dialog.addEventListener('click',async event => {
+        const mode = event.target.closest('[data-client-link]')?.dataset.clientLink;
+        if (!mode) return;
+        if (mode === 'copy') { await copyText(q('#client-report-url',dialog)); return toast('Link copiat'); }
+        if (mode === 'renew' && !await confirmAction('Înlocuiești linkul?','Linkul actual nu va mai funcționa. Va trebui să trimiți clientului linkul nou.','Înlocuiește')) return;
+        if (mode === 'off' && !await confirmAction('Oprești partajarea?','Clientul nu va mai putea deschide raportul.','Oprește')) return;
+        try {
+            // Settings changed in the form are kept: saved first, then the link.
+            await api('time-client-report',{client:clientId, mode:'save', ...values(form)});
+            await save({mode});
+            dialog.close();
+            clientReportDialog(clientId);
+            toast(mode === 'off' ? 'Partajarea a fost oprită' : 'Linkul este gata de trimis');
         } catch (failure) { toast(failure.message,'error'); }
     });
 }

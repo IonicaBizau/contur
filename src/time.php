@@ -179,6 +179,8 @@ function timeAction(PDO $db, string $action, array $input, ?int $now = null): ar
             return ['record' => saveProject($db, $input)];
         case 'time-share':
             return ['record' => shareProject($db, $id, (string) ($input['mode'] ?? ''))];
+        case 'time-client-report':
+            return ['clientReports' => (object) saveClientReport($db, $input)];
         case 'time-parallel':
             query($db, 'DELETE FROM settings WHERE name = ?', ['time_parallel']);
             query($db, 'INSERT INTO settings VALUES (?, ?)', ['time_parallel', empty($input['on']) ? '0' : '1']);
@@ -222,7 +224,88 @@ function sharedProject(PDO $db, string $token): ?array
             return $project;
         }
     }
+    // A client's report: all their projects behind one link.
+    foreach (clientReports($db) as $clientId => $settings) {
+        if (($settings['share'] ?? '') !== '' && hash_equals($settings['share'], $token)) {
+            return clientReportProject($db, (string) $clientId, $settings);
+        }
+    }
     return null;
+}
+
+// ---------- One report per client: settings and link, kept apart from the client's card (its form keeps only its own fields) ----------
+
+const CLIENT_REPORT_FLAGS = ['language_switch', 'show_amounts', 'show_budget', 'show_invoices', 'show_requests', 'show_services'];
+
+function clientReports(PDO $db): array
+{
+    return json_decode(setting($db, 'client_reports') ?: '{}', true) ?: [];
+}
+
+// The settings a client's report starts with: the language from the client's country, invoices, budget and request buttons shown.
+function clientReportDefaults(array $client): array
+{
+    return ['share' => '', 'shared_at' => '', 'language' => strtoupper((string) ($client['country'] ?? 'RO')) === 'RO' || ($client['country'] ?? '') === '' ? 'Română' : 'Engleză',
+        'language_switch' => '0', 'show_amounts' => '0', 'show_budget' => '1', 'show_invoices' => '1', 'show_requests' => '1', 'show_services' => '0'];
+}
+
+// mode: save (settings only), on (creates the link if there is none), renew (a new link, the old one stops), off (closes it).
+function saveClientReport(PDO $db, array $input): array
+{
+    $clientId = (string) ($input['client'] ?? '');
+    $client = timeRecordOfKind($db, 'clients', $clientId, 'Alege un client.');
+    $mode = (string) ($input['mode'] ?? 'save');
+    if (!in_array($mode, ['save', 'on', 'renew', 'off'], true)) {
+        throw new DomainException('Acțiunea nu există.');
+    }
+    $all = clientReports($db);
+    $settings = ($all[$clientId] ?? []) + clientReportDefaults($client);
+    if ($mode === 'save') {
+        $language = (string) ($input['language'] ?? $settings['language']);
+        if (!isset(TIME_LANGUAGES[$language])) {
+            throw new DomainException('Alege limba raportului.');
+        }
+        $settings['language'] = $language;
+        foreach (CLIENT_REPORT_FLAGS as $flag) {
+            $settings[$flag] = empty($input[$flag]) ? '0' : '1';
+        }
+    } elseif ($mode === 'off') {
+        $settings['share'] = $settings['shared_at'] = '';
+    } elseif ($mode === 'renew' || $settings['share'] === '') {
+        $settings['share'] = bin2hex(random_bytes(20));
+        $settings['shared_at'] = date('Y-m-d');
+    }
+    $all[$clientId] = $settings;
+    query($db, 'DELETE FROM settings WHERE name = ?', ['client_reports']);
+    query($db, 'INSERT INTO settings VALUES (?, ?)', ['client_reports', json($all)]);
+    return $all;
+}
+
+function timeRecordOfKind(PDO $db, string $kind, string $id, string $message): array
+{
+    try {
+        $row = record($db, $id);
+    } catch (DomainException) {
+        $row = ['kind' => ''];
+    }
+    if ($row['kind'] !== $kind) {
+        throw new DomainException($message);
+    }
+    return $row;
+}
+
+// The client's report seen as one project, so timeReport() and reportRequest() serve it: the client's settings apply to all their projects.
+function clientReportProject(PDO $db, string $clientId, array $settings): ?array
+{
+    try {
+        $client = record($db, $clientId);
+    } catch (DomainException) {
+        return null;
+    }
+    return ['id' => 'client:' . $clientId, 'title' => (string) $client['title'], 'client' => $clientId, 'share' => $settings['share'], 'shared_at' => $settings['shared_at'],
+        'language' => $settings['language'], 'rate' => '', 'currency' => 'RON', 'budget' => '', 'archived' => '0', 'show_all' => '1', 'client_report' => true,
+        'show_requests' => $settings['show_requests'], 'show_services' => $settings['show_services'], 'show_amounts' => $settings['show_amounts'],
+        'show_budget' => $settings['show_budget'], 'show_invoices' => $settings['show_invoices'], 'language_switch' => $settings['language_switch']];
 }
 
 // The issued invoices of one client, newest first, with what is still unpaid. Same rules as invoiceState() in app.js.
@@ -293,13 +376,20 @@ function timeReport(PDO $db, array $project, ?int $now = null, string $language 
             if (($other['archived'] ?? '0') === '1' && !$list) {
                 continue;
             }
-            $shows = ($other['show_amounts'] ?? '0') === '1' && ($other['rate'] ?? '') !== '';
+            $settings = !empty($project['client_report']) ? $project : $other;
+            $shows = ($settings['show_amounts'] ?? '0') === '1' && ($other['rate'] ?? '') !== '';
             $projects[] = ['key' => 'p' . substr(hash('sha256', $other['id'] . $project['share']), 0, 10), 'title' => $other['title'], 'current' => $other['id'] === $project['id'],
                 'archived' => ($other['archived'] ?? '0') === '1', 'rate' => $shows ? $other['rate'] : '', 'currency' => $shows ? $other['currency'] : '',
-                'budget' => ($other['show_budget'] ?? '0') === '1' ? (string) ($other['budget'] ?? '') : '', 'entries' => $list];
+                'budget' => ($settings['show_budget'] ?? '0') === '1' ? (string) ($other['budget'] ?? '') : '', 'entries' => $list];
         }
         usort($projects, static fn(array $a, array $b): int => [$b['current'], $b['entries'][0]['date'] ?? ''] <=> [$a['current'], $a['entries'][0]['date'] ?? '']);
         if (count($projects) < 2) {
+            // A client report with one project: that project, as a single-project report.
+            if (!empty($project['client_report']) && $projects) {
+                [$only] = $projects;
+                $project = ['title' => $only['title'], 'rate' => $only['rate'], 'currency' => $only['currency'] ?: 'RON', 'budget' => $only['budget'], 'show_amounts' => $only['rate'] !== '' ? '1' : '0', 'show_budget' => $only['budget'] !== '' ? '1' : '0'] + $project;
+                $entries = $only['entries'];
+            }
             $projects = [];
         }
     }
@@ -366,6 +456,19 @@ function reportRequest(PDO $db, array $project, array $input, ?int $now = null, 
                 $project = $other;
             }
         }
+    }
+    // Asked from a client's report while looking at all projects: it goes to the project worked on most recently.
+    if (!empty($project['client_report'])) {
+        $latest = [];
+        foreach (records($db, 'time') as $entry) {
+            $latest[$entry['project']] = max($latest[$entry['project']] ?? '', (string) $entry['date']);
+        }
+        $theirs = array_values(array_filter(records($db, 'projects'), static fn(array $other): bool => $other['client'] === $link['client']));
+        usort($theirs, static fn(array $a, array $b): int => ($latest[$b['id']] ?? '') <=> ($latest[$a['id']] ?? ''));
+        if (!$theirs) {
+            throw new DomainException('off');
+        }
+        $project = $theirs[0];
     }
     query($db, 'DELETE FROM settings WHERE name = ?', ['report_requests']);
     query($db, 'INSERT INTO settings VALUES (?, ?)', ['report_requests', json($log)]);
