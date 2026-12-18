@@ -16,7 +16,7 @@ const CHAT_TOPICS = ['advice', 'news', 'opportunity'];
 // Sections the owner can open to the assistant in a conversation, so it can read them and propose changes.
 // create: it may propose new entries; locked: fields it may not change (amounts, dates and links that the accounting depends on).
 const CHAT_DATA = [
-    'products' => ['create' => true, 'locked' => []],
+    'products' => ['create' => true, 'delete' => true, 'locked' => []],
     'clients' => ['create' => true, 'locked' => []],
     'suppliers' => ['create' => true, 'locked' => []],
     'purchases' => ['create' => false, 'locked' => ['date', 'amount', 'currency', 'rate']],
@@ -154,7 +154,8 @@ function chatSystem(string $context, ?array $topic, DateTimeImmutable $now): str
         . "- Propunerile merg la finalul răspunsului, într-un bloc ```contur-modificari cu un obiect JSON: {\"changes\":[{\"action\":\"update\",\"kind\":\"products\",\"id\":\"id-ul înregistrării\",\"fields\":{\"câmp\":\"valoare nouă\"},\"reason\":\"de ce, pe scurt\"}]}. "
         . "Pentru o înregistrare nouă: action create, fără id, cu toate câmpurile necesare. Trimite doar câmpurile care se schimbă, ca text. Cel mult " . CHAT_CHANGES_MAX . " de modificări; dacă sunt mai multe, spune-i și continuă când îți cere.\n"
         . "- Ce poți schimba: " . implode('; ', array_map(static fn(string $kind, array $rule): string => $kind . ' (' . MODULES[$kind][0] . '): ' . implode(', ', array_diff(array_keys(MODULES[$kind][2]), $rule['locked']))
-            . ($rule['create'] ? ', și poți adăuga' : ''), array_keys(CHAT_DATA), CHAT_DATA)) . ". Nu poți șterge înregistrări: spune-i să le șteargă el.\n"
+            . ($rule['create'] ? ', și poți adăuga' : '') . (!empty($rule['delete']) ? ', și poți propune ștergeri' : ''), array_keys(CHAT_DATA), CHAT_DATA)) . ". "
+        . "O ștergere se propune doar unde scrie că poți (de exemplu în catalog: dubluri, servicii pe care nu le mai oferă): action delete, cu id, fără fields, cu motivul în reason. Facturile emise își păstrează liniile, deci nu se schimbă. Altceva nu poți șterge: spune-i să o facă el.\n"
         . "\nDATA CONVERSAȚIEI: " . $now->format('Y-m-d') . "\n\nACTIVITATEA ȘI FELUL ÎN CARE LUCREAZĂ\n" . $context
         . ($topic ? "\n\nDESPRE CE VREA SĂ VORBIȚI\nA deschis conversația de la " . mb_strtolower($topic['label']) . ' „' . $topic['title'] . "”:\n" . $topic['text']
             . "\nRăspunde întâi la ce te întreabă despre ea; leagă sfaturile de situația lui de mai sus." : '');
@@ -301,9 +302,9 @@ function chatProposals(PDO $db, string $text, array $access): array
     $changes = [];
     foreach (array_slice(array_values($items), 0, CHAT_CHANGES_MAX) as $n => $item) {
         $kind = (string) ($item['kind'] ?? '');
-        $action = ($item['action'] ?? 'update') === 'create' ? 'create' : 'update';
+        $action = in_array($item['action'] ?? '', ['create', 'delete'], true) ? $item['action'] : 'update';
         $fields = is_array($item['fields'] ?? null) ? $item['fields'] : [];
-        $change = ['n' => $n, 'action' => $action, 'kind' => $kind, 'id' => $action === 'update' ? (string) ($item['id'] ?? '') : '', 'title' => '', 'fields' => [], 'before' => [],
+        $change = ['n' => $n, 'action' => $action, 'kind' => $kind, 'id' => $action !== 'create' ? (string) ($item['id'] ?? '') : '', 'title' => '', 'fields' => [], 'before' => [],
             'reason' => mb_substr(trim(is_scalar($item['reason'] ?? null) ? (string) $item['reason'] : ''), 0, 300), 'status' => 'proposed', 'error' => ''];
         try {
             if (!isset(CHAT_DATA[$kind]) || !in_array($kind, $access, true)) {
@@ -314,6 +315,18 @@ function chatProposals(PDO $db, string $text, array $access): array
                     throw new DomainException('Câmpul „' . $key . '” nu poate fi modificat din conversație.');
                 }
                 $change['fields'][$key] = trim((string) $value);
+            }
+            if ($action === 'delete') {
+                if (empty(CHAT_DATA[$kind]['delete'])) {
+                    throw new DomainException('În această secțiune asistentul nu poate propune ștergeri.');
+                }
+                $existing = chatRecord($db, $kind, $change['id']);
+                $change['title'] = (string) ($existing['title'] ?? '');
+                $change['fields'] = [];
+                $change['before'] = array_filter(array_map(static fn($value): string => is_scalar($value) ? (string) $value : '', array_intersect_key($existing, MODULES[$kind][2])), 'strlen');
+                $change['revision'] = $existing['revision'];
+                $changes[] = $change;
+                continue;
             }
             if (!$change['fields']) {
                 throw new DomainException('Propunerea nu schimbă nimic.');
@@ -364,6 +377,15 @@ function chatRecord(PDO $db, string $kind, string $id): array
 // Writes one change: the current entry with the new fields, through saveStandard like a form. Refuses if a field changed since the proposal.
 function chatWrite(PDO $db, array $change): array
 {
+    if ($change['action'] === 'delete') {
+        $existing = chatRecord($db, $change['kind'], $change['id']);
+        if ($existing['revision'] !== (int) ($change['revision'] ?? 0)) {
+            throw new DomainException('Înregistrarea s-a modificat între timp. Cere o propunere nouă.');
+        }
+        query($db, 'DELETE FROM records WHERE id = ? AND revision = ?', [$existing['id'], $existing['revision']]);
+        audit($db, $existing['id'], 'deleted', json(array_diff_key($existing, ['id' => 1, 'kind' => 1, 'revision' => 1])));
+        return ['id' => $existing['id'], 'kind' => $existing['kind'], 'deleted' => true, 'snapshot' => array_diff_key($existing, ['id' => 1, 'kind' => 1, 'revision' => 1])];
+    }
     if ($change['action'] === 'create') {
         return saveStandard($db, $change['kind'], $change['fields'], null);
     }
@@ -396,8 +418,13 @@ function chatDecide(PDO $db, string $id, int $at, array $numbers, bool $apply): 
         }
         try {
             $db->beginTransaction();
-            $saved[] = chatWrite($db, $change);
+            $written = chatWrite($db, $change);
             $db->commit();
+            if (!empty($written['deleted'])) {
+                $change['snapshot'] = $written['snapshot'];    // what comes back on undo
+                unset($written['snapshot']);
+            }
+            $saved[] = $written;
             $change['status'] = 'applied';
             $change['error'] = '';
             $change['id'] = $change['id'] ?: end($saved)['id'];
@@ -428,6 +455,18 @@ function chatUndo(PDO $db, string $id, int $at, int $number): array
         throw new DomainException('Doar o modificare aplicată poate fi anulată.');
     }
     $change = $chat['messages'][$at]['changes'][$index];
+    if ($change['action'] === 'delete') {
+        if (empty($change['snapshot']) || query($db, 'SELECT 1 FROM records WHERE id = ?', [$change['id']])->fetchColumn()) {
+            throw new DomainException('Înregistrarea ștearsă nu mai poate fi pusă la loc.');
+        }
+        $restored = writeRecord($db, $change['kind'], $change['snapshot'], null);
+        // Back under its old id, so links to it keep working.
+        query($db, 'UPDATE records SET id = ? WHERE id = ?', [$change['id'], $restored['id']]);
+        query($db, 'UPDATE audit_log SET record_id = ? WHERE record_id = ?', [$change['id'], $restored['id']]);
+        $chat['messages'][$at]['changes'][$index]['status'] = 'undone';
+        chatSave($db, $chat);
+        return [$chat, ['id' => $change['id']] + $restored, ''];
+    }
     $existing = chatRecord($db, $change['kind'], $change['id']);
     $value = static fn(array $row, string $key): string => is_scalar($row[$key] ?? null) ? trim((string) $row[$key]) : '';
     $saved = null;

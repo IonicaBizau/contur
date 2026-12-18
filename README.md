@@ -364,7 +364,7 @@ Cum funcționează:
 
 **Modificări în date, cu aprobarea ta.** În panou, la „Date din aplicație”, bifezi ce poate citi asistentul în acea conversație: catalogul, clienții, furnizorii, achizițiile, încasările și plățile, mijloacele fixe, vehiculele sau foaia de parcurs. Abia atunci se trimit înregistrările complete ale secțiunii (cu nume și CUI-uri), la fiecare mesaj, citite din nou de fiecare dată. Îi poți cere o schimbare anume („pune mentenanța la 350 EUR”) sau să curețe datele (diacritice, denumiri unitare, traduceri în engleză, categorii). Asistentul nu scrie nimic singur: fiecare propunere apare ca „înainte → după” și se aplică doar când apeși „Aplică”, prin aceleași verificări ca formularele și cu înregistrare în jurnal. Limite:
 
-- poate adăuga doar în catalog, la clienți, la furnizori și în foaia de parcurs, și nu poate șterge nimic;
+- poate adăuga doar în catalog, la clienți, la furnizori și în foaia de parcurs, și poate propune ștergeri doar din catalog (dubluri, servicii pe care nu le mai oferi; facturile emise rămân neschimbate);
 - la achiziții, încasări și plăți și mijloace fixe nu poate schimba sumele, datele, monedele, cursurile, tipul, mijlocul de plată și legăturile cu facturile sau achizițiile;
 - facturile, seriile, documentele, depunerile, angajații și salarizarea nu îi sunt accesibile;
 - o propunere pentru o înregistrare modificată între timp nu se mai aplică; cere una nouă.

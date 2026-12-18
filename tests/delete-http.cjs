@@ -75,6 +75,12 @@ const stored = id => fs.existsSync(path.join(storage, 'attachments', id));
     const supplier = (await ok('save', {kind:'suppliers', title:'Furnizor SRL'})).record;
     assert.match((await api('delete', {id:supplier.id, revision:supplier.revision})).error, /Doar ciornele/);
 
+    // Catalog items can be deleted (invoices keep their own copy of the lines), only at the current revision.
+    const product = (await ok('save', {kind:'products', title:'Serviciu vechi', type:'Serviciu', price:'50', currency:'RON'})).record;
+    assert.match((await api('delete', {id:product.id, revision:product.revision + 1})).error, /s-a modificat/);
+    await ok('delete', {id:product.id, revision:product.revision});
+    assert.match((await api('delete', {id:product.id, revision:product.revision})).error || '', /./);
+
     console.log('Delete tests passed.');
 })().catch(error => {
     console.error(error);

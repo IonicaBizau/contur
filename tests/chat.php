@@ -176,6 +176,24 @@ chatSave($db, $manual);
 try { chatUndo($db, $data['id'], count($manual['messages']) - 1, 0); $fail('Anulat peste o modificare făcută de mână.'); } catch (DomainException) {}
 if (!str_contains(chatChangesNote(chatLoad($db, $data['id'])['messages'][$at]), 'anulate după aplicare')) $fail('Istoricul spune modelului ce s-a anulat.');
 
+// Deleting from the catalog: proposed with the current values, applied with the owner's click, put back by undo under the same id.
+$extra = saveStandard($db, 'products', ['title' => 'Serviciu vechi', 'type' => 'Serviciu', 'price' => '50', 'currency' => 'RON'], null);
+$changed = saveStandard($db, 'products', ['title' => 'Se schimbă', 'type' => 'Serviciu', 'price' => '10', 'currency' => 'RON'], null);
+$reply = $block([['action' => 'delete', 'kind' => 'products', 'id' => $extra['id'], 'reason' => 'Nu îl mai oferi'], ['action' => 'delete', 'kind' => 'clients', 'id' => $client['id']],
+    ['action' => 'delete', 'kind' => 'products', 'id' => $changed['id']]]);
+$cleanup = chatAnswer($db, chatStart($db, '', 'Scoate serviciile vechi.', '', '', $now, false, ['products', 'clients'])['id'], $claude);
+$at = count($cleanup['messages']) - 1;
+$changes = $cleanup['messages'][$at]['changes'];
+if ($changes[0]['status'] !== 'proposed' || $changes[0]['title'] !== 'Serviciu vechi' || $changes[0]['before']['price'] !== '50' || $changes[0]['fields'] !== [] || $changes[1]['status'] !== 'failed') $fail('Propunerea de ștergere: ' . json_encode($changes, JSON_UNESCAPED_UNICODE));
+saveStandard($db, 'products', ['title' => 'Se schimbă', 'type' => 'Serviciu', 'price' => '11', 'currency' => 'RON'], record($db, $changed['id']));
+[$cleanup, $saved] = chatDecide($db, $cleanup['id'], $at, [0, 2], true);
+if ($saved !== [['id' => $extra['id'], 'kind' => 'products', 'deleted' => true]] || query($db, 'SELECT COUNT(*) FROM records WHERE id = ?', [$extra['id']])->fetchColumn() != 0
+    || $cleanup['messages'][$at]['changes'][2]['status'] !== 'proposed' || !str_contains($cleanup['messages'][$at]['changes'][2]['error'], 'modificat')) $fail('Ștergerea: ' . json_encode([$saved, $cleanup['messages'][$at]['changes'][2]], JSON_UNESCAPED_UNICODE));
+if (query($db, 'SELECT action FROM audit_log WHERE record_id = ? ORDER BY rowid DESC LIMIT 1', [$extra['id']])->fetchColumn() !== 'deleted') $fail('Jurnalul ștergerii.');
+[, $back] = chatUndo($db, $cleanup['id'], $at, 0);
+$row = record($db, $extra['id']);
+if ($back['id'] !== $extra['id'] || $row['title'] !== 'Serviciu vechi' || $row['price'] !== '50' || $row['kind'] !== 'products') $fail('Pus la loc: ' . json_encode($row, JSON_UNESCAPED_UNICODE));
+
 // Without the section opened, nothing can be proposed for it.
 $reply = $block([['action' => 'update', 'kind' => 'products', 'id' => $product['id'], 'fields' => ['title' => 'Y']]]);
 $closed = chatAnswer($db, chatStart($db, '', 'Schimbă', '', '', $now)['id'], $claude);

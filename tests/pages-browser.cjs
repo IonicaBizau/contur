@@ -66,6 +66,7 @@ window.fetch = async (url, options = {}) => {
         changes:[{n:0, action:'update', kind:'products', id:'pr1', title:'Mentenanță site', fields:{price:'350'}, before:{price:'300'}, reason:'Inflație', status:'proposed', error:''}]}]}, {chat:CHAT})
     : api === 'chat-apply' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'applied'}]}]}), records:[{...DATA.rows.find(row => row.id === 'pr1'), price:'350', revision:2}]}
     : api === 'features' ? {featuresOff:sent.off}
+    : api === 'delete' ? {ok:true}
     : api === 'reminder-done' ? {record:{...DATA.rows.find(row => row.id === sent.id), date:'2027-12-05', done_at:'2026-12-02', revision:2}}
     : api === 'backup-settings' ? (sent.passphrase === sent.passphrase_again ? {backup:{...DATA.backup, frequency:sent.frequency, keep:sent.keep, ready:true}} : {error:'Parolele nu se potrivesc.'})
     : api === 'chat-undo' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'undone'}]}]}), record:{...DATA.rows.find(row => row.id === 'pr1'), revision:3}, deleted:''}
@@ -512,6 +513,18 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     } finally {
       DATA.rows = DATA.rows.filter(row => row.id !== 'rm1'); data.rows = data.rows.filter(row => row.id !== 'rm1');
     }
+  });
+  await step('catalog: an item can be deleted; the assistant proposes deletions shown as such', async () => {
+    history.replaceState(null, '', '/products/pr1'); render(); await wait(20);
+    click('[data-action=delete-product]'); await wait(30);
+    const dialog = document.querySelector('dialog[open]');
+    if (!dialog || !/Facturile emise rămân exact cum sunt/.test(dialog.textContent)) throw new Error('confirm');
+    dialog.querySelector('button.primary').click(); await wait(80);
+    const sent = calls.filter(call => call.api === 'delete').pop();
+    if (!sent || sent.body.id !== 'pr1' || location.pathname !== '/products') throw new Error('delete ' + JSON.stringify(sent && sent.body) + ' ' + location.pathname);
+    const html = chatChanges({changes:[{n:0, action:'delete', kind:'products', id:'pr1', title:'Mentenanță site', fields:{}, before:{title:'Mentenanță site', price:'300'}, reason:'Dublură', status:'proposed', error:''}]}, 1);
+    const box = document.createElement('div'); box.innerHTML = html;
+    return /Șterge: Mentenanță site/.test(box.textContent) && box.querySelectorAll('del').length === 2 && box.querySelector('[data-decision=apply]');
   });
   await step('payments without a category are marked', async () => {
     const payment = (id, more) => ({id, kind:'transactions', type:'Plată', title:'Plata ' + id, date:'2026-11-21', amount:'10', currency:'RON', rate:'1', ron:'10', deductible:'100', method:'Bancă', ...more});

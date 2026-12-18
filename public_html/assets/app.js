@@ -850,6 +850,7 @@ function standardForm(page, row) {
         + bonTypes + controls + remember + '<div class="actions">'
         + '<button class="primary">' + (page === 'clients' ? 'Salvează clientul' : 'Salvează') + '</button>'
         + (page === 'purchases' && row.id ? button('Șterge achiziția','delete-purchase','class="danger-text"') : '')
+        + (page === 'products' && row.id ? button('Șterge din catalog','delete-product','class="danger-text"') : '')
         + (page === 'clients' ? '<a class="secondary" data-nav href="' + href(page) + '">Anulează</a>' : '')
         + '</div><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>'
         + (page === 'employees' && row.id ? hiring(row) : '')
@@ -3847,15 +3848,16 @@ function chatChanges(message, at) {
     return '<div class="chat-changes"><header><strong>Modificări propuse · ' + message.changes.length + '</strong>'
         + (open.length > 1 ? '<span><button type="button" class="small-button" data-chat="decide" data-decision="apply" data-at="' + at + '" data-n="all">✓ Aplică toate (' + open.length + ')</button>'
             + '<button type="button" class="text-button small-button" data-chat="decide" data-decision="reject" data-at="' + at + '" data-n="all">Respinge toate</button></span>' : '') + '</header><ul>'
-        + message.changes.map(change => '<li class="chat-change is-' + change.status + '"><p><span class="badge">' + esc(chatSection(change.kind)) + '</span> <strong>' + (change.action === 'create' ? 'Nou: ' : '')
+        + message.changes.map(change => '<li class="chat-change is-' + change.status + '"><p><span class="badge">' + esc(chatSection(change.kind)) + '</span> <strong>' + (change.action === 'create' ? 'Nou: ' : change.action === 'delete' ? 'Șterge: ' : '')
             + (change.status === 'applied' && change.id ? '<a data-chat-nav href="' + href(change.kind,change.id) + '">' + esc(change.title || '(fără denumire)') + '</a>' : esc(change.title || '(fără denumire)')) + '</strong></p>'
-            + '<dl>' + Object.entries(change.fields).map(([key,after]) => '<div><dt>' + esc(label(change.kind,key)) + '</dt><dd>'
+            + '<dl>' + (change.action === 'delete' ? Object.entries(change.before || {}).map(([key,before]) => '<div><dt>' + esc(label(change.kind,key)) + '</dt><dd><del>' + value(before) + '</del></dd></div>').join('') : '')
+            + Object.entries(change.fields).map(([key,after]) => '<div><dt>' + esc(label(change.kind,key)) + '</dt><dd>'
                 + (change.action === 'update' ? '<del>' + value(change.before[key] ?? '') + '</del> → ' : '') + '<ins>' + value(after) + '</ins></dd></div>').join('') + '</dl>'
             + (change.reason ? '<p class="muted small">' + esc(change.reason) + '</p>' : '')
             + (change.error ? '<p class="chat-change-error small">' + (change.status === 'failed' ? 'Nu poate fi aplicată: ' : '') + esc(change.error) + '</p>' : '')
             + '<div class="chat-change-actions">' + (change.status === 'proposed'
                 ? '<button type="button" class="small-button" data-chat="decide" data-decision="apply" data-at="' + at + '" data-n="' + change.n + '">✓ Aplică</button><button type="button" class="text-button small-button" data-chat="decide" data-decision="reject" data-at="' + at + '" data-n="' + change.n + '">Respinge</button>'
-                : '<span class="muted small">' + ({applied:'✓ Aplicată', rejected:'Respinsă', failed:'Neaplicabilă', undone:'↶ Anulată'}[change.status] || '') + '</span>'
+                : '<span class="muted small">' + ({applied:change.action === 'delete' ? '✓ Ștearsă' : '✓ Aplicată', rejected:'Respinsă', failed:'Neaplicabilă', undone:'↶ Anulată'}[change.status] || '') + '</span>'
                     + (change.status === 'applied' ? '<button type="button" class="text-button small-button" data-chat="undo" data-at="' + at + '" data-n="' + change.n + '">↶ Anulează</button>' : '')) + '</div></li>').join('')
         + '</ul></div>';
 }
@@ -4040,7 +4042,8 @@ async function chatDecide(trigger) {
         const result = await api('chat-apply',{id:c.id, at, changes:numbers, decision:apply ? 'apply' : 'reject'});
         for (const record of result.records) {
             const index = data.rows.findIndex(row => row.id === record.id);
-            if (index >= 0) data.rows[index] = record; else data.rows.push(record);
+            if (record.deleted) data.rows = data.rows.filter(row => row.id !== record.id);
+            else if (index >= 0) data.rows[index] = record; else data.rows.push(record);
         }
         chatUpdate(result.chat);
         const failed = result.chat.messages[at].changes.filter(change => numbers.includes(change.n) && change.status === 'proposed').length;
@@ -4091,10 +4094,10 @@ async function chatClick(event) {
         trigger.disabled = true;
         try {
             const result = await api('chat-undo',{id:chatState.current.id, at:Number(trigger.dataset.at), change:Number(trigger.dataset.n)});
-            if (result.record) data.rows = data.rows.map(row => row.id === result.record.id ? result.record : row);
+            if (result.record) data.rows = data.rows.some(row => row.id === result.record.id) ? data.rows.map(row => row.id === result.record.id ? result.record : row) : [...data.rows, result.record];
             if (result.deleted) data.rows = data.rows.filter(row => row.id !== result.deleted);
             chatUpdate(result.chat);
-            toast(result.deleted ? 'Înregistrarea adăugată a fost ștearsă' : 'Valorile de dinainte au fost puse la loc');
+            toast(result.deleted ? 'Înregistrarea adăugată a fost ștearsă' : 'Am pus la loc ce era înainte');
             if (!route().id) render();
         } catch (failure) { trigger.disabled = false; chatState.failed = failure.message; chatDraw(); }
     }
@@ -5756,6 +5759,13 @@ app.addEventListener('click',async event => {
             } catch (failure) {
                 error(failure.message,q('#attachments'));
             }
+        }
+        if (action === 'delete-product') {
+            const current = data.rows.find(item => item.kind === 'products' && item.id === id);
+            if (!current || !await confirmAction('Ștergi din catalog?','„' + current.title + '” nu va mai apărea în catalog și la facturile noi. Facturile emise rămân exact cum sunt.','Șterge')) return;
+            await api('delete',{id:current.id,revision:current.revision});
+            toast('Articolul a fost șters din catalog');
+            await refresh('products');
         }
         if (action === 'delete-purchase') {
             const current = data.rows.find(item => item.kind === 'purchases' && item.id === id);

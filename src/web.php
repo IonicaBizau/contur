@@ -579,8 +579,9 @@ try {
         $db->beginTransaction();
         $existing = record($db, (string) ($input['id'] ?? ''));
         $purchase = $existing['kind'] === 'purchases';
-        if (!$purchase && ($existing['kind'] !== 'invoices' || ($existing['status'] ?? '') !== 'Ciornă')) {
-            throw new DomainException('Doar ciornele de factură și achizițiile pot fi șterse.');
+        // Catalog items too: invoices keep their own copy of each line, so nothing issued changes.
+        if (!$purchase && $existing['kind'] !== 'products' && ($existing['kind'] !== 'invoices' || ($existing['status'] ?? '') !== 'Ciornă')) {
+            throw new DomainException('Doar ciornele de factură, achizițiile și articolele din catalog pot fi șterse.');
         }
         if ($existing['revision'] !== (int) ($input['revision'] ?? 0)) {
             throw new DomainException('Înregistrarea s-a modificat. Deschide-o din nou.');
