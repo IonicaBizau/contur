@@ -960,6 +960,25 @@ function invoiceLine(line = {}, showVat = false) {
         + button('Elimină','remove-line','class="text-button line-remove" aria-label="Elimină serviciul sau produsul"') + '</div></div>';
 }
 
+// Same rule as efacturaDeadline() on the server: 5 working days without weekends and public holidays (5 calendar days before 2026).
+function publicHolidays(year) {
+    const d = (19 * (year % 19) + 15) % 30, e = (2 * (year % 4) + 4 * (year % 7) - d + 34) % 7;
+    const easter = new Date(Date.UTC(year, Math.floor((d + e + 114) / 31) - 1, (d + e + 114) % 31 + 1 + 13));
+    const shifted = days => new Date(easter.getTime() + days * 86400000).toISOString().slice(0,10);
+    return new Set([...['01-01','01-02','01-06','01-07','01-24','05-01','06-01','08-15','11-30','12-01','12-25','12-26'].map(day => year + '-' + day), ...[-2,0,1,49,50].map(shifted)]);
+}
+function efacturaDeadline(issued) {
+    if (!issued) return '';
+    if (issued < '2026-01-01') return addInvoiceDays(issued,5);
+    let day = issued;
+    for (let left = 5; left > 0;) {
+        day = addInvoiceDays(day,1);
+        const weekday = new Date(day + 'T00:00:00Z').getUTCDay();
+        if (weekday !== 0 && weekday !== 6 && !publicHolidays(Number(day.slice(0,4))).has(day)) left--;
+    }
+    return day;
+}
+
 function addInvoiceDays(date, days) {
     if (!date) return '';
     const time = Date.parse(date + 'T00:00:00Z');
@@ -2764,8 +2783,8 @@ function todos() {
         .forEach(row => add({
             key:'efactura:' + row.id, group:'Conformitate',
             title:'Transmite ' + row.title + ' în RO e-Factura',
-            detail:'Client din România: factura se transmite în SPV în 5 zile calendaristice de la emitere.',
-            due:addInvoiceDays(row.date,5), external:'https://www.anaf.ro/anaf/internet/ANAF/servicii_online/servicii_e-factura', cta:'Deschide SPV',
+            detail:'Client din România: factura se transmite în SPV în 5 zile lucrătoare de la emitere (fără weekend și sărbători legale).',
+            due:efacturaDeadline(row.date), external:'https://www.anaf.ro/anaf/internet/ANAF/servicii_online/servicii_e-factura', cta:'Deschide SPV',
         }));
 
     // Invoices received in e-Factura (synced by the cron job) that are not yet among the purchases.

@@ -504,6 +504,35 @@ function estimate2026(array $rows, array $input): array
     ];
 }
 
+// Romanian public holidays of a year (Codul muncii, art. 139), with Orthodox Easter and Pentecost.
+function publicHolidays(int $year): array
+{
+    // Orthodox Easter: Meeus' Julian algorithm, plus 13 days to the Gregorian calendar (valid 1900–2099).
+    $d = (19 * ($year % 19) + 15) % 30;
+    $e = (2 * ($year % 4) + 4 * ($year % 7) - $d + 34) % 7;
+    $easter = (new DateTimeImmutable(sprintf('%04d-%02d-%02d', $year, intdiv($d + $e + 114, 31), ($d + $e + 114) % 31 + 1)))->modify('+13 days');
+    $days = array_map(static fn(string $day): string => $year . '-' . $day, ['01-01', '01-02', '01-06', '01-07', '01-24', '05-01', '06-01', '08-15', '11-30', '12-01', '12-25', '12-26']);
+    foreach ([-2, 0, 1, 49, 50] as $offset) {    // Good Friday, Easter Sunday and Monday, Pentecost Sunday and Monday
+        $days[] = $easter->modify(($offset >= 0 ? '+' : '') . $offset . ' days')->format('Y-m-d');
+    }
+    return array_flip($days);
+}
+
+// Last day to send an invoice to RO e-Factura: 5 working days from issuing (OUG 120/2021 as amended by OUG 89/2025),
+// without weekends and public holidays; 5 calendar days for invoices issued before 2026.
+function efacturaDeadline(string $issued): string
+{
+    $day = new DateTimeImmutable($issued);
+    if ($issued < '2026-01-01') {
+        return $day->modify('+5 days')->format('Y-m-d');
+    }
+    for ($left = 5; $left > 0;) {
+        $day = $day->modify('+1 day');
+        $left -= (int) $day->format('N') < 6 && !isset(publicHolidays((int) $day->format('Y'))[$day->format('Y-m-d')]) ? 1 : 0;
+    }
+    return $day->format('Y-m-d');
+}
+
 function calendarItems(array $rows): array
 {
     $items = array_values(array_filter($rows, static fn(array $row): bool => $row['kind'] === 'calendar'));
@@ -526,14 +555,9 @@ function calendarItems(array $rows): array
         if ($row['kind'] === 'invoices' && ($row['status'] ?? '') === 'Emisă' && dateValue($row['date'] ?? '')
             && strtoupper((string) (($row['client_snapshot']['country'] ?? '') ?: 'RO')) === 'RO'
             && $row['date'] >= (new DateTimeImmutable('-60 days'))->format('Y-m-d')) {
-            $deadline = new DateTimeImmutable($row['date']);
-            for ($days = 0; $days < 5;) {
-                $deadline = $deadline->modify('+1 day');
-                $days += (int) $deadline->format('N') < 6 ? 1 : 0;
-            }
             $items[] = [
                 'title' => 'Transmite în e-Factura · ' . $row['title'], 'type' => 'Obligatoriu',
-                'date' => $deadline->format('Y-m-d'),
+                'date' => efacturaDeadline($row['date']),
                 'status' => in_array($row['efactura']['status'] ?? '', ['Validată', 'În prelucrare'], true) ? 'Finalizat' : 'Deschis',
                 'target_kind' => 'invoices', 'id' => $row['id'],
             ];

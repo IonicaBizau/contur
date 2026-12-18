@@ -142,7 +142,7 @@ Probleme frecvente:
 3. Dintr-o factură emisă: „Trimite în e-Factura” generează XML-ul UBL 2.1 / CIUS-RO 1.0.1 și îl încarcă. „Verifică starea” afișează rezultatul (Validată / Respinsă, cu erorile ANAF). „Previzualizează XML” descarcă fișierul fără a-l trimite. Pentru clienții din afara României se trimite cu `extern=DA`.
 4. „Sincronizează cu SPV” verifică facturile în prelucrare și descarcă mesajele din ultimele 60 de zile: facturi primite (ZIP, PDF generat de ANAF și „＋ Achiziție” precompletată), răspunsuri și erori. Sarcina zilnică `src/cron.php` face sincronizarea automat.
 
-Calendarul arată termenul de 5 zile lucrătoare pentru facturile către clienți din România care nu au fost încă transmise. Categoriile TVA folosite automat: S (cotă > 0), AE (taxare inversă către firme din UE, când ai cod TVA sau cod special), O (neplătitor de TVA) și E (plătitor, cotă 0 în România). Verifică XML-ul în mediul de test înainte de producție. Arhivele ANAF descărcate sunt păstrate în `var/efactura` și nu sunt incluse în backupul criptat.
+Calendarul și lista „De făcut” arată termenul de 5 zile lucrătoare (fără weekend și sărbători legale, conform OUG 89/2025; 5 zile calendaristice pentru facturile emise înainte de 2026) pentru facturile către clienți din România care nu au fost încă transmise. Categoriile TVA folosite automat: S (cotă > 0), AE (taxare inversă către firme din UE, când ai cod TVA sau cod special), O (neplătitor de TVA) și E (plătitor, cotă 0 în România). Verifică XML-ul în mediul de test înainte de producție. Arhivele ANAF descărcate sunt păstrate în `var/efactura` și nu sunt incluse în backupul criptat.
 
 ## Ghid de utilizare
 
@@ -389,6 +389,7 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `node tests/delete-http.cjs` |
 | `php tests/digest.php` |
 | `php tests/efactura-purchase.php` |
+| `node tests/efactura-deadline.cjs` |
 | `node tests/efactura-ui.cjs` |
 | `php tests/email.php` |
 | `php tests/export.php` |
