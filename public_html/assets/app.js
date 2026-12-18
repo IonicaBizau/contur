@@ -1717,7 +1717,7 @@ function settings() {
         + field('notification_email','E-mail pentru notificări · Opțional',profile.notification_email,'email')
         + field('mail_from','Expeditor e-mail (facturi și notificări) · Opțional',profile.mail_from,'email')
         + '</div></div><button class="primary">Salvează profilul</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>'
-        + themeCard() + featuresCard()
+        + themeCard() + featuresCard() + backupCard()
         + notifyCard()
         + logoCard()
         + '<section class="card"><h2>Sarcini programate</h2><p>Ultima rulare: ' + esc(data.lastCron || 'Nicio rulare confirmată') + '</p></section>'
@@ -1733,6 +1733,46 @@ function themeCard() {
             '<label class="theme-option" data-theme="' + esc(key) + '"><span class="theme-sample" aria-hidden="true"><i></i><b></b></span><span class="theme-name"><input type="radio" name="theme" value="' + esc(key) + '"'
             + (key === data.theme ? ' checked' : '') + '>' + esc(label) + '</span></label>').join('')
         + '</fieldset><p role="alert"></p></section>';
+}
+
+// Automatic encrypted backups: the passphrase makes a key pair; the server keeps only the public half, so it cannot read its own copies.
+function backupCard() {
+    const b = data.backup || {}, option = (value, label) => '<option value="' + value + '"' + (b.frequency === value ? ' selected' : '') + '>' + label + '</option>';
+    const size = bytes => bytes > 1048576 ? (bytes / 1048576).toLocaleString('ro-RO',{maximumFractionDigits:1}) + ' MB' : Math.max(1,Math.round(bytes / 1024)) + ' KB';
+    return '<section class="card" id="backup-card"><h2>Backup automat</h2>'
+        + (b.sodium === false ? '<p class="notice warn">Serverul nu are extensia PHP sodium, necesară pentru criptare. Activeaz-o din hPanel → Configurație PHP.</p>' : '')
+        + '<p class="form-help">Sarcina programată (cron) face o copie criptată a bazei și a documentelor și le păstrează pe cele mai noi în directorul privat. '
+        + 'Copiile se deschid doar cu parola aleasă aici: serverul nu o păstrează, deci <strong>dacă o pierzi, copiile nu mai pot fi deschise</strong>. Restaurarea: <code>php src/backup.php restore fișier.contur</code>.</p>'
+        + '<form id="backup-form"><div class="fields"><label class="field"><span>Cât de des</span><select name="frequency">' + option('off','Oprit') + option('daily','Zilnic') + option('weekly','Săptămânal') + '</select></label>'
+        + '<label class="field"><span>Copii păstrate</span><input name="keep" type="number" min="1" max="30" value="' + esc(b.keep || '8') + '"></label>'
+        + '<label class="field"><span>' + (b.ready ? 'Parolă nouă · Opțional' : 'Parola backupului') + '</span><input name="passphrase" type="password" autocomplete="new-password" minlength="16" placeholder="cel puțin 16 caractere"></label>'
+        + '<label class="field"><span>Parola, încă o dată</span><input name="passphrase_again" type="password" autocomplete="new-password"></label></div>'
+        + '<p class="form-help">' + (b.ready ? 'O parolă nouă se aplică doar copiilor următoare; cele vechi rămân cu parola veche.' : 'Notează parola într-un loc sigur, de exemplu în managerul de parole.') + '</p>'
+        + '<div class="actions"><button class="primary">Salvează</button>' + (b.ready ? '<button type="button" data-backup="run">⟳ Fă un backup acum</button>' : '') + '</div><p role="alert"></p></form>'
+        + (b.error ? '<p class="notice warn">Ultimul backup nu a reușit: ' + esc(b.error) + '</p>' : '')
+        + (b.files?.length ? '<h3>Copii pe server</h3><ul class="plain-list backup-files">' + b.files.map(file => '<li><a href="' + endpoint('backup-file',{name:file.name}) + '">⬇ ' + esc(file.name) + '</a> <span class="muted small">'
+            + esc(shortDate(file.date.slice(0,10)) + ' ' + file.date.slice(11,16) + ' · ' + size(file.size)) + '</span></li>').join('') + '</ul><p class="form-help">Descarcă din când în când una și păstreaz-o în afara serverului.</p>'
+            : (b.ready ? '<p class="muted">Nicio copie încă. Prima se face la următoarea rulare a sarcinii programate sau cu „Fă un backup acum”.</p>' : ''))
+        + '</section>';
+}
+
+function bindBackupCard() {
+    const form = q('#backup-form');
+    form.onsubmit = async event => {
+        event.preventDefault();
+        await submitForm(form,async () => {
+            data.backup = (await api('backup-settings',values(form))).backup;
+            render();
+            q('#backup-card')?.scrollIntoView({block:'start'});
+            toast('Setările backupului au fost salvate');
+        });
+    };
+    q('[data-backup=run]',form)?.addEventListener('click',async event => {
+        event.target.disabled = true;
+        q('[role=alert]',form).textContent = '';
+        try { data.backup = (await api('backup-run',{})).backup; render(); q('#backup-card')?.scrollIntoView({block:'start'}); toast('Backup făcut'); }
+        catch (failure) { event.target.disabled = false; q('[role=alert]',form).textContent = failure.message; }
+    });
 }
 
 function featureOffPage(page) {
@@ -2950,10 +2990,20 @@ function todos() {
         href:href('yearend',lastYear), cta:'Deschide dosarul anului',
     });
 
-    // Monthly backup, in the last days of the month
-    if (today >= month + '-20') add({
+    // Backups: a failed automatic one at once; otherwise, in the last days of the month, a copy kept off the server.
+    const backup = data.backup || {};
+    if (backup.error) add({
+        key:'backup-error:' + today, manual:false, group:'Siguranță', title:'Backupul automat nu a reușit',
+        detail:backup.error, due:today, href:href('settings') + '#backup-card', cta:'Verifică backupul',
+    });
+    else if (today >= month + '-20') add(backup.frequency && backup.frequency !== 'off' ? {
+        key:'backup:' + month, group:'Siguranță', title:'Descarcă un backup și păstrează-l în afara serverului',
+        detail:'Backupul automat rulează pe server; o copie pe calculatorul tău sau în cloud te apără dacă pățește ceva găzduirea.', due:monthEnd(month), low:true,
+        href:href('settings') + '#backup-card', cta:'Descarcă ultima copie',
+    } : {
         key:'backup:' + month, group:'Siguranță', title:'Backup criptat pentru ' + monthLabel(month),
-        detail:'Rulează php src/backup.php export și păstrează copia în afara serverului.', due:monthEnd(month), low:true,
+        detail:'Pornește backupul automat din Setări (criptat, făcut de sarcina programată) sau rulează php src/backup.php export.', due:monthEnd(month), low:true,
+        href:href('settings') + '#backup-card', cta:'Pornește backupul automat',
     });
 
     // Calendar / filings deadlines in the next 21 days
@@ -5162,6 +5212,7 @@ function render() {
     };
     if (q('#theme-card')) bindThemeCard();
     if (q('#features-card')) bindFeaturesCard();
+    if (q('#backup-card')) bindBackupCard();
     if (q('#profile')) q('#profile').onsubmit = async event => {
         event.preventDefault();
         const form = event.currentTarget;

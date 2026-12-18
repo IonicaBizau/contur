@@ -368,9 +368,11 @@ Cu Claude, o căutare web costă 0,01 USD (10 USD la 1.000), plus tokenii modelu
 
 ### Backup criptat
 
-Cu extensia PHP sodium, rulează `php src/backup.php export copie.contur` și introdu o parolă de cel puțin 16 caractere pe stdin. Pentru a ascunde tastarea parolei într-un terminal Bash, folosește `read -r -s contur_pass; printf '%s\n' "$contur_pass" | php src/backup.php export copie.contur; unset contur_pass`. Documentele și baza sunt incluse. Configurația de conectare la baza de date rămâne specifică instalării.
+**Automat.** În **Setări → Backup automat** alegi o parolă (cel puțin 16 caractere), cât de des (zilnic sau săptămânal) și câte copii să rămână. Sarcina programată face copia bazei și a documentelor, criptată, în `var/backups`; de acolo o descarci din Setări, ca să ai una și în afara serverului. Din parolă se calculează o pereche de chei: serverul păstrează doar cheia publică, deci poate scrie copii, dar nu le poate citi; parola nu se salvează nicăieri și, dacă o pierzi, copiile nu mai pot fi deschise. Dacă un backup nu reușește, apare în „De făcut”.
 
-Pentru restaurare, instalează aplicația într-o bază și într-un director de date curate. Oprește accesul web pe durata operațiunii și apelează `php src/backup.php restore copie.contur` prin același mecanism. Arhiva restaurează contul administratorului și setările de autentificare. Parola și cheia TOTP originale vor fi necesare.
+**De mână.** Cu extensia PHP sodium, rulează `php src/backup.php export copie.contur` și introdu o parolă de cel puțin 16 caractere pe stdin. Pentru a ascunde tastarea parolei într-un terminal Bash, folosește `read -r -s contur_pass; printf '%s\n' "$contur_pass" | php src/backup.php export copie.contur; unset contur_pass`. Documentele și baza sunt incluse. Configurația de conectare la baza de date rămâne specifică instalării.
+
+Pentru restaurare (copii făcute de mână sau automat, cu parola lor), instalează aplicația într-o bază și într-un director de date curate. Oprește accesul web pe durata operațiunii și apelează `php src/backup.php restore copie.contur` prin același mecanism. Arhiva restaurează contul administratorului și setările de autentificare. Parola și cheia TOTP originale vor fi necesare.
 
 ## Structura proiectului
 
@@ -392,6 +394,7 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | Comandă |
 |---|
 | `php tests/assets.php` |
+| `php tests/backup.php` |
 | `node tests/bank-import-browser.cjs` |
 | `node tests/bank-import.cjs` |
 | `node tests/catalog-translation.cjs` |

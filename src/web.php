@@ -14,6 +14,7 @@ require ROOT . '/src/efactura.php';
 require ROOT . '/src/notify.php';
 require ROOT . '/src/scout.php';
 require ROOT . '/src/time.php';
+require ROOT . '/src/backups.php';
 
 $local = PHP_SAPI === 'cli-server' && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
 $secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
@@ -333,7 +334,7 @@ try {
             'todoDone' => (object) (json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
             'efactura' => efPublic($db), 'efacturaMessages' => efMessages($db), 'logo' => logoSettings($db), 'recurring' => (object) recurringSettings($db),
             'notify' => notifyPublic($db) + ['error' => setting($db, 'alert_error') ?? ''],
-            'scout' => scoutPublic($db), 'theme' => theme($db), 'themes' => THEMES, 'features' => FEATURES, 'featuresOff' => featuresOff($db), 'odometer' => (object) odometers($db), 'app' => ['version' => APP_VERSION, 'updated' => appUpdated()],
+            'scout' => scoutPublic($db), 'theme' => theme($db), 'themes' => THEMES, 'features' => FEATURES, 'featuresOff' => featuresOff($db), 'odometer' => (object) odometers($db), 'backup' => autoBackupPublic($db), 'app' => ['version' => APP_VERSION, 'updated' => appUpdated()],
             'countries' => json_decode(file_get_contents(ROOT . '/src/countries.json'), true, 512, JSON_THROW_ON_ERROR)]);
     }
     if (str_starts_with((string) $action, 'time-') && $method === 'POST') {
@@ -712,6 +713,25 @@ try {
     }
     if ($action === 'recurring' && $method === 'POST') {
         respond(['recurring' => (object) saveRecurring($db, $input)]);
+    }
+    if ($action === 'backup-settings' && $method === 'POST') {
+        respond(['backup' => saveAutoBackup($db, $input)]);
+    }
+    if ($action === 'backup-run' && $method === 'POST') {
+        set_time_limit(600);
+        runAutoBackup($db, new DateTimeImmutable(), true);
+        respond(['backup' => autoBackupPublic($db)]);
+    }
+    if ($action === 'backup-file' && $method === 'GET') {
+        $name = is_string($_GET['name'] ?? null) ? $_GET['name'] : '';
+        if (!preg_match('/^contur-[0-9-]{17}\.contur$/D', $name) || !is_file(backupDir() . '/' . $name)) {
+            respond(['error' => 'Copia nu există.'], 404);
+        }
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="' . $name . '"');
+        header('Content-Length: ' . filesize(backupDir() . '/' . $name));
+        readfile(backupDir() . '/' . $name);
+        exit;
     }
     if ($action === 'odometer' && $method === 'POST') {
         respond(['odometer' => (object) saveOdometer($db, $input)]);

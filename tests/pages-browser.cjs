@@ -66,6 +66,7 @@ window.fetch = async (url, options = {}) => {
         changes:[{n:0, action:'update', kind:'products', id:'pr1', title:'Mentenanță site', fields:{price:'350'}, before:{price:'300'}, reason:'Inflație', status:'proposed', error:''}]}]}, {chat:CHAT})
     : api === 'chat-apply' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'applied'}]}]}), records:[{...DATA.rows.find(row => row.id === 'pr1'), price:'350', revision:2}]}
     : api === 'features' ? {featuresOff:sent.off}
+    : api === 'backup-settings' ? (sent.passphrase === sent.passphrase_again ? {backup:{...DATA.backup, frequency:sent.frequency, keep:sent.keep, ready:true}} : {error:'Parolele nu se potrivesc.'})
     : api === 'chat-undo' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'undone'}]}]}), record:{...DATA.rows.find(row => row.id === 'pr1'), revision:3}, deleted:''}
     : api === 'odometer' ? {odometer:{[sent.vehicle]:{[sent.month]:{start:sent.start, end:sent.end}}}}
     : api === 'receipt-read' ? (sent.image.startsWith('data:image/jpeg;base64,') && sent.categories.includes('Combustibil') ? {receipt:{supplier:'Benzinăria Nouă SRL', supplier_taxid:'RO123456', date:'2026-11-30', amount:'250.40', currency:'RON',
@@ -472,6 +473,23 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const supplier = calls.filter(call => call.api === 'save').pop().body;
     data.rows = data.rows.filter(row => row.id !== 'new1');
     return supplier.kind === 'suppliers' && supplier.title === 'Benzinăria Nouă SRL' && supplier.taxid === 'RO123456' && form.elements.supplier.value === 'new1';
+  });
+  await step('backup: settings, copies to download, the monthly task follows', async () => {
+    data.backup = DATA.backup = {frequency:'daily', keep:'8', ready:true, last:'2026-12-02T03:00:00+02:00', error:'', sodium:true, files:[{name:'contur-2026-12-02-030000.contur', size:2400000, date:'2026-12-02T03:00:00+02:00'}]};
+    history.replaceState(null, '', '/settings'); render(); await wait(20);
+    const link = document.querySelector('#backup-card a[href*="backup-file"]');
+    if (!link || !link.href.includes('name=contur-2026-12-02-030000.contur') || !/2,3 MB/.test(document.querySelector('.backup-files').textContent)) throw new Error('files');
+    const form = document.getElementById('backup-form');
+    form.elements.frequency.value = 'weekly'; form.elements.passphrase.value = 'o parolă lungă de test'; form.elements.passphrase_again.value = 'o parolă lungă de test';
+    form.requestSubmit(); await wait(60);
+    const sent = calls.filter(call => call.api === 'backup-settings').pop().body;
+    if (sent.frequency !== 'weekly' || sent.passphrase !== 'o parolă lungă de test' || data.backup.frequency !== 'weekly') throw new Error('save ' + JSON.stringify(sent));
+    const today = data.today; data.today = '2026-12-22';
+    const task = todos().find(item => item.key === 'backup:2026-12');
+    data.backup = {...data.backup, error:'Directorul pentru copii nu poate fi creat.'};
+    const failed = todos().find(item => item.key.startsWith('backup-error:'));
+    data.today = today; data.backup = DATA.backup = {};
+    return /în afara serverului/.test(task.title) && failed && failed.detail === 'Directorul pentru copii nu poate fi creat.';
   });
   await step('payments without a category are marked', async () => {
     const payment = (id, more) => ({id, kind:'transactions', type:'Plată', title:'Plata ' + id, date:'2026-11-21', amount:'10', currency:'RON', rate:'1', ron:'10', deductible:'100', method:'Bancă', ...more});

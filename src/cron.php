@@ -11,6 +11,7 @@ require __DIR__ . '/service.php';
 require __DIR__ . '/efactura.php';
 require __DIR__ . '/notify.php';
 require __DIR__ . '/scout.php';
+require __DIR__ . '/backups.php';
 
 try {
     $db = db(connectionConfig() ?? throw new RuntimeException('Aplicația nu este instalată.'));
@@ -36,6 +37,12 @@ try {
         query($db, 'DELETE FROM settings WHERE name = ?', ['alert_error']);
         query($db, 'INSERT INTO settings VALUES (?, ?)', ['alert_error', mb_substr($failure->getMessage(), 0, 500)]);
         fwrite(STDERR, $failure->getMessage() . "\n");
+    }
+    // Encrypted backup, when its schedule says so; the newest copies are kept in var/backups.
+    try {
+        runAutoBackup($db, new DateTimeImmutable());
+    } catch (Throwable $failure) {
+        fwrite(STDERR, 'Backup: ' . $failure->getMessage() . "\n");
     }
     // AI growth assistant: searches for opportunities when its schedule says so (daily, weekly or every few hours).
     try {
