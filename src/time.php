@@ -83,7 +83,7 @@ function saveProject(PDO $db, array $input): array
         throw new DomainException('Alege limba raportului.');
     }
     $values += ['language' => $language, 'language_switch' => empty($input['language_switch']) ? '0' : '1', 'show_amounts' => empty($input['show_amounts']) ? '0' : '1', 'show_budget' => empty($input['show_budget']) ? '0' : '1',
-        'show_invoices' => empty($input['show_invoices']) ? '0' : '1',
+        'show_invoices' => empty($input['show_invoices']) ? '0' : '1', 'show_requests' => empty($input['show_requests']) ? '0' : '1', 'show_services' => empty($input['show_services']) ? '0' : '1',
         'archived' => empty($input['archived']) ? '0' : '1', 'share' => $existing['share'] ?? '', 'shared_at' => $existing['shared_at'] ?? ''];
     if ($values['archived'] === '1' && $existing) {
         foreach (records($db, 'time') as $entry) {
@@ -274,7 +274,74 @@ function timeReport(PDO $db, array $project, ?int $now = null, string $language 
         'budget' => $project['show_budget'] === '1' ? $project['budget'] : '',
         'entries' => array_map(static fn(array $entry): array => ['date' => $entry['date'], 'title' => $entry['title'], 'minutes' => (int) $entry['minutes'],
             'billable' => $entry['billable'] === '1', 'started' => empty($entry['running']) ? 0 : (int) $entry['started']], $entries),
+        // Buttons for asking more (new idea, more hours, a fix, a call), and the catalog's services if the owner chose to show them. On by default.
+        'requests' => ($project['show_requests'] ?? '1') === '1' ? ['services' => ($project['show_services'] ?? '0') === '1' ? array_values(array_map(static fn(array $item): array => [
+            'title' => $language === 'en' && ($item['title_en'] ?? '') !== '' ? $item['title_en'] : $item['title'], 'unit' => $language === 'en' && ($item['unit_en'] ?? '') !== '' ? $item['unit_en'] : (string) ($item['unit'] ?? ''),
+            'price' => $amounts ? (string) ($item['price'] ?? '') : '', 'currency' => $amounts ? (string) ($item['currency'] ?? 'RON') : ''],
+            array_slice(array_filter(records($db, 'products'), static fn(array $item): bool => ($item['type'] ?? 'Serviciu') !== 'Produs'), 0, 6))) : []] : null,
     ];
+}
+
+const REPORT_REQUEST_TYPES = ['idea' => 'O idee nouă', 'hours' => 'Mai multe ore', 'fix' => 'Ceva de reparat', 'call' => 'O discuție', 'service' => 'Un serviciu din catalog'];
+
+// A request sent by the client from the live report: saved, e-mailed to the owner (who replies straight to the client) and shown in the app.
+// The page is public, so: only a valid link, a hidden field robots fill in, a few seconds on the page, a few requests per hour and per day.
+function reportRequest(PDO $db, array $project, array $input, ?int $now = null, ?callable $mailHttp = null): array
+{
+    $now ??= time();
+    if (($project['show_requests'] ?? '1') !== '1') {
+        throw new DomainException('off');    // codes: the report page says them in its own language
+    }
+    if (trim((string) ($input['website'] ?? '')) !== '') {
+        return ['ok' => true];    // a robot: answered as if all went well, nothing kept
+    }
+    if ((int) ($input['shown'] ?? 0) < 3000) {
+        throw new DomainException('wait');
+    }
+    $type = (string) ($input['type'] ?? '');
+    $text = static fn(string $key, int $max): string => mb_substr(trim(str_replace("
+", '', is_string($input[$key] ?? null) ? $input[$key] : '')), 0, $max);
+    $message = $text('message', 2000);
+    $email = strtolower($text('email', 200));
+    if (!isset(REPORT_REQUEST_TYPES[$type]) || mb_strlen($message) < 5 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        throw new DomainException('invalid');
+    }
+    $log = json_decode(setting($db, 'report_requests') ?: '{}', true) ?: [];
+    $recent = array_values(array_filter($log[$project['id']] ?? [], static fn(int $at): bool => $at > $now - 86400));
+    if (count($recent) >= 10 || count(array_filter($recent, static fn(int $at): bool => $at > $now - 3600)) >= 3) {
+        throw new DomainException('limit');
+    }
+    $recent[] = $now;
+    $log[$project['id']] = $recent;
+    query($db, 'DELETE FROM settings WHERE name = ?', ['report_requests']);
+    query($db, 'INSERT INTO settings VALUES (?, ?)', ['report_requests', json($log)]);
+    $client = '';
+    try {
+        $client = $project['client'] !== '' ? (string) record($db, $project['client'])['title'] : '';
+    } catch (DomainException) {
+    }
+    $request = writeRecord($db, 'requests', ['title' => REPORT_REQUEST_TYPES[$type] . ($client !== '' ? ' · ' . $client : ''), 'project' => $project['id'], 'client' => $project['client'], 'type' => $type,
+        'service' => $text('service', 200), 'message' => $message, 'name' => $text('name', 100), 'email' => $email, 'date' => date('Y-m-d', $now), 'status' => 'Nouă'], null);
+    $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
+    try {
+        $mail = emailTemplate('Cerere nouă de la ' . ($client ?: $request['name'] ?: $email), 'Din raportul live al proiectului „' . $project['title'] . '”. Răspunde la acest e-mail ca să-i scrii direct clientului.',
+            [['title' => REPORT_REQUEST_TYPES[$type] . ($request['service'] !== '' ? ': ' . $request['service'] : ''), 'items' => [['title' => ($request['name'] !== '' ? $request['name'] . ' · ' : '') . $email,
+                'detail' => $message, 'url' => 'time/' . rawurlencode($project['id']) . '#requests', 'action' => 'Vezi în Contur']]]], (string) setting($db, 'app_url'));
+        sendOwnerEmail($db, $profile, ['to' => (string) ($profile['notification_email'] ?? ''), 'subject' => 'Cerere nouă: ' . REPORT_REQUEST_TYPES[$type] . ($client !== '' ? ' · ' . $client : ''),
+            'html' => $mail['html'], 'text' => $mail['text'], 'reply_to' => $email, 'tag' => 'contur-request'], $mailHttp);
+    } catch (Throwable $error) {
+        error_log('Cerere din raport, e-mail netrimis: ' . $error->getMessage());    // it is in the app anyway
+    }
+    return ['ok' => true];
+}
+
+function requestDone(PDO $db, string $id, bool $done = true): array
+{
+    $request = record($db, $id);
+    if ($request['kind'] !== 'requests') {
+        throw new DomainException('Cererea nu există.');
+    }
+    return writeRecord($db, 'requests', ['status' => $done ? 'Rezolvată' : 'Nouă'] + array_diff_key($request, ['id' => 1, 'kind' => 1, 'revision' => 1]), $request);
 }
 
 // Serves /report/TOKEN (page, with an optional ?lang=en or ?lang=ro) and /report/TOKEN?format=json (data); links sent before use ?report=TOKEN. No session or login: the token is the key.

@@ -3042,6 +3042,14 @@ function todos() {
         });
     });
 
+    // Requests clients sent from their live report.
+    data.rows.filter(row => row.kind === 'requests' && row.status === 'Nouă').forEach(row => add({
+        key:'request:' + row.id, manual:false, group:'Clienți',
+        title:'Cerere de la ' + (data.rows.find(item => item.id === row.client)?.title || row.name || row.email) + ': ' + (REQUEST_LABELS[row.type] || row.title).replace(/^\S+ /,'').toLowerCase() + (row.service ? ' · ' + row.service : ''),
+        detail:String(row.message).slice(0,180) + (String(row.message).length > 180 ? '…' : '') + ' · ' + row.email,
+        href:href('time',row.project) + '#requests', cta:'Vezi cererea',
+    }));
+
     // Unpaid issued invoices past due
     issued.filter(row => invoiceState(row) === 'Restantă').forEach(row => add({
         key:'unpaid:' + row.id, manual:false, group:'Încasări',
@@ -4376,6 +4384,19 @@ function shareCard(project) {
         + '<div class="actions"><button type="button" class="text-button" data-time="share" data-mode="renew">↻ Înlocuiește linkul</button><button type="button" class="text-button danger-text" data-time="share" data-mode="off">Oprește partajarea</button></div><p role="alert"></p></section>';
 }
 
+// Requests the client sent from the live report: the newest first, open ones on top.
+const REQUEST_LABELS = {idea:'💡 O idee nouă', hours:'⏱ Mai multe ore', fix:'🛠 Ceva de reparat', call:'📅 O discuție', service:'✨ Un serviciu'};
+function projectRequests(project) {
+    const requests = data.rows.filter(row => row.kind === 'requests' && row.project === project.id).sort((a,b) => (a.status === 'Nouă' ? 0 : 1) - (b.status === 'Nouă' ? 0 : 1) || String(b.date).localeCompare(String(a.date)));
+    if (!requests.length) return '';
+    return '<section class="card" id="requests"><header class="card-head"><h2>Cereri de la client</h2><span class="muted small">Trimise din raportul live</span></header><ul class="request-list">'
+        + requests.map(item => '<li class="' + (item.status === 'Nouă' ? 'is-new' : 'is-done') + '"><p><strong>' + esc(REQUEST_LABELS[item.type] || item.title) + (item.service ? ': ' + esc(item.service) : '') + '</strong> <span class="muted small">'
+            + esc([item.name, shortDate(item.date) + ' ' + String(item.date).slice(0,4)].filter(Boolean).join(' · ')) + '</span></p><p class="request-message">' + esc(item.message).replace(/\n/g,'<br>') + '</p>'
+            + '<div class="actions"><a class="secondary small-button" href="mailto:' + esc(item.email) + '?subject=' + encodeURIComponent('Re: ' + project.title) + '">✉ Răspunde la ' + esc(item.email) + '</a>'
+            + (item.status === 'Nouă' ? '<button type="button" class="small-button" data-request-done="' + esc(item.id) + '">✓ Rezolvată</button>' : '<span class="muted small">✓ Rezolvată</span> <button type="button" class="text-button small-button" data-request-done="' + esc(item.id) + '" data-undo="1">Redeschide</button>')
+            + '</div></li>').join('') + '</ul></section>';
+}
+
 function timePage(id) {
     const projects = timeProjects();
     const project = projects.find(item => item.id === id);
@@ -4387,6 +4408,7 @@ function timePage(id) {
             + (project.archived === '1' ? ' ' + badge('Arhivat') : '') + '</p></div><div class="actions"><button type="button" data-time="project" data-id="' + esc(project.id) + '">✎ Modifică proiectul</button>'
             + '<button type="button" data-time="add" data-project="' + esc(project.id) + '">＋ Interval manual</button></div></header>'
             + timerCard(project) + timeMetrics(entries) + (Number(project.budget) ? '<section class="card"><h2>Buget de ore</h2>' + budgetBar(project,timeTotal(entries)) + '</section>' : '') + shareCard(project)
+            + projectRequests(project)
             + '<section class="card"><header class="card-head"><h2>Ore lucrate</h2>' + timeViewSwitch() + '</header>' + (timeView === 'table' ? timesheet(project.id) : timeEntryList(entries,false) || '<p class="muted">Pornește cronometrul sau adaugă un interval manual.</p>') + '</section>'
             + '<button type="button" class="text-button danger-text" data-time="project-delete" data-id="' + esc(project.id) + '">Șterge proiectul</button>';
     }
@@ -4428,7 +4450,9 @@ function projectDialog(project = {}) {
         + '<div class="profile-section"><h3>Ce vede clientul în raport</h3><p class="form-help">Orele și descrierile apar mereu. În plus:</p>'
         + check('language_switch','Butonul EN / RO, ca să poată schimba limba. Nebifat: raportul este doar în limba aleasă mai sus',project.language_switch === '1')
         + check('show_invoices','Istoricul facturilor: toate facturile emise către acest client, cu pozițiile și starea plății',isNew || project.show_invoices === '1')
-        + check('show_amounts','Tariful și valoarea orelor',project.show_amounts === '1') + check('show_budget','Bugetul de ore și cât s-a folosit',isNew || project.show_budget === '1') + '</div>'
+        + check('show_amounts','Tariful și valoarea orelor',project.show_amounts === '1') + check('show_budget','Bugetul de ore și cât s-a folosit',isNew || project.show_budget === '1')
+        + check('show_requests','Butoane prin care clientul îți cere mai mult: o idee nouă, ore în plus, ceva de reparat, o discuție. Primești cererea pe e-mail și în „De făcut”',isNew || project.show_requests !== '0')
+        + check('show_services','Și serviciile din catalog (cu preț doar dacă arăți tariful), ca idei de cerut',project.show_services === '1') + '</div>'
         + (isNew ? '' : '<div class="profile-section">' + check('archived','Arhivează proiectul (linkul rămâne activ)',project.archived === '1') + '</div>'),'Salvează',async fields => {
         const result = await api('time-project',{...fields, id:project.id, revision:project.revision});
         await refreshTime(result.record.id);
@@ -4464,6 +4488,15 @@ function entryDialog(entry = {}, projectId = '') {
 let timerNote = Promise.resolve();
 function bindTimePage() {
     bindTimesheet();
+    document.querySelectorAll('[data-request-done]').forEach(button => button.onclick = async () => {
+        button.disabled = true;
+        try {
+            const {record} = await api('request-done',{id:button.dataset.requestDone, done:!button.dataset.undo});
+            data.rows = data.rows.map(row => row.id === record.id ? record : row);
+            render();
+            toast(button.dataset.undo ? 'Cererea a fost redeschisă' : 'Cerere rezolvată');
+        } catch (failure) { button.disabled = false; toast(failure.message,'error'); }
+    });
     const title = q('#timer-title');
     if (!title) return;
     if (title.dataset.running) title.addEventListener('change',() => {

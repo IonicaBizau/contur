@@ -166,6 +166,69 @@ function drawChart() {
     host.onpointerleave = () => { tip.hidden = true; host.querySelector('g.over')?.classList.remove('over'); };
 }
 
+// ---------- Asking for more: a new idea, more hours, a fix, a call, or a service from the owner's catalog ----------
+const REQUESTS = [
+    ['idea','💡',() => t('Got a new idea?','Ai o idee nouă?'),() => t('Tell me about it and I’ll send you a quote.','Povestește-mi și îți trimit o ofertă.'),() => t('Hi! I have an idea for the project: ','Salut! Am o idee pentru proiect: ')],
+    ['hours','⏱',() => t('Add more hours','Mai adaugă ore'),() => report.budget ? t('Top up the budget whenever you need it.','Suplimentează bugetul când ai nevoie.') : t('Need more time on it? Just say how much.','Mai e nevoie de timp? Spune-mi cât.'),() => t('Hi! I’d like to add more hours to the project: ','Salut! Aș vrea să mai adăugăm ore la proiect: ')],
+    ['fix','🛠',() => t('Something to fix?','Ceva de reparat?'),() => t('Spotted a bug or want a change? I’m on it.','Ai găsit o problemă sau vrei o schimbare? Mă ocup.'),() => t('Hi! Something needs fixing: ','Salut! Ceva trebuie reparat: ')],
+    ['call','📅',() => t('Let’s talk','Hai să vorbim'),() => t('A quick call about what’s next.','O discuție scurtă despre pașii următori.'),() => t('Hi! Let’s talk about what’s next. I’m free on: ','Salut! Hai să vorbim despre pașii următori. Sunt disponibil: ')],
+];
+const REQUEST_ERRORS = {wait:() => t('Take a moment to write your message, then send it.','Scrie-ți liniștit mesajul, apoi trimite-l.'), invalid:() => t('Please write a short message and a valid e-mail address.','Scrie un mesaj scurt și o adresă de e-mail validă.'),
+    limit:() => t('Thank you! You’ve sent several requests already; please wait a little before the next one.','Mulțumesc! Ai trimis deja câteva cereri; așteaptă puțin înainte de următoarea.'),
+    off:() => t('Requests are turned off for this report.','Cererile sunt oprite pentru acest raport.'), closed:() => t('This report is no longer available.','Raportul nu mai este disponibil.')};
+
+function requestsSection() {
+    if (!report.requests) return '';
+    const services = report.requests.services || [];
+    const money = item => item.price ? ' · ' + Number(item.price).toLocaleString(english ? 'en-GB' : 'ro-RO',{minimumFractionDigits:0, maximumFractionDigits:2}) + ' ' + esc(item.currency) + (item.unit ? ' / ' + esc(item.unit) : '') : '';
+    return '<section class="more" aria-labelledby="more-title"><h2 id="more-title">' + t('What’s next?','Ce urmează?') + ' 🚀</h2><p class="more-lead">' + t('Need more? Pick one and ','Ai nevoie de mai mult? Alege una și ') + esc(report.owner || t('I','îți')) + t(' will get back to you.',' îți răspunde cât de repede poate.') + '</p>'
+        + '<div class="more-grid">' + REQUESTS.map(([type,icon,title,text]) => '<button type="button" class="more-card" data-request="' + type + '"><span class="more-icon" aria-hidden="true">' + icon + '</span><strong>' + title() + '</strong><span>' + text() + '</span><em aria-hidden="true">→</em></button>').join('') + '</div>'
+        + (services.length ? '<h3 class="more-services-title">✨ ' + t('More I can do for you','Mai pot face pentru tine') + '</h3><div class="more-services">' + services.map((item,index) => '<button type="button" class="more-chip" data-request="service" data-service="' + index + '">' + esc(item.title) + money(item) + ' <span aria-hidden="true">＋</span></button>').join('') + '</div>' : '')
+        + '</section>';
+}
+
+function openRequest(type, service) {
+    const kind = REQUESTS.find(([value]) => value === type);
+    const start = type === 'service' ? t('Hi! I’m interested in: ','Salut! Mă interesează: ') + service.title + '. ' : kind[4]();
+    const dialog = document.createElement('dialog');
+    dialog.className = 'request-dialog';
+    dialog.innerHTML = '<form method="dialog" novalidate><h2>' + (type === 'service' ? esc(service.title) : kind[1] + ' ' + kind[2]()) + '</h2>'
+        + '<label><span>' + t('Your message','Mesajul tău') + '</span><textarea name="message" rows="5" maxlength="2000" required>' + esc(start) + '</textarea></label>'
+        + '<div class="request-row"><label><span>' + t('Your name','Numele tău') + '</span><input name="name" maxlength="100" autocomplete="name"></label>'
+        + '<label><span>' + t('E-mail for the reply','E-mailul pentru răspuns') + '</span><input name="email" type="email" maxlength="200" autocomplete="email" required></label></div>'
+        + '<label class="request-trap" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>'
+        + '<p class="request-error" role="alert"></p><div class="request-actions"><button value="cancel" formnovalidate>' + t('Cancel','Renunță') + '</button><button class="primary" value="send">' + t('Send request','Trimite cererea') + ' →</button></div></form>';
+    document.body.append(dialog);
+    dialog.addEventListener('close',() => dialog.remove());
+    dialog.showModal();
+    const form = dialog.querySelector('form'), message = form.elements.message;
+    message.focus();
+    message.setSelectionRange(message.value.length,message.value.length);
+    form.addEventListener('submit',async event => {
+        if (event.submitter?.value !== 'send') return;
+        event.preventDefault();
+        const error = form.querySelector('.request-error'), button = event.submitter;
+        if (!form.elements.email.checkValidity() || message.value.trim().length < start.trim().length + 3) {
+            error.textContent = REQUEST_ERRORS.invalid();
+            return;
+        }
+        button.disabled = true;
+        error.textContent = '';
+        try {
+            const response = await fetch(address({}), {method:'POST', credentials:'omit', headers:{'Content-Type':'application/json'}, body:JSON.stringify({type, service:service?.title || '',
+                message:message.value, name:form.elements.name.value, email:form.elements.email.value, website:form.elements.website.value, shown:Math.round(performance.now())})});
+            const result = await response.json().catch(() => ({error:'unavailable'}));
+            if (!response.ok) throw new Error(result.error || 'unavailable');
+            form.innerHTML = '<div class="request-done"><p class="request-big" aria-hidden="true">🙌</p><h2>' + t('Thank you!','Mulțumesc!') + '</h2><p>' + t('Your request is on its way. ','Cererea ta a plecat. ')
+                + esc(report.owner || '') + t(' will reply to ',' îți răspunde la ') + '<strong>' + esc(form.elements.email.value) + '</strong>.</p><div class="request-actions"><button value="close" class="primary">' + t('Close','Închide') + '</button></div></div>';
+            form.querySelector('button').focus();
+        } catch (failure) {
+            button.disabled = false;
+            error.textContent = (REQUEST_ERRORS[failure.message] || (() => t('The request could not be sent. Please try again later.','Cererea nu a putut fi trimisă. Încearcă din nou mai târziu.')))();
+        }
+    });
+}
+
 // ---------- Page ----------
 function render() {
     const running = report.entries.find(entry => entry.started);
@@ -176,7 +239,7 @@ function render() {
         + '<div class="status"><i class="dot"></i><span id="updated"></span>' + (report.language_switch ? '<nav class="languages" aria-label="' + t('Language','Limba') + '">' + languageLink('en','EN','English') + languageLink('ro','RO','Română') + '</nav>' : '') + '<button type="button" id="print">' + t('Print / PDF','Printează / PDF') + '</button></div></header>'
         + '<div class="title"><p>' + t('Project report','Raport de proiect') + (report.client ? t(' for ',' pentru ') + esc(report.client) : '') + '</p><h1>' + esc(report.title) + '</h1></div>'
         + (running ? '<div class="now"><i class="dot"></i><div><small>' + t('Working on it right now','Se lucrează chiar acum') + '</small><strong>' + (esc(running.title) || t('Work in progress','Lucru în desfășurare')) + '</strong></div><span id="clock">' + stopwatch(elapsed(running.started)) + '</span></div>' : '')
-        + hoursSection() + historySection()
+        + hoursSection() + historySection() + requestsSection()
         + '<footer class="foot">' + t('This page updates by itself. Keep the link private: anyone who has it can see this report.','Pagina se actualizează singură. Păstrează linkul privat: oricine îl are poate vedea raportul.') + '</footer>';
     root.removeAttribute('aria-busy');
     drawChart();
@@ -228,6 +291,8 @@ root.addEventListener('change', event => { if (event.target.id === 'period') { p
 root.addEventListener('click', event => {
     if (event.target.id === 'more') { dayLimit += 30; render(); }
     if (event.target.id === 'print') window.print();
+    const request = event.target.closest('[data-request]');
+    if (request) openRequest(request.dataset.request, report.requests?.services?.[Number(request.dataset.service)]);
 });
 root.addEventListener('toggle', event => {
     const name = event.target.dataset?.invoice;

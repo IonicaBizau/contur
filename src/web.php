@@ -36,6 +36,28 @@ $path = requestPath();
 if (preg_match('#^report/([^/]+)/?$#D', $path, $match)) {
     $_GET['report'] = $match[1];
 }
+if (isset($_GET['report']) && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+    // A request sent from the live report: the token is the key, no session.
+    securityHeaders();
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        $body = (string) file_get_contents('php://input', false, null, 0, 20000);
+        $config = connectionConfig();
+        $project = $config === null ? null : sharedProject($db = db($config), is_string($_GET['report']) ? $_GET['report'] : '');
+        if ($project === null) {
+            http_response_code(404);
+            exit(json(['error' => 'closed']));
+        }
+        exit(json(reportRequest($db, $project, json_decode($body, true) ?: [])));
+    } catch (DomainException $error) {
+        http_response_code(422);
+        exit(json(['error' => $error->getMessage()]));
+    } catch (Throwable $error) {
+        error_log('Cerere din raport: ' . $error->getMessage());
+        http_response_code(503);
+        exit(json(['error' => 'unavailable']));
+    }
+}
 if (isset($_GET['report'])) {
     securityHeaders();
     serveTimeReport(is_string($_GET['report']) ? $_GET['report'] : '', ($_GET['format'] ?? '') === 'json', is_string($_GET['lang'] ?? '') ? $_GET['lang'] ?? '' : '');
@@ -718,6 +740,9 @@ try {
     }
     if ($action === 'recurring' && $method === 'POST') {
         respond(['recurring' => (object) saveRecurring($db, $input)]);
+    }
+    if ($action === 'request-done' && $method === 'POST') {
+        respond(['record' => requestDone($db, (string) ($input['id'] ?? ''), ($input['done'] ?? true) !== false)]);
     }
     if ($action === 'reminder-done' && $method === 'POST') {
         respond(['record' => reminderDone($db, (string) ($input['id'] ?? ''))]);

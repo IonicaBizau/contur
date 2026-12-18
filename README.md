@@ -207,6 +207,8 @@ Modelele sunt un punct de pornire, nu consultanță juridică: verifică-le cu u
 
 În **Timp lucrat** creezi un proiect (client, tarif pe oră, buget de ore) și pornești cronometrul; merge un singur cronometru odată și se vede în bara de sus pe orice pagină. Poți adăuga și intervale manuale: `1:30`, `1.5` (ore) sau `45m`. Duratele se rotunjesc la minut.
 
+**Cereri din raport.** La finalul raportului live, clientul vede „What’s next? / Ce urmează?” cu patru butoane: 💡 o idee nouă, ⏱ mai multe ore, 🛠 ceva de reparat, 📅 o discuție, plus, dacă vrei, serviciile din catalog (cu preț doar dacă arăți tariful). Un clic deschide un formular scurt, cu mesajul început; cererea îți vine pe e-mail (răspunzi direct clientului), apare în „De făcut” și pe pagina proiectului, la „Cereri de la client”, unde o marchezi rezolvată. Pagina e publică, așa că cererile au protecție: doar cu linkul valid, un câmp-capcană pentru roboți, câteva secunde pe pagină și cel mult 3 cereri pe oră și 10 pe zi pentru un link. Butoanele și serviciile se aleg în setările proiectului.
+
 **Pontajul ca tabel.** Comutatorul „Listă / Tabel” (pe pagina Timp lucrat și pe fiecare proiect) arată intervalele unei luni într-un tabel editabil: data, proiectul, ce ai lucrat, durata și dacă e facturabil. Fiecare celulă se salvează când ieși din ea, primul rând adaugă un interval nou, Enter trece pe rândul următor, iar jos ai totalul lunii și orele facturabile. În chat, cu secțiunea „Timp lucrat” bifată, asistentul vede intervalele și proiectele și poate propune intervale noi, corecturi sau ștergeri, pe care le aprobi (și le poți anula).
 
 Pe pagina proiectului, **🔗 Creează linkul** generează o adresă unică (`/report/…`) pe care o trimiți clientului. Raportul se deschide fără cont, în limba aleasă la proiect (română sau engleză; opțional, cu un buton EN / RO pentru vizitator), și se actualizează singur la 15 secunde:
@@ -454,6 +456,7 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `node tests/pages-browser.cjs` |
 | `php tests/receipt.php` |
 | `php tests/recurring.php` |
+| `node tests/report-requests-browser.cjs` |
 | `php tests/reminders.php` |
 | `php tests/scout.php` |
 | `node tests/search.cjs` |

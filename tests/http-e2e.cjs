@@ -139,7 +139,7 @@ const ok = async (action, payload, params) => {
     assert.equal((await fetch(base + '?api=file&record=' + contract.id + '&id=' + edited.attachments[0].id, {headers:{cookie}})).headers.get('content-type'), 'image/png');
 
     // Time tracking: the shared report opens without a login and closes when sharing stops.
-    const project = (await ok('time-project', {title:'Magazin', client:client.id, rate:'40', currency:'EUR', language:'Engleză', show_invoices:'1'})).record;
+    const project = (await ok('time-project', {title:'Magazin', client:client.id, rate:'40', currency:'EUR', language:'Engleză', show_invoices:'1', show_requests:'1'})).record;
     await ok('time-start', {project:project.id, title:'Coș'});
     await ok('time-save', {project:project.id, title:'Design', date:'2026-12-01', duration:'1:30', billable:'1'});
     const share = (await ok('time-share', {id:project.id, mode:'on'})).record.share;
@@ -158,6 +158,18 @@ const ok = async (action, payload, params) => {
     assert.ok(report.entries.some(entry => entry.started > 0), 'the running timer is live');
     assert.ok(report.invoices.some(invoice => invoice.title === 'WEB-1' && invoice.status === 'overdue'));
     assert.ok(!JSON.stringify(report).includes('RO49AAAA'), 'no bank details');
+    // The client asks for more from the report: no session, no CSRF token, the link is the key.
+    assert.deepEqual(report.requests, {services:[]}, 'request buttons, without catalog services');
+    const ask = (body, address = base + 'report/' + share) => fetch(address, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const asked = await ask({type:'call', message:'Can we talk on Monday?', email:'ana@client.de', name:'Ana', shown:6000});
+    assert.equal(asked.status, 200);
+    assert.equal(asked.headers.get('set-cookie'), null);
+    assert.deepEqual(await asked.json(), {ok:true});
+    assert.deepEqual(await (await ask({type:'call', message:'Hi', email:'x', shown:6000})).json(), {error:'invalid'});
+    assert.equal((await ask({type:'call', message:'Can we talk?', email:'a@b.de', shown:6000}, base + 'report/' + '0'.repeat(40))).status, 404);
+    const stored = (await (await fetch(base + '?api=data', {headers:{cookie}})).json()).rows.filter(row => row.kind === 'requests');
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].email, 'ana@client.de');
     assert.match((await fetch(base + '?api=data&report=' + share)).headers.get('content-type'), /^text\/html/, 'a token opens nothing but the report');
     const shared = (await ok('data')).rows.find(row => row.id === project.id);
     await ok('time-project', {...shared, language_switch:'1', show_amounts:'', show_budget:'', archived:''});

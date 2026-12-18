@@ -89,4 +89,35 @@ $closed = $act('time-share', ['id' => $project['id'], 'mode' => 'off'])['record'
 if (sharedProject($db, $renewed['share']) !== null) $fail('Linkul oprit este încă deschis.');
 $act('time-project-delete', ['id' => $project['id'], 'revision' => $closed['revision']]);
 if (count(records($db, 'time')) !== 1 || count(records($db, 'projects')) !== 1) $fail('Ștergerea proiectului.');
+// Requests from the live report: protected, saved, e-mailed to the owner with the client as reply-to, shown with the services the owner chose.
+query($db, 'INSERT INTO settings VALUES (?, ?)', ['mailersend', json(['token' => str_repeat('m', 30)])]);
+$client = saveStandard($db, 'clients', ['title' => 'Cafea SRL'], null);
+saveStandard($db, 'products', ['title' => 'Mentenanță lunară', 'title_en' => 'Monthly maintenance', 'type' => 'Serviciu', 'unit' => 'lună', 'unit_en' => 'month', 'price' => '300', 'currency' => 'RON'], null);
+saveStandard($db, 'products', ['title' => 'Imprimantă', 'type' => 'Produs', 'price' => '900', 'currency' => 'RON'], null);
+$open = $act('time-project', ['title' => 'Site cafenea', 'client' => $client['id'], 'currency' => 'RON', 'rate' => '200', 'language' => 'Engleză', 'show_requests' => '1', 'show_services' => '1'])['record'];
+$open = $act('time-share', ['id' => $open['id'], 'mode' => 'on'])['record'];
+$report = timeReport($db, $open, $now);
+if ($report['requests'] !== ['services' => [['title' => 'Monthly maintenance', 'unit' => 'month', 'price' => '', 'currency' => '']]]) $fail('Serviciile din raport: ' . json_encode($report['requests']));
+$priced = timeReport($db, ['show_amounts' => '1'] + $open, $now)['requests']['services'][0];
+if ($priced['price'] !== '300' || $priced['currency'] !== 'RON') $fail('Prețul doar cu tariful vizibil.');
+if (timeReport($db, ['show_services' => '0'] + $open, $now)['requests'] !== ['services' => []] || timeReport($db, ['show_requests' => '0'] + $open, $now)['requests'] !== null) $fail('Butoane oprite.');
+$mails = [];
+$mailer = static function (string $url, array $headers, string $body) use (&$mails): array { $mails[] = json_decode($body, true); return [202, '']; };
+$ask = static fn(array $input, int $after = 0): array => reportRequest($db, $open, $input + ['type' => 'hours', 'message' => 'Mai vrem 10 ore pentru blog.', 'email' => 'Ana@Cafea.ro', 'name' => 'Ana', 'shown' => 8000], $now + $after, $mailer);
+foreach ([['shown' => 900], ['type' => 'hack'], ['email' => 'nu-e-mail'], ['message' => 'hi']] as $bad) $refused(static fn() => $ask($bad), 'Cerere acceptată: ' . json_encode($bad));
+if ($ask(['website' => 'http://spam']) !== ['ok' => true] || records($db, 'requests')) $fail('Robotul nu lasă urme.');
+$ask([]);
+$request = records($db, 'requests')[0] ?? null;
+if (!$request || $request['email'] !== 'ana@cafea.ro' || $request['client'] !== $client['id'] || $request['status'] !== 'Nouă' || $request['type'] !== 'hours') $fail('Cererea salvată: ' . json_encode($request));
+$mail = $mails[0] ?? null;
+if (!$mail || $mail['to'][0]['email'] !== 'privat@exemplu.ro' || ($mail['reply_to']['email'] ?? '') !== 'ana@cafea.ro' || !str_contains($mail['subject'], 'Mai multe ore · Cafea SRL') || !str_contains($mail['text'], 'Mai vrem 10 ore')) $fail('E-mailul: ' . json_encode($mail));
+$ask(['type' => 'idea'], 60);
+$ask(['type' => 'service', 'service' => 'Monthly maintenance'], 120);
+$refused(static fn() => $ask([], 180), 'Limita pe oră.');
+$ask([], 3700);
+if (count(records($db, 'requests')) !== 4) $fail('După o oră se poate din nou.');
+$done = requestDone($db, $request['id']);
+if ($done['status'] !== 'Rezolvată' || requestDone($db, $request['id'], false)['status'] !== 'Nouă') $fail('Rezolvată / redeschisă.');
+$refused(static fn() => reportRequest($db, ['show_requests' => '0'] + $open, ['type' => 'idea', 'message' => 'Salutare!', 'email' => 'a@b.ro', 'shown' => 5000], $now), 'Cereri oprite.');
+
 echo "Time tracking tests passed.\n";

@@ -1,0 +1,67 @@
+'use strict';
+// The client's live report asks for more: the cards, the catalog's services, the short form and what is sent.
+// Usage: node tests/report-requests-browser.cjs   (skips when Chrome is not installed)
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const chrome = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(fs.existsSync);
+if (!chrome) { console.log('Chrome not found, skipping report request test.'); process.exit(0); }
+const root = path.join(__dirname, '..');
+
+const report = {title:'Site cafenea', client:'Cafea SRL', owner:'Popescu PFA', logo:'', language:'en', language_switch:false, now:Math.floor(Date.now() / 1000), today:'2026-12-16',
+    rate:'', currency:'', invoices:[], budget:'20', entries:[{date:'2026-12-15', title:'Design', minutes:90, billable:true, started:0}],
+    requests:{services:[{title:'Monthly maintenance', unit:'month', price:'300', currency:'RON'}]}};
+
+const page = (lang, data, answer) => `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"></head><body><main id="report"></main><pre id="out"></pre>
+<script>
+const sent = [];
+window.fetch = async (url, options = {}) => {
+  if (options.method === 'POST') { sent.push(JSON.parse(options.body)); return new Response(JSON.stringify(${JSON.stringify(answer)}), {status:${answer.error ? 422 : 200}}); }
+  return new Response(JSON.stringify(${JSON.stringify(data)}));
+};
+</script>
+<script>${fs.readFileSync(path.join(root, 'public_html/assets/report.js'), 'utf8').replace(/<\/script/g, '<\\/script')}</script>
+<script>
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+(async () => {
+  const out = [];
+  try {
+    for (let i = 0; i < 50 && !document.querySelector('.more'); i++) await wait(20);
+    const cards = [...document.querySelectorAll('.more-card strong')].map(item => item.textContent);
+    const chip = document.querySelector('.more-chip');
+    out.push('cards=' + cards.join('|'));
+    out.push('chip=' + (chip ? chip.textContent.trim() : ''));
+    document.querySelector('[data-request=hours]').click(); await wait(20);
+    const dialog = document.querySelector('dialog[open]');
+    out.push('start=' + dialog.querySelector('textarea').value);
+    dialog.querySelector('[name=email]').value = 'ana@cafea.ro';
+    dialog.querySelector('button[value=send]').click(); await wait(30);
+    out.push('empty=' + dialog.querySelector('.request-error').textContent);
+    dialog.querySelector('textarea').value += '10 more hours for the blog';
+    dialog.querySelector('[name=name]').value = 'Ana';
+    dialog.querySelector('button[value=send]').click(); await wait(80);
+    out.push('sent=' + JSON.stringify(sent.map(({shown, ...rest}) => rest)));
+    out.push('after=' + (document.querySelector('dialog[open] .request-done')?.textContent || document.querySelector('dialog[open] .request-error')?.textContent || ''));
+  } catch (error) { out.push('error=' + error.message); }
+  document.getElementById('out').textContent = out.join('\\n') + '\\nDONE';
+})();
+</script></body></html>`;
+
+(async () => {
+    const dump = require('./support/browser.cjs');
+    const read = async html => ((await dump(chrome, html, 8000)).match(/<pre id="out">([\s\S]*?)<\/pre>/) || [])[1] || '';
+    const english = await read(page('en', report, {ok:true}));
+    const expect = (text, pattern, label) => { if (!pattern.test(text)) { console.error(label + '\n' + text); process.exit(1); } };
+    expect(english, /cards=Got a new idea\?\|Add more hours\|Something to fix\?\|Let’s talk/, 'cards');
+    expect(english, /chip=Monthly maintenance · 300 RON \/ month/, 'catalog service with price');
+    expect(english, /start=Hi! I’d like to add more hours to the project: \n/, 'message started for the button');
+    expect(english, /empty=Please write a short message/, 'an untouched message is not sent');
+    expect(english, /"type":"hours","service":"","message":"Hi! I’d like to add more hours to the project: 10 more hours for the blog","name":"Ana","email":"ana@cafea.ro","website":""/, 'what is sent');
+    expect(english, /after=🙌Thank you!Your request is on its way\. Popescu PFA will reply to ana@cafea\.ro/, 'thank you');
+    const romanian = await read(page('ro', {...report, language:'ro', requests:{services:[]}}, {error:'limit'}));
+    expect(romanian, /cards=Ai o idee nouă\?\|Mai adaugă ore\|Ceva de reparat\?\|Hai să vorbim/, 'Romanian cards');
+    expect(romanian, /chip=\n/, 'no services when the owner did not choose them');
+    expect(romanian, /after=Mulțumesc! Ai trimis deja câteva cereri/, 'error code said in the report language');
+    console.log('Report request tests passed.');
+})();
