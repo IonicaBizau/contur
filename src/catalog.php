@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 // Shown in the footer. Increase it with every release.
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 // Colour themes; the colours themselves are the [data-theme=…] blocks in app.css. The first one is the default.
 const THEMES = ['salvie' => 'Salvie', 'menta' => 'Mentă', 'cer' => 'Cer', 'lavanda' => 'Lavandă', 'roz' => 'Roz', 'piersica' => 'Piersică', 'vanilie' => 'Vanilie'];
