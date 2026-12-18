@@ -1396,3 +1396,9 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .scout-settings > summary::after { content: '▾'; margin-left: auto; color: var(--muted); transition: transform .15s; }
 .scout-settings[open] > summary::after { transform: rotate(180deg); }
 .scout-settings[open] > summary { margin-bottom: 1rem; }
+
+/* Checkboxes and radio buttons: one size everywhere. The general input rule gave them padding and let flex rows squeeze them
+   beside long labels (down to 8px wide); "html" makes this win over the older per-page rules. */
+html input[type=checkbox], html input[type=radio] { flex: none; width: 1.1rem; height: 1.1rem; min-width: 1.1rem; min-height: 0; padding: 0; margin: 0; accent-color: var(--brand); cursor: pointer; vertical-align: middle; }
+html .chip-radio input[type=radio] { position: absolute; opacity: 0; width: 1px; height: 1px; min-width: 0; }
+@media (max-width: 760px) { html input[type=checkbox], html input[type=radio] { width: 1.35rem; height: 1.35rem; min-width: 1.35rem; } }
