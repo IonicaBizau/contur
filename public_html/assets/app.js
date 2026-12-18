@@ -4322,13 +4322,39 @@ function weekStart(date) {
 }
 
 // Billable value of some entries, per currency: "1.200,00 EUR + 300,00 RON".
+// The currency the values on the Time page are shown in: '' keeps each project's own; otherwise all are converted through lei at today's BNR rate.
+let timeCurrency = (() => { try { return localStorage.getItem('contur-time-currency') || ''; } catch { return ''; } })();
+const fxRates = {RON:1};
+const fxAsked = new Set();
+function fxRate(currency) {
+    if (fxRates[currency]) return fxRates[currency];
+    if (!fxAsked.has(currency)) {
+        fxAsked.add(currency);
+        api('rate',undefined,{date:data.today,currency}).then(result => {
+            if (!Number(result.rate)) return;
+            fxRates[currency] = Number(result.rate);
+            // Redrawn once the rate is here, unless something is being typed.
+            if (route().page === 'time' && !document.activeElement?.matches('input:not([type=checkbox]), textarea')) render();
+        }).catch(() => {});
+    }
+    return 0;
+}
+const timeCurrencies = () => [...new Set(['RON','EUR','USD', ...timeProjects().map(project => project.currency || 'EUR')])];
+
 function timeValue(entries) {
     const totals = {};
     for (const entry of entries) {
         const project = projectOf(entry);
         if (entry.billable === '1' && Number(project.rate)) totals[project.currency] = (totals[project.currency] || 0) + entryMinutes(entry) / 60 * Number(project.rate);
     }
-    return Object.entries(totals).map(([currency,total]) => format(total) + ' ' + esc(currency)).join(' + ');
+    const original = () => Object.entries(totals).map(([currency,total]) => format(total) + ' ' + esc(currency)).join(' + ');
+    const currencies = Object.keys(totals);
+    if (!timeCurrency || !currencies.length || currencies.every(currency => currency === timeCurrency)) return original();
+    const target = fxRate(timeCurrency);
+    const rates = currencies.map(fxRate);
+    if (!target || rates.some(rate => !rate)) return original();
+    const sum = currencies.reduce((total,currency,index) => total + totals[currency] * rates[index] / target, 0);
+    return '<span title="' + esc(original() + ' · la cursul BNR') + '">≈ ' + format(sum) + ' ' + esc(timeCurrency) + '</span>';
 }
 
 // Shown in the top bar on every page while the timer runs.
@@ -4398,8 +4424,8 @@ function projectCard(project) {
             : '<button type="button" class="round-play" data-time="start" data-project="' + esc(project.id) + '" aria-label="Pornește cronometrul pentru ' + esc(project.title) + '">▶</button>')
         + '<div class="row-name"><a data-nav href="' + href('time',project.id) + '">' + esc(project.title) + '</a><small>' + (project.rate ? format(Number(project.rate)) + ' ' + esc(project.currency || 'EUR') + ' / oră' : 'fără tarif')
             + (!project.client && project.share ? ' · 🔗 raport' : '') + '</small></div>'
-        + '<div class="row-num"><strong>' + (month ? duration(month) : '—') + '</strong><small>luna aceasta</small></div>'
-        + '<div class="row-num"><strong>' + duration(timeTotal(entries)) + '</strong><small>total</small></div>'
+        + '<div class="row-num"><strong>' + (month ? duration(month) : '—') + '</strong><small>' + (timeValue(entries.filter(entry => monthOf(entry.date) === monthOf(data.today))) || 'luna aceasta') + '</small></div>'
+        + '<div class="row-num"><strong>' + duration(timeTotal(entries)) + '</strong><small>' + (timeValue(entries) || 'total') + '</small></div>'
         + '<div class="row-budget">' + (used ? '<progress class="bar" max="100" value="' + Math.min(100,used) + '"></progress><small class="' + (used > 100 ? 'overdue-text' : '') + '">' + Math.round(used) + '% din ' + esc(Number(project.budget)) + 'h</small>' : '') + '</div>'
         + '<button type="button" class="icon-button" data-time="project" data-id="' + esc(project.id) + '" aria-label="Modifică ' + esc(project.title) + '" title="Modifică proiectul">✎</button></li>';
 }
@@ -4475,6 +4501,7 @@ function timePage(id) {
     const active = projects.filter(item => item.archived !== '1'), archived = projects.filter(item => item.archived === '1');
     return '<header class="page-head"><div><h1>Timp lucrat</h1><p class="muted">Proiectele, pe clienți. Un raport live pentru fiecare client.</p></div><div class="actions">'
         + (active.length > 1 ? '<label class="check parallel-switch"><input type="checkbox" data-time-parallel' + (data.timeParallel ? ' checked' : '') + '> Cronometre în paralel</label>' : '')
+        + (projects.some(item => Number(item.rate)) ? '<label class="time-currency"><span>Valori în</span><select data-time-currency><option value="">moneda proiectelor</option>' + timeCurrencies().map(currency => '<option' + (currency === timeCurrency ? ' selected' : '') + '>' + esc(currency) + '</option>').join('') + '</select></label>' : '')
         + (active.length ? '<button type="button" data-time="add">＋ Interval manual</button>' : '') + '<button type="button" class="' + (active.length ? '' : 'primary') + '" data-time="project">＋ Proiect</button></div></header>'
         + (!projects.length ? '<section class="card empty"><h2>Adaugă primul proiect</h2><p class="muted">Alege clientul și, dacă vrei, tariful pe oră. Apoi pornești cronometrul dintr-un click și îi trimiți clientului un link cu orele lucrate și facturile lui.</p><button type="button" class="primary" data-time="project">＋ Proiect</button></section>' : '')
         + timerCard() + (projects.length ? timeMetrics(entries) : '')
@@ -4554,6 +4581,12 @@ function entryDialog(entry = {}, projectId = '') {
 let timerNote = Promise.resolve();
 function bindTimePage() {
     bindTimesheet();
+    const currency = document.querySelector('[data-time-currency]');
+    if (currency) currency.onchange = () => {
+        timeCurrency = currency.value;
+        try { localStorage.setItem('contur-time-currency', timeCurrency); } catch {}
+        render();
+    };
     document.querySelectorAll('[data-client-report]').forEach(button => button.onclick = () => clientReportDialog(button.dataset.clientReport));
     document.querySelectorAll('[data-request-done]').forEach(button => button.onclick = async () => {
         button.disabled = true;
@@ -5316,6 +5349,8 @@ function projectGroups(projects) {
             const used = budget ? clientMinutes(client.id) / 60 / budget * 100 : 0;
             return '<section class="card client-group"><header class="client-group-head"><div class="client-name"><h2>' + (client ? '<a data-nav href="' + href('clients',client.id) + '">' + esc(client.title) + '</a>' : 'Fără client') + '</h2>'
                 + '<small>' + (list.length === 1 ? 'un proiect' : list.length + ' proiecte') + ' · ' + duration(monthMinutes(list)) + ' luna aceasta</small></div>'
+                + (() => { const all = list.flatMap(project => timeEntries(project.id)), month = timeValue(all.filter(entry => monthOf(entry.date) === monthOf(data.today))), total = timeValue(all);
+                    return total ? '<div class="client-money"><div><strong>' + (month || '—') + '</strong><small>luna aceasta</small></div><div><strong>' + total + '</strong><small>total</small></div></div>' : ''; })()
                 + (budget ? '<div class="client-budget" title="Bugetul clientului, pe toate proiectele"><progress class="bar" max="100" value="' + Math.min(100,used) + '"></progress><small class="' + (used > 100 ? 'overdue-text' : '') + '">Buget client: ' + Math.round(used) + '% din ' + esc(budget) + 'h</small></div>' : '')
                 + '<div class="client-actions">' + (client ? '<button type="button" class="small-button' + (settings?.share ? ' is-shared' : '') + '" data-client-report="' + esc(client.id) + '">' + (settings?.share ? '🔗 Raport activ' : '🔗 Raport și buget') + '</button>' : '')
                 + '<button type="button" class="small-button" data-time="project" data-client="' + esc(clientId) + '" aria-label="Proiect nou' + (client ? ' pentru ' + esc(client.title) : '') + '">＋ Proiect</button></div></header>'

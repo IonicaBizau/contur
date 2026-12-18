@@ -688,6 +688,19 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     return removed && removed.body.id === 'tnew' && !document.querySelector('tr[data-id=tnew]') && /1h 30m → 2h 00m/.test(box.textContent) && /Proiect.*Magazin online/.test(box.textContent)
       || (() => { throw new Error('delete/chat ' + box.textContent); })();
   });
+  await step('time: values per client, in a chosen currency', async () => {
+    history.replaceState(null, '', '/time'); render(); await wait(20);
+    const before = document.querySelector('.client-money')?.textContent || '';
+    const pick = document.querySelector('[data-time-currency]');
+    pick.value = 'USD'; pick.dispatchEvent(new Event('change')); await wait(80);
+    const asked = calls.filter(call => call.api === 'rate').map(call => call.params && call.params.currency || '');
+    const after = document.querySelector('.client-money')?.textContent || '';
+    const strip = document.querySelector('.time-strip').textContent;
+    const kept = localStorage.getItem('contur-time-currency');
+    const back = document.querySelector('[data-time-currency]'); back.value = ''; back.dispatchEvent(new Event('change')); await wait(20);
+    return /EUR/.test(before) && /≈ [0-9.,]+ USD/.test(after) && /USD/.test(strip) && kept === 'USD' && !/USD/.test(document.querySelector('.client-money').textContent)
+      || (() => { throw new Error([before, after, strip, kept, asked].join(' | ')); })();
+  });
   await step('timers in parallel, each with its live value', async () => {
     const now = Math.floor(Date.now() / 1000);
     const extra = [{id:'pj2', kind:'projects', revision:1, title:'Mentenanță', client:'c1', rate:'', currency:'RON', archived:'0'},

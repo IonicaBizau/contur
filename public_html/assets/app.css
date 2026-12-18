@@ -1484,3 +1484,12 @@ main[data-page=time] .time-text a.small { font-size: .8rem; }
 .overview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .overview-actions .small-button { padding: .3rem .65rem; font-size: .85rem; }
 .old-link { margin: -.4rem 0 .9rem; }
+.time-currency { display: flex; align-items: center; gap: .4rem; font-size: .88rem; color: var(--muted); }
+.time-currency select, .time-currency .sselect { width: auto; min-width: 9.5rem; }
+.client-money { display: flex; gap: 1.2rem; text-align: right; }
+.client-money > div { display: grid; }
+.client-money strong { font-size: 1rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.client-money small { color: var(--muted); font-size: .78rem; }
+.project-row { grid-template-columns: 2.1rem minmax(0,1fr) 8rem 8rem 9rem 2rem; }
+.row-num small { white-space: nowrap; }
+@media (max-width: 760px) { .project-row { grid-template-columns: 2.1rem minmax(0,1fr) auto 2rem; } .client-money { order: 3; flex-basis: 100%; justify-content: flex-start; text-align: left; } }
