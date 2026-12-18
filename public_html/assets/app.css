@@ -1288,3 +1288,25 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .reminder-pick legend { font-weight: 600; font-size: .9rem; margin-bottom: .3rem; padding: 0; }
 @media (max-width: 640px) { .reminder-lines li { grid-template-columns: 1fr 1fr; } .reminder-lines .check { grid-column: 1 / -1; } }
 @media print { .reminder-card { display: none !important; } }
+
+/* Clients around the world: one hue, light to dark by share of revenue; no clients = neutral grey. */
+.world-card { position: relative; }
+.world-card .card-head { align-items: flex-start; }
+.world-map { margin: .4rem 0 .6rem; border-radius: .6rem; background: var(--tint-1); overflow: hidden; }
+.world-map svg { display: block; width: 100%; height: auto; max-height: 26rem; }
+.world-map path { fill: #e6e9e4; stroke: var(--surface); stroke-width: .5; vector-effect: non-scaling-stroke; transition: fill .15s; }
+.world-map circle { fill: none; }
+.world-map .has-clients { cursor: pointer; }
+.world-map path.w-1, .world-legend .w-1 { fill: color-mix(in srgb, var(--brand) 28%, var(--surface)); background: color-mix(in srgb, var(--brand) 28%, var(--surface)); }
+.world-map path.w-2, .world-legend .w-2 { fill: color-mix(in srgb, var(--brand) 52%, var(--surface)); background: color-mix(in srgb, var(--brand) 52%, var(--surface)); }
+.world-map path.w-3, .world-legend .w-3 { fill: color-mix(in srgb, var(--brand) 78%, var(--surface)); background: color-mix(in srgb, var(--brand) 78%, var(--surface)); }
+.world-map path.w-4, .world-legend .w-4 { fill: var(--brand-dark); background: var(--brand-dark); }
+.world-map circle.has-clients { fill: var(--brand-dark); stroke: var(--surface); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.world-map path.has-clients:hover { stroke: var(--ink); stroke-width: 1.2; }
+.world-legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem; list-style: none; margin: 0 0 1rem; padding: 0; font-size: .85rem; color: var(--muted); }
+.world-legend li { display: inline-flex; align-items: center; gap: .35rem; margin: 0; }
+.world-legend i { width: .9rem; height: .9rem; border-radius: .2rem; display: inline-block; }
+.world-legend .w-none { background: #e6e9e4; }
+.world-tip { position: absolute; z-index: 5; pointer-events: none; max-width: 15rem; padding: .5rem .7rem; border-radius: .5rem; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 8px 24px #14251c26; font-size: .88rem; line-height: 1.4; }
+.world-table tr.is-hover td { background: var(--tint-3); }
+.world-table tfoot th, .world-table tfoot td { font-weight: 700; border-top: 2px solid var(--line); }

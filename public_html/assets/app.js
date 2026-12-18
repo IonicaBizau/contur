@@ -3585,7 +3585,7 @@ function clientAnalyticsSection(g) {
         + donutChart('Venit pe servicii','Rândurile facturilor, ultimele 12 luni',groupTop(a.services.map(entry => ({label:entry.label, value:entry.value}))),[String(a.services.length),a.services.length === 1 ? 'serviciu' : 'servicii'])
         + donutChart('Venit pe țări','După țara clientului',groupTop(a.countries.map(entry => ({label:entry.label, value:entry.value})),4),[String(a.countries.length),a.countries.length === 1 ? 'țară' : 'țări'])
         + donutChart('Mod de facturare','Oră, zi, abonament sau preț fix',a.models,[a.models[0] ? pct(a.models[0].value,a.revenue12).toFixed(0) + '%' : '—','cel mai folosit'])
-        + '</div>' + clientMonthsChart(a) + clientTable(a) + planSteps(g,a);
+        + '</div>' + worldSection(a) + clientMonthsChart(a) + clientTable(a) + planSteps(g,a);
 }
 
 function growthPage() {
@@ -4858,6 +4858,93 @@ function bindInvoiceReminders(invoice) {
     });
 }
 
+// ---------- Clients around the world: a map coloured by the share of revenue, and the same figures in a table ----------
+// Sequential scale in the theme's colour (light → dark); countries without clients stay grey. Small countries get a dot.
+const WORLD_STEPS = [[5,'sub 5%'],[15,'5–15%'],[35,'15–35%'],[101,'peste 35%']];
+let worldSvg = null, worldView = '';
+const flag = code => /^[A-Z]{2}$/.test(code) ? String.fromCodePoint(...[...code].map(letter => 127397 + letter.charCodeAt(0))) : '';
+
+function clientCountries(a) {
+    const countries = new Map();
+    for (const client of a.list) {
+        const entry = countries.get(client.country) || {code:client.country, label:regionName(client.country), clients:0, invoices:0, revenue12:0, revenueAll:0, last:''};
+        entry.clients++;
+        entry.invoices += client.invoices;
+        entry.revenue12 += client.revenue12;
+        entry.revenueAll += client.revenueAll;
+        if (client.last > entry.last) entry.last = client.last;
+        countries.set(client.country,entry);
+    }
+    const total12 = a.revenue12, totalAll = a.list.reduce((sum,client) => sum + client.revenueAll,0);
+    // The map colours by the last 12 months, or by all invoices when there is nothing recent.
+    const basis = total12 > 0 ? 'revenue12' : 'revenueAll', total = total12 > 0 ? total12 : totalAll;
+    return {basis, total, totalAll, list:[...countries.values()].map(entry => ({...entry, share:total ? entry[basis] / total * 100 : 0}))
+        .sort((x,y) => y.revenue12 - x.revenue12 || y.revenueAll - x.revenueAll)};
+}
+
+function worldSection(a) {
+    const world = clientCountries(a);
+    if (!world.list.length) return '';
+    const european = world.list.every(entry => EU.includes(entry.code) || ['RO','GB','CH','NO','IS','MD','UA','RS','AL','BA','ME','MK','XK','TR','BY','LI','MC','SM','AD','VA'].includes(entry.code));
+    worldView ||= european ? 'europe' : 'world';
+    const totalClients = world.list.reduce((sum,entry) => sum + entry.clients,0);
+    return '<section class="card world-card" id="clienti-lume"><header class="card-head"><div><h2>Clienți în lume</h2><p class="muted small">' + world.list.length + (world.list.length === 1 ? ' țară' : ' țări') + ' · ' + totalClients
+            + (totalClients === 1 ? ' client' : ' clienți') + ' · culoarea arată ponderea din venit ' + (world.basis === 'revenue12' ? 'în ultimele 12 luni' : 'de la început') + '</p></div>'
+        + '<div class="chips" role="group" aria-label="Zona hărții">' + [['europe','Europa'],['world','Lume']].map(([value,label]) => '<button type="button" class="chip" data-world-view="' + value + '" aria-pressed="' + (worldView === value) + '">' + label + '</button>').join('') + '</div></header>'
+        + '<div class="world-map" data-world role="img" aria-label="Harta clienților: ' + esc(world.list.slice(0,6).map(entry => entry.label + ' ' + entry.share.toFixed(0) + '%').join(', ')) + '"><p class="muted small">Se încarcă harta…</p></div>'
+        + '<div class="world-tip" role="tooltip" hidden></div>'
+        + '<ul class="world-legend" aria-hidden="true"><li><i class="w-none"></i>fără clienți</li>' + WORLD_STEPS.map(([,label],index) => '<li><i class="w-' + (index + 1) + '"></i>' + label + '</li>').join('') + '</ul>'
+        + '<div class="table-wrap"><table class="records-table world-table"><thead><tr><th>Țară</th><th class="num">Clienți</th><th class="num">Facturi</th><th class="num">Ultimele 12 luni</th><th class="num">Pondere</th><th class="num">De la început</th><th>Ultima factură</th></tr></thead><tbody>'
+        + world.list.map(entry => '<tr data-country="' + esc(entry.code) + '"><td data-label="Țară"><span aria-hidden="true">' + flag(entry.code) + '</span> ' + esc(entry.label) + '</td><td data-label="Clienți" class="num">' + entry.clients + '</td>'
+            + '<td data-label="Facturi" class="num">' + entry.invoices + '</td><td data-label="Ultimele 12 luni" class="num">' + format(entry.revenue12) + ' lei</td><td data-label="Pondere" class="num">' + entry.share.toFixed(entry.share < 1 && entry.share > 0 ? 1 : 0) + '%</td>'
+            + '<td data-label="De la început" class="num">' + format(entry.revenueAll) + ' lei</td><td data-label="Ultima factură">' + esc(shortDate(entry.last) + ' ' + entry.last.slice(0,4)) + '</td></tr>').join('')
+        + '</tbody><tfoot><tr><th>Total</th><td class="num">' + totalClients + '</td><td class="num">' + world.list.reduce((sum,entry) => sum + entry.invoices,0) + '</td><td class="num">' + format(a.revenue12) + ' lei</td><td class="num">100%</td>'
+            + '<td class="num">' + format(world.totalAll) + ' lei</td><td></td></tr></tfoot></table></div></section>';
+}
+
+async function bindWorldMap() {
+    const box = q('[data-world]');
+    if (!box) return;
+    const world = clientCountries(clientAnalytics(growthData())), byCode = new Map(world.list.map(entry => [entry.code,entry]));
+    try {
+        worldSvg ??= await fetch(appBase + 'assets/world.svg').then(response => { if (!response.ok) throw new Error(); return response.text(); });
+    } catch { box.innerHTML = '<p class="muted small">Harta nu a putut fi încărcată; cifrele sunt în tabelul de mai jos.</p>'; return; }
+    if (!document.body.contains(box)) return;
+    box.innerHTML = worldSvg;
+    const svg = q('svg',box);
+    svg.setAttribute('aria-hidden','true');
+    const step = share => WORLD_STEPS.findIndex(([limit]) => share < limit) + 1;
+    svg.querySelectorAll('[data-code]').forEach(shape => {
+        const entry = byCode.get(shape.dataset.code);
+        if (!entry) return;
+        shape.classList.add('has-clients','w-' + Math.max(1,step(entry.share)));
+        if (shape.tagName === 'circle' && shape.dataset.small) shape.setAttribute('r',worldView === 'europe' ? 2.2 : 5.5);
+    });
+    const show = () => svg.setAttribute('viewBox',svg.dataset[worldView] || svg.dataset.world);
+    show();
+    document.querySelectorAll('[data-world-view]').forEach(button => button.onclick = () => {
+        worldView = button.dataset.worldView;
+        document.querySelectorAll('[data-world-view]').forEach(other => other.setAttribute('aria-pressed',String(other === button)));
+        svg.querySelectorAll('circle.has-clients[data-small]').forEach(dot => dot.setAttribute('r',worldView === 'europe' ? 2.2 : 5.5));
+        show();
+    });
+    // Hover: the country, its clients and its share; the matching table row lights up.
+    const tip = q('.world-tip'), card = box.closest('.world-card');
+    const highlight = code => card.querySelectorAll('tr[data-country]').forEach(row => row.classList.toggle('is-hover',row.dataset.country === code));
+    svg.addEventListener('pointermove',event => {
+        const shape = event.target.closest?.('.has-clients'), entry = shape && byCode.get(shape.dataset.code);
+        if (!entry) { tip.hidden = true; highlight(''); return; }
+        tip.innerHTML = '<strong>' + flag(entry.code) + ' ' + esc(entry.label) + '</strong><br>' + entry.clients + (entry.clients === 1 ? ' client' : ' clienți') + ' · ' + entry.invoices + (entry.invoices === 1 ? ' factură' : ' facturi')
+            + '<br>' + format(entry.revenue12) + ' lei în 12 luni · ' + entry.share.toFixed(0) + '%';
+        const area = card.getBoundingClientRect();
+        tip.style.left = Math.min(event.clientX - area.left + 14, area.width - 230) + 'px';
+        tip.style.top = (event.clientY - area.top + 14) + 'px';
+        tip.hidden = false;
+        highlight(entry.code);
+    });
+    svg.addEventListener('pointerleave',() => { tip.hidden = true; highlight(''); });
+}
+
 // ---------- Toasts ----------
 function toast(message, tone = 'success') {
     let host = document.querySelector('.toasts');
@@ -5325,6 +5412,7 @@ function render() {
     if (page === 'yearend') syncYearEndSheets();
     if (pageOff(page)) return;
     if (page === 'scout') bindScoutPage();
+    if (page === 'growth') bindWorldMap();
     if (page === 'trips' && !id) bindTripsPage();
     if (page === 'time') bindTimePage();
     if (page === 'documents') bindDocuments(row);

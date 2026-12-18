@@ -51,7 +51,9 @@ window.addEventListener('unhandledrejection', event => errors.push(String(event.
 const DATA = ${JSON.stringify(data)};
 const calls = [];
 let CHAT = null;
+const WORLD = ${JSON.stringify(fs.readFileSync(path.join(root, 'public_html/assets/world.svg'), 'utf8'))};
 window.fetch = async (url, options = {}) => {
+  if (String(url).includes('assets/world.svg')) return new Response(WORLD);
   const api = new URL(url, location.href).searchParams.get('api');
   const sent = options.body ? JSON.parse(options.body) : null;
   calls.push({api, body:sent});
@@ -582,6 +584,20 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     } finally {
       data.rows = data.rows.filter(row => !extra.includes(row)); DATA.rows = DATA.rows.filter(row => !extra.includes(row));
     }
+  });
+  await step('growth: clients on a world map and in a table per country', async () => {
+    history.replaceState(null, '', '/growth'); render(); await wait(120);
+    const card = document.getElementById('clienti-lume');
+    const rows = [...card.querySelectorAll('tbody tr')].map(row => row.dataset.country + ':' + row.querySelector('[data-label=Clienți]').textContent);
+    const germany = card.querySelector('path[data-code=DE]');
+    if (rows.join(',') !== 'DE:1' || !germany || !germany.classList.contains('w-4') || card.querySelector('path[data-code=FR]').classList.contains('has-clients')) throw new Error('map ' + rows.join(',') + ' ' + germany?.getAttribute('class'));
+    const svg = card.querySelector('svg');
+    if (svg.getAttribute('viewBox') !== svg.dataset.europe) throw new Error('Europe first for European clients');
+    card.querySelector('[data-world-view=world]').click();
+    if (svg.getAttribute('viewBox') !== svg.dataset.world) throw new Error('world view');
+    germany.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, clientX:100, clientY:100}));
+    const tip = card.querySelector('.world-tip');
+    return !tip.hidden && /Germania/.test(tip.textContent) && card.querySelector('tr[data-country=DE]').classList.contains('is-hover');
   });
   await step('catalog list shows the price and unit', async () => {
     history.replaceState(null, '', '/products'); render(); await wait(20);
