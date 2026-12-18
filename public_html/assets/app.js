@@ -407,11 +407,31 @@ function invoiceTable(rows) {
 const paymentCategory = row => String(row.category || '').trim() || (row.purchase ? String(data.rows.find(item => item.kind === 'purchases' && item.id === row.purchase)?.category || '').trim() : '');
 const missingCategory = row => row.kind === 'transactions' && row.type === 'Plată' && !paymentCategory(row);
 
+// The amount shown in a list: the total or amount of a document, the unit price of a catalog item.
+function listValue(row) {
+    const value = row.total || row.amount || row.price;
+    if (value === undefined || value === null || value === '') return '—';
+    return format(value) + ' ' + esc(row.currency || (row.price !== undefined && !row.total && !row.amount ? 'RON' : 'lei')) + (row.price !== undefined && !row.total && !row.amount && row.unit ? ' / ' + esc(row.unit) : '');
+}
+
+// Lists without dates show what describes them instead: [header, cell] after the name. Others keep date, amount and state.
+const listColumns = {
+    products: [['Denumire în engleză', row => esc(row.title_en || '—')], ['Preț', listValue], ['Tip', row => row.type ? badge(row.type) : '—']],
+    clients: [['CUI / cod TVA', row => esc(row.taxid || '—')], ['Localitate', row => esc([row.city, row.country && row.country !== 'RO' ? regionNames.of(row.country) : ''].filter(Boolean).join(', ') || '—')], ['Tip', row => row.type ? badge(row.type) : '—']],
+    suppliers: [['CUI / cod TVA', row => esc(row.taxid || '—')], ['Categorie implicită', row => esc(row.category || '—')], ['Deductibil', row => row.deductible !== undefined && row.deductible !== '' ? esc(Number(row.deductible) + '%') : '—']],
+    vehicles: [['Nr. înmatriculare', row => esc(row.registration || '—')], ['Consum normat', row => row.consumption ? esc(String(row.consumption).replace('.',',') + ' l/100 km') : '—'], ['Tip', row => row.type ? badge(row.type) : '—']],
+    series: [['Primul număr', row => esc(row.start || '1')]],
+};
+
 function table(rows, kind) {
     if (kind === 'invoices') return invoiceTable(rows);
+    const columns = listColumns[kind];
+    if (columns) return '<div class="table-wrap"><table class="records-table"><thead><tr><th>Denumire</th>' + columns.map(([label]) => '<th>' + esc(label) + '</th>').join('') + '</tr></thead><tbody>'
+        + rows.map(row => '<tr><td data-label="Denumire"><a data-nav href="' + href(kind,row.id) + '">' + esc(row.title) + '</a></td>'
+            + columns.map(([label,cell]) => '<td data-label="' + esc(label) + '">' + cell(row) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
     return '<div class="table-wrap"><table class="records-table"><thead><tr><th>Denumire</th><th>Dată / perioadă</th><th>Valoare</th><th>Stare / tip</th></tr></thead><tbody>'
         + rows.map(row => '<tr><td data-label="Denumire"><a data-nav href="' + href(row.target_kind || kind,row.id) + '">' + esc(row.title) + '</a></td><td data-label="Dată / perioadă">'
-            + esc(row.date || row.period || '—') + '</td><td data-label="Valoare">' + (row.total || row.amount ? format(row.total || row.amount) + ' ' + esc(row.currency || 'lei') : '—')
+            + esc(row.date || row.period || '—') + '</td><td data-label="Valoare">' + listValue(row)
             + '</td><td data-label="Stare / tip">' + (kind === 'purchases' ? badge(purchaseState(row).state) : row.status || row.type ? badge(row.status || row.type) : '—')
             + (kind === 'calendar' && row.date && row.date < data.today && !['Finalizat','Acceptată'].includes(row.status) ? ' ' + badge('Termen depășit') : '')
             + (missingCategory(row) ? ' <span class="badge pending">Fără categorie</span>' : '')
@@ -5345,7 +5365,7 @@ function filterList(page) {
     const chip = q('.chip[aria-pressed=true]')?.dataset.filter || 'all';
     const source = page === 'calendar' ? data.calendar : data.rows.filter(item => item.kind === page);
     const shown = source.filter(item => (chip !== 'uncategorised' || missingCategory(item)) && (page !== 'invoices' || (invoiceChip(item,chip) && inYearFilter(item)))
-        && lookupNormalize([item.title,item.date,item.status,item.type,item.period,item.taxid,item.reference,item.kind === 'invoices' ? clientName(item) : '',item.total,item.amount].join(' ')).includes(needle));
+        && lookupNormalize([item.title,item.date,item.status,item.type,item.period,item.taxid,item.reference,item.kind === 'invoices' ? clientName(item) : '',item.total,item.amount,item.price,item.title_en,item.registration,item.category,item.city].join(' ')).includes(needle));
     q('#list').innerHTML = table(shown,page);
     if (q('#list-totals')) q('#list-totals').innerHTML = invoiceTotals(shown);
 }

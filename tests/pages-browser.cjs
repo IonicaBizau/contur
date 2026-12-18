@@ -526,6 +526,14 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const box = document.createElement('div'); box.innerHTML = html;
     return /Șterge: Mentenanță site/.test(box.textContent) && box.querySelectorAll('del').length === 2 && box.querySelector('[data-decision=apply]');
   });
+  await step('catalog list shows the price and unit', async () => {
+    history.replaceState(null, '', '/products'); render(); await wait(20);
+    const cell = [...document.querySelectorAll('#list tbody tr')].find(row => row.textContent.includes('Mentenanță site'))?.querySelector('[data-label="Preț"]');
+    const headers = [...document.querySelectorAll('#list thead th')].map(th => th.textContent).join('|');
+    history.replaceState(null, '', '/clients'); render(); await wait(20);
+    const client = [...document.querySelectorAll('#list tbody tr')].find(row => row.textContent.includes('Kunde GmbH'))?.textContent || '';
+    return cell && cell.textContent === '300,00 EUR / lună' && headers === 'Denumire|Denumire în engleză|Preț|Tip' && /DE123/.test(client) && /Germania/.test(client) && !/—.*—.*—/.test(client) || (() => { throw new Error(headers + ' / ' + client); })();
+  });
   await step('payments without a category are marked', async () => {
     const payment = (id, more) => ({id, kind:'transactions', type:'Plată', title:'Plata ' + id, date:'2026-11-21', amount:'10', currency:'RON', rate:'1', ron:'10', deductible:'100', method:'Bancă', ...more});
     const added = [payment('x1',{}), payment('x2',{category:'Utilități'}), payment('x3',{purchase:'p2'})];
