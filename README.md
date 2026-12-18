@@ -362,6 +362,7 @@ Cum funcționează:
 - la achiziții, încasări și plăți și mijloace fixe nu poate schimba sumele, datele, monedele, cursurile, tipul, mijlocul de plată și legăturile cu facturile sau achizițiile;
 - facturile, seriile, documentele, depunerile, angajații și salarizarea nu îi sunt accesibile;
 - o propunere pentru o înregistrare modificată între timp nu se mai aplică; cere una nouă.
+- o modificare aplicată se poate **anula** („↶ Anulează”): revin valorile de dinainte, iar o înregistrare adăugată se șterge, cât timp nu ai mai schimbat-o și nu e folosită (de exemplu pe o factură).
 
 Cu Claude, o căutare web costă 0,01 USD (10 USD la 1.000), plus tokenii modelului. Pagina afișează căutările și tokenii folosiți la ultima rulare. Verifică fiecare anunț la sursă înainte să aplici și respectă GDPR când scrii firmelor.
 

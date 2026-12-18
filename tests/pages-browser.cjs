@@ -66,6 +66,7 @@ window.fetch = async (url, options = {}) => {
         changes:[{n:0, action:'update', kind:'products', id:'pr1', title:'Mentenanță site', fields:{price:'350'}, before:{price:'300'}, reason:'Inflație', status:'proposed', error:''}]}]}, {chat:CHAT})
     : api === 'chat-apply' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'applied'}]}]}), records:[{...DATA.rows.find(row => row.id === 'pr1'), price:'350', revision:2}]}
     : api === 'features' ? {featuresOff:sent.off}
+    : api === 'chat-undo' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'undone'}]}]}), record:{...DATA.rows.find(row => row.id === 'pr1'), revision:3}, deleted:''}
     : api === 'odometer' ? {odometer:{[sent.vehicle]:{[sent.month]:{start:sent.start, end:sent.end}}}}
     : api === 'receipt-read' ? (sent.image.startsWith('data:image/jpeg;base64,') && sent.categories.includes('Combustibil') ? {receipt:{supplier:'Benzinăria Nouă SRL', supplier_taxid:'RO123456', date:'2026-11-30', amount:'250.40', currency:'RON',
         reference:'BF 42', title:'Carburant', category:'Combustibil', liters:'33.5', readable:'da', note:'', supplier_id:'', warnings:['Pe bon nu se vede CUI-ul PFA-ului tău.']}} : {error:'bad image'})
@@ -330,6 +331,9 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const applied = calls.filter(call => call.api === 'chat-apply').pop();
     if (!applied || applied.body.changes[0] !== 0 || applied.body.at !== 1 || applied.body.decision !== 'apply') throw new Error('apply ' + JSON.stringify(applied && applied.body));
     if (data.rows.find(row => row.id === 'pr1').price !== '350' || !/Aplicată/.test(panel.querySelector('.chat-change').textContent)) throw new Error('not applied');
+    panel.querySelector('[data-chat=undo]').click(); await wait(60);
+    const undo = calls.filter(call => call.api === 'chat-undo').pop();
+    if (!undo || undo.body.at !== 1 || undo.body.change !== 0 || data.rows.find(row => row.id === 'pr1').price !== '300' || !/Anulată/.test(panel.querySelector('.chat-change').textContent) || panel.querySelector('[data-chat=undo]')) throw new Error('undo ' + JSON.stringify(undo && undo.body));
     panel.querySelector('a[data-chat-nav][href="/products"]').click(); await wait(30);
     // On a narrow screen the panel closes to show the page; on a wide one it stays open.
     if (location.pathname !== '/products' || panel.hidden !== (innerWidth <= 760)) throw new Error('navigation from the chat ' + location.pathname + ' ' + panel.hidden + ' ' + innerWidth);

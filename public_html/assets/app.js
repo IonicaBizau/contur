@@ -3784,7 +3784,8 @@ function chatChanges(message, at) {
             + (change.error ? '<p class="chat-change-error small">' + (change.status === 'failed' ? 'Nu poate fi aplicată: ' : '') + esc(change.error) + '</p>' : '')
             + '<div class="chat-change-actions">' + (change.status === 'proposed'
                 ? '<button type="button" class="small-button" data-chat="decide" data-decision="apply" data-at="' + at + '" data-n="' + change.n + '">✓ Aplică</button><button type="button" class="text-button small-button" data-chat="decide" data-decision="reject" data-at="' + at + '" data-n="' + change.n + '">Respinge</button>'
-                : '<span class="muted small">' + ({applied:'✓ Aplicată', rejected:'Respinsă', failed:'Neaplicabilă'}[change.status] || '') + '</span>') + '</div></li>').join('')
+                : '<span class="muted small">' + ({applied:'✓ Aplicată', rejected:'Respinsă', failed:'Neaplicabilă', undone:'↶ Anulată'}[change.status] || '') + '</span>'
+                    + (change.status === 'applied' ? '<button type="button" class="text-button small-button" data-chat="undo" data-at="' + at + '" data-n="' + change.n + '">↶ Anulează</button>' : '')) + '</div></li>').join('')
         + '</ul></div>';
 }
 
@@ -4014,6 +4015,18 @@ async function chatClick(event) {
     if (action === 'home') { chatState.current = null; chatState.failed = ''; chatDraw(); chatRefreshList(); }
     if (action === 'retry') chatSend('',true);
     if (action === 'decide') chatDecide(event.target.closest('[data-chat]'));
+    if (action === 'undo') {
+        const trigger = event.target.closest('[data-chat]');
+        trigger.disabled = true;
+        try {
+            const result = await api('chat-undo',{id:chatState.current.id, at:Number(trigger.dataset.at), change:Number(trigger.dataset.n)});
+            if (result.record) data.rows = data.rows.map(row => row.id === result.record.id ? result.record : row);
+            if (result.deleted) data.rows = data.rows.filter(row => row.id !== result.deleted);
+            chatUpdate(result.chat);
+            toast(result.deleted ? 'Înregistrarea adăugată a fost ștearsă' : 'Valorile de dinainte au fost puse la loc');
+            if (!route().id) render();
+        } catch (failure) { trigger.disabled = false; chatState.failed = failure.message; chatDraw(); }
+    }
 }
 
 app.addEventListener('click',event => {

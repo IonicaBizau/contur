@@ -146,6 +146,36 @@ $changes = $data['messages'][$at]['changes'];
 if ($changes[0]['status'] !== 'proposed' || !str_contains($changes[0]['error'], 'modificat între timp') || record($db, $product['id'])['price'] !== '320') $fail('Conflictul: ' . json_encode($changes[0], JSON_UNESCAPED_UNICODE));
 if ($changes[1]['status'] !== 'applied' || count($saved) !== 1 || $changes[1]['id'] !== $saved[0]['id'] || record($db, $saved[0]['id'])['title'] !== 'Audit SEO') $fail('Crearea: ' . json_encode($changes[1], JSON_UNESCAPED_UNICODE));
 
+// Undo: an applied update gets its old values back; an added entry is deleted while unused; not once edited since.
+$at = count($data['messages']) - 3;    // the first answer with changes: change 0 (product renamed) was applied
+$data = chatLoad($db, $data['id']);
+foreach ($data['messages'] as $index => $message) {
+    if (($message['changes'][0]['status'] ?? '') === 'applied' && $message['changes'][0]['fields'] === ['title' => 'Mentenanță site', 'unit' => 'lună', 'title_en' => 'Website maintenance']) $at = $index;
+}
+[$undone, $restored] = chatUndo($db, $data['id'], $at, 0);
+$row = record($db, $product['id']);
+if ($row['title'] !== 'mentenanta site' || $row['unit'] !== 'luna' || $row['title_en'] !== '' || $row['price'] !== '320' || $restored['id'] !== $product['id'] || $undone['messages'][$at]['changes'][0]['status'] !== 'undone') $fail('Anularea modificării: ' . json_encode($row, JSON_UNESCAPED_UNICODE));
+try { chatUndo($db, $data['id'], $at, 0); $fail('Anulare de două ori.'); } catch (DomainException) {}
+$created = null;
+foreach ($undone['messages'] as $index => $message) {
+    foreach ($message['changes'] ?? [] as $change) {
+        if ($change['action'] === 'create' && $change['status'] === 'applied') $created = [$index, $change];
+    }
+}
+[$index, $change] = $created;
+$invoice = writeRecord($db, 'invoices', ['status' => 'Ciornă', 'title' => 'Ciornă', 'lines' => [['product' => $change['id'], 'title' => 'Audit SEO']]], null);
+try { chatUndo($db, $data['id'], $index, $change['n']); $fail('Șters deși e pe o factură.'); } catch (DomainException) {}
+query($db, 'DELETE FROM records WHERE id = ?', [$invoice['id']]);
+[, , $deleted] = chatUndo($db, $data['id'], $index, $change['n']);
+if ($deleted !== $change['id'] || query($db, 'SELECT COUNT(*) FROM records WHERE id = ?', [$deleted])->fetchColumn() != 0) $fail('Anularea adăugării.');
+$edited = saveStandard($db, 'products', ['title' => 'Schimbat de mână', 'type' => 'Serviciu', 'price' => '1', 'currency' => 'RON'], null);
+$manual = chatLoad($db, $data['id']);
+$manual['messages'][] = ['role' => 'assistant', 'text' => 'x', 'at' => '', 'changes' => [['n' => 0, 'action' => 'update', 'kind' => 'products', 'id' => $edited['id'], 'title' => '', 'fields' => ['title' => 'Alt titlu'],
+    'before' => ['title' => 'Schimbat de mână'], 'reason' => '', 'status' => 'applied', 'error' => '']]];
+chatSave($db, $manual);
+try { chatUndo($db, $data['id'], count($manual['messages']) - 1, 0); $fail('Anulat peste o modificare făcută de mână.'); } catch (DomainException) {}
+if (!str_contains(chatChangesNote(chatLoad($db, $data['id'])['messages'][$at]), 'anulate după aplicare')) $fail('Istoricul spune modelului ce s-a anulat.');
+
 // Without the section opened, nothing can be proposed for it.
 $reply = $block([['action' => 'update', 'kind' => 'products', 'id' => $product['id'], 'fields' => ['title' => 'Y']]]);
 $closed = chatAnswer($db, chatStart($db, '', 'Schimbă', '', '', $now)['id'], $claude);

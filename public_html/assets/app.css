@@ -1146,7 +1146,7 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .chat-changes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
 .chat-change { margin: 0; padding: .5rem .6rem; border-radius: .5rem; border-left: 3px solid var(--accent); background: var(--tint-1); }
 .chat-change.is-applied { border-left-color: var(--brand); }
-.chat-change.is-rejected, .chat-change.is-failed { border-left-color: var(--edge); opacity: .75; }
+.chat-change.is-rejected, .chat-change.is-failed, .chat-change.is-undone { border-left-color: var(--edge); opacity: .75; }
 .chat-change p { margin: 0 0 .3rem; }
 .chat-change dl { margin: 0 0 .3rem; display: grid; gap: .2rem; font-size: .9rem; }
 .chat-change dl div { display: grid; grid-template-columns: minmax(5.5rem, 34%) minmax(0,1fr); gap: .4rem; }

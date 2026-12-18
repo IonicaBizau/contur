@@ -281,7 +281,7 @@ function chatChangesNote(array $message): string
         return '';
     }
     $count = array_count_values(array_column($message['changes'], 'status'));
-    $labels = ['proposed' => 'în așteptare', 'applied' => 'aplicate', 'rejected' => 'respinse', 'failed' => 'eșuate'];
+    $labels = ['proposed' => 'în așteptare', 'applied' => 'aplicate', 'rejected' => 'respinse', 'failed' => 'eșuate', 'undone' => 'anulate după aplicare'];
     return "\n\n[Ai propus " . count($message['changes']) . ' modificări: ' . implode(', ', array_map(static fn(string $status, int $n): string => $n . ' ' . $labels[$status], array_keys($count), $count)) . '.]';
 }
 
@@ -411,4 +411,52 @@ function chatDecide(PDO $db, string $id, int $at, array $numbers, bool $apply): 
     unset($change);
     chatSave($db, $chat);
     return [$chat, $saved];
+}
+
+// Takes back a change applied from the conversation: the old values come back, or an entry it added is deleted.
+// Only while nobody touched those fields since (an added entry: unchanged and not used anywhere). Returns [chat, record written or null, id deleted or ''].
+function chatUndo(PDO $db, string $id, int $at, int $number): array
+{
+    $chat = chatLoad($db, $id);
+    $index = null;
+    foreach ($chat['messages'][$at]['changes'] ?? [] as $i => $change) {
+        if ($change['n'] === $number) {
+            $index = $i;
+        }
+    }
+    if ($index === null || $chat['messages'][$at]['changes'][$index]['status'] !== 'applied') {
+        throw new DomainException('Doar o modificare aplicată poate fi anulată.');
+    }
+    $change = $chat['messages'][$at]['changes'][$index];
+    $existing = chatRecord($db, $change['kind'], $change['id']);
+    $value = static fn(array $row, string $key): string => is_scalar($row[$key] ?? null) ? trim((string) $row[$key]) : '';
+    $saved = null;
+    $deleted = '';
+    $db->beginTransaction();
+    try {
+        if ($change['action'] === 'create') {
+            $used = (int) query($db, 'SELECT COUNT(*) FROM records WHERE id <> ? AND payload LIKE ?', [$existing['id'], '%' . $existing['id'] . '%'])->fetchColumn();
+            if ($existing['revision'] !== 1 || !empty($existing['attachments']) || $used > 0) {
+                throw new DomainException('Înregistrarea adăugată a fost între timp modificată sau folosită (de exemplu pe o factură), așa că nu o șterg. Modific-o sau las-o așa.');
+            }
+            query($db, 'DELETE FROM records WHERE id = ? AND revision = 1', [$existing['id']]);
+            audit($db, $existing['id'], 'deleted', json(array_diff_key($existing, ['id' => 1, 'kind' => 1, 'revision' => 1])));
+            $deleted = $existing['id'];
+        } else {
+            foreach ($change['fields'] as $key => $after) {
+                if ($value($existing, $key) !== trim((string) $after)) {
+                    throw new DomainException('„' . $key . '” s-a modificat după ce ai aplicat propunerea, așa că nu o anulez automat.');
+                }
+            }
+            $current = array_map(static fn($item): string => is_scalar($item) ? (string) $item : '', array_intersect_key($existing, MODULES[$change['kind']][2]));
+            $saved = saveStandard($db, $change['kind'], $change['before'] + $current, $existing);
+        }
+        $db->commit();
+    } catch (Throwable $error) {
+        $db->rollBack();
+        throw $error;
+    }
+    $chat['messages'][$at]['changes'][$index]['status'] = 'undone';
+    chatSave($db, $chat);
+    return [$chat, $saved, $deleted];
 }

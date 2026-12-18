@@ -405,6 +405,10 @@ try {
         [$chat, $saved] = chatDecide($db, (string) ($input['id'] ?? ''), (int) ($input['at'] ?? -1), array_map('intval', (array) ($input['changes'] ?? [])), ($input['decision'] ?? '') === 'apply');
         respond(['chat' => chatPublic($chat), 'records' => $saved]);
     }
+    if ($action === 'chat-undo' && $method === 'POST') {
+        [$chat, $saved, $deleted] = chatUndo($db, (string) ($input['id'] ?? ''), (int) ($input['at'] ?? -1), (int) ($input['change'] ?? -1));
+        respond(['chat' => chatPublic($chat), 'record' => $saved, 'deleted' => $deleted]);
+    }
     if ($action === 'chat-send' && $method === 'POST') {
         $topic = is_array($input['topic'] ?? null) ? $input['topic'] : [];
         $chat = chatStart($db, (string) ($input['id'] ?? ''), (string) ($input['message'] ?? ''), (string) ($topic['kind'] ?? ''), (string) ($topic['id'] ?? ''),
