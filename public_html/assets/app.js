@@ -3045,8 +3045,9 @@ function todos() {
     // Requests clients sent from their live report.
     data.rows.filter(row => row.kind === 'requests' && row.status === 'Nouă').forEach(row => add({
         key:'request:' + row.id, manual:false, group:'Clienți',
-        title:'Cerere de la ' + (data.rows.find(item => item.id === row.client)?.title || row.name || row.email) + ': ' + (REQUEST_LABELS[row.type] || row.title).replace(/^\S+ /,'').toLowerCase() + (row.service ? ' · ' + row.service : ''),
-        detail:String(row.message).slice(0,180) + (String(row.message).length > 180 ? '…' : '') + ' · ' + row.email,
+        title:row.type === 'feedback' ? 'Feedback ' + ratingStars(row.rating) + ' de la ' + (data.rows.find(item => item.id === row.client)?.title || row.name || 'client')
+            : 'Cerere de la ' + (data.rows.find(item => item.id === row.client)?.title || row.name || row.email) + ': ' + (REQUEST_LABELS[row.type] || row.title).replace(/^\S+ /,'').toLowerCase() + (row.service ? ' · ' + row.service : ''),
+        detail:[String(row.message || 'Fără comentariu').slice(0,180) + (String(row.message || '').length > 180 ? '…' : ''), row.email].filter(Boolean).join(' · '),
         href:href('time',row.project) + '#requests', cta:'Vezi cererea',
     }));
 
@@ -4402,14 +4403,16 @@ function shareCard(project) {
 }
 
 // Requests the client sent from the live report: the newest first, open ones on top.
-const REQUEST_LABELS = {idea:'💡 O idee nouă', hours:'⏱ Mai multe ore', fix:'🛠 Ceva de reparat', call:'📅 O discuție', service:'✨ Un serviciu'};
+const REQUEST_LABELS = {idea:'💡 O idee nouă', hours:'⏱ Mai multe ore', fix:'🛠 Ceva de reparat', call:'📅 O discuție', service:'✨ Un serviciu', feedback:'💬 Feedback'};
+const ratingStars = rating => Number(rating) ? '★'.repeat(Number(rating)) + '☆'.repeat(5 - Number(rating)) : '';
 function projectRequests(project) {
     const requests = data.rows.filter(row => row.kind === 'requests' && row.project === project.id).sort((a,b) => (a.status === 'Nouă' ? 0 : 1) - (b.status === 'Nouă' ? 0 : 1) || String(b.date).localeCompare(String(a.date)));
     if (!requests.length) return '';
     return '<section class="card" id="requests"><header class="card-head"><h2>Cereri de la client</h2><span class="muted small">Trimise din raportul live</span></header><ul class="request-list">'
-        + requests.map(item => '<li class="' + (item.status === 'Nouă' ? 'is-new' : 'is-done') + '"><p><strong>' + esc(REQUEST_LABELS[item.type] || item.title) + (item.service ? ': ' + esc(item.service) : '') + '</strong> <span class="muted small">'
-            + esc([item.name, shortDate(item.date) + ' ' + String(item.date).slice(0,4)].filter(Boolean).join(' · ')) + '</span></p><p class="request-message">' + esc(item.message).replace(/\n/g,'<br>') + '</p>'
-            + '<div class="actions"><a class="secondary small-button" href="mailto:' + esc(item.email) + '?subject=' + encodeURIComponent('Re: ' + project.title) + '">✉ Răspunde la ' + esc(item.email) + '</a>'
+        + requests.map(item => '<li class="' + (item.status === 'Nouă' ? 'is-new' : 'is-done') + '"><p><strong>' + esc(REQUEST_LABELS[item.type] || item.title) + (item.service ? ': ' + esc(item.service) : '') + '</strong>'
+            + (item.rating ? ' <span class="request-stars" title="' + item.rating + ' din 5">' + ratingStars(item.rating) + '</span>' : '') + ' <span class="muted small">'
+            + esc([item.name, shortDate(item.date) + ' ' + String(item.date).slice(0,4)].filter(Boolean).join(' · ')) + '</span></p>' + (item.message ? '<p class="request-message">' + esc(item.message).replace(/\n/g,'<br>') + '</p>' : '')
+            + '<div class="actions">' + (item.email ? '<a class="secondary small-button" href="mailto:' + esc(item.email) + '?subject=' + encodeURIComponent('Re: ' + project.title) + '">✉ Răspunde la ' + esc(item.email) + '</a>' : '')
             + (item.status === 'Nouă' ? '<button type="button" class="small-button" data-request-done="' + esc(item.id) + '">✓ Rezolvată</button>' : '<span class="muted small">✓ Rezolvată</span> <button type="button" class="text-button small-button" data-request-done="' + esc(item.id) + '" data-undo="1">Redeschide</button>')
             + '</div></li>').join('') + '</ul></section>';
 }

@@ -11,7 +11,7 @@ const root = path.join(__dirname, '..');
 
 const report = {title:'Site cafenea', client:'Cafea SRL', owner:'Popescu PFA', logo:'', language:'en', language_switch:false, now:Math.floor(Date.now() / 1000), today:'2026-12-16',
     rate:'', currency:'', invoices:[], budget:'20', entries:[{date:'2026-12-15', title:'Design', minutes:90, billable:true, started:0}],
-    requests:{services:[{title:'Monthly maintenance', unit:'month', price:'300', currency:'RON'}]}};
+    requests:{email:'office@cafea.ro', services:[{title:'Monthly maintenance', unit:'month', price:'300', currency:'RON'}]}};
 
 const page = (lang, data, answer) => `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"></head><body><main id="report"></main><pre id="out"></pre>
 <script>
@@ -32,9 +32,22 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const chip = document.querySelector('.more-chip');
     out.push('cards=' + cards.join('|'));
     out.push('chip=' + (chip ? chip.textContent.trim() : ''));
+    out.push('quick=' + [...document.querySelectorAll('.quick-button')].map(item => item.textContent.trim()).join('|'));
+    document.querySelector('.quick [data-request=feedback]').click(); await wait(20);
+    const feedback = document.querySelector('dialog[open]');
+    out.push('feedback-email=' + feedback.querySelector('[name=email]').value);
+    feedback.querySelector('button[value=send]').click(); await wait(20);
+    out.push('no-rating=' + feedback.querySelector('.request-error').textContent);
+    feedback.querySelector('[name=rating][value="4"]').click(); await wait(10);
+    out.push('said=' + feedback.querySelector('.stars-said').textContent);
+    feedback.querySelector('button[value=send]').click(); await wait(80);
+    out.push('feedback-sent=' + JSON.stringify(sent.map(({shown, ...rest}) => rest)));
+    feedback.querySelector('button[value=close]')?.click(); await wait(20);
+    sent.length = 0;
     document.querySelector('[data-request=hours]').click(); await wait(20);
     const dialog = document.querySelector('dialog[open]');
     out.push('start=' + dialog.querySelector('textarea').value);
+    out.push('email=' + dialog.querySelector('[name=email]').value);
     dialog.querySelector('[name=email]').value = 'ana@cafea.ro';
     dialog.querySelector('button[value=send]').click(); await wait(30);
     out.push('empty=' + dialog.querySelector('.request-error').textContent);
@@ -56,6 +69,12 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     expect(english, /cards=Got a new idea\?\|Add more hours\|Something to fix\?\|Let’s talk/, 'cards');
     expect(english, /chip=Monthly maintenance · 300 RON \/ month/, 'catalog service with price');
     expect(english, /start=Hi! I’d like to add more hours to the project: \n/, 'message started for the button');
+    expect(english, /quick=💡 New idea\|⏱ More hours\|🛠 Fix something\|📅 Let’s talk\|💬 Feedback/, 'action bar at the top');
+    expect(english, /feedback-email=office@cafea\.ro/, 'feedback e-mail from the client card');
+    expect(english, /no-rating=Pick a rating/, 'a rating is needed');
+    expect(english, /said=Good/, 'the rating said in words');
+    expect(english, /feedback-sent=\[\{"type":"feedback","rating":4,"message":"","name":"","email":"office@cafea\.ro","website":""\}\]/, 'feedback sent');
+    expect(english, /email=office@cafea\.ro/, 'request e-mail from the client card');
     expect(english, /empty=Please write a short message/, 'an untouched message is not sent');
     expect(english, /"type":"hours","service":"","message":"Hi! I’d like to add more hours to the project: 10 more hours for the blog","name":"Ana","email":"ana@cafea.ro","website":""/, 'what is sent');
     expect(english, /after=🙌Thank you!Your request is on its way\. Popescu PFA will reply to ana@cafea\.ro/, 'thank you');

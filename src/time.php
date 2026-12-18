@@ -264,10 +264,13 @@ function timeReport(PDO $db, array $project, ?int $now = null, string $language 
     $now ??= time();
     $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
     $logo = logoSettings($db);
-    $client = '';
+    $client = $clientEmail = '';
     if ($project['client'] !== '') {
         try {
-            $client = (string) record($db, $project['client'])['title'];
+            $clientRow = record($db, $project['client']);
+            $client = (string) $clientRow['title'];
+            // Filled in by default in the request form: the client's own address, from their card.
+            $clientEmail = filter_var($clientRow['email'] ?? '', FILTER_VALIDATE_EMAIL) ? (string) $clientRow['email'] : '';
         } catch (DomainException) {
         }
     }
@@ -286,14 +289,14 @@ function timeReport(PDO $db, array $project, ?int $now = null, string $language 
         'entries' => array_map(static fn(array $entry): array => ['date' => $entry['date'], 'title' => $entry['title'], 'minutes' => (int) $entry['minutes'],
             'billable' => $entry['billable'] === '1', 'started' => empty($entry['running']) ? 0 : (int) $entry['started']], $entries),
         // Buttons for asking more (new idea, more hours, a fix, a call), and the catalog's services if the owner chose to show them. On by default.
-        'requests' => ($project['show_requests'] ?? '1') === '1' ? ['services' => ($project['show_services'] ?? '0') === '1' ? array_values(array_map(static fn(array $item): array => [
+        'requests' => ($project['show_requests'] ?? '1') === '1' ? ['email' => $clientEmail, 'services' => ($project['show_services'] ?? '0') === '1' ? array_values(array_map(static fn(array $item): array => [
             'title' => $language === 'en' && ($item['title_en'] ?? '') !== '' ? $item['title_en'] : $item['title'], 'unit' => $language === 'en' && ($item['unit_en'] ?? '') !== '' ? $item['unit_en'] : (string) ($item['unit'] ?? ''),
             'price' => $amounts ? (string) ($item['price'] ?? '') : '', 'currency' => $amounts ? (string) ($item['currency'] ?? 'RON') : ''],
             array_slice(array_filter(records($db, 'products'), static fn(array $item): bool => ($item['type'] ?? 'Serviciu') !== 'Produs'), 0, 6))) : []] : null,
     ];
 }
 
-const REPORT_REQUEST_TYPES = ['idea' => 'O idee nouă', 'hours' => 'Mai multe ore', 'fix' => 'Ceva de reparat', 'call' => 'O discuție', 'service' => 'Un serviciu din catalog'];
+const REPORT_REQUEST_TYPES = ['idea' => 'O idee nouă', 'hours' => 'Mai multe ore', 'fix' => 'Ceva de reparat', 'call' => 'O discuție', 'service' => 'Un serviciu din catalog', 'feedback' => 'Feedback'];
 
 // A request sent by the client from the live report: saved, e-mailed to the owner (who replies straight to the client) and shown in the app.
 // The page is public, so: only a valid link, a hidden field robots fill in, a few seconds on the page, a few requests per hour and per day.
@@ -314,7 +317,11 @@ function reportRequest(PDO $db, array $project, array $input, ?int $now = null, 
 ", '', is_string($input[$key] ?? null) ? $input[$key] : '')), 0, $max);
     $message = $text('message', 2000);
     $email = strtolower($text('email', 200));
-    if (!isset(REPORT_REQUEST_TYPES[$type]) || mb_strlen($message) < 5 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    // Feedback: a rating from 1 to 5, the comment and the e-mail are optional. Requests: a message and an address to reply to.
+    $feedback = $type === 'feedback';
+    $rating = (int) ($input['rating'] ?? 0);
+    if (!isset(REPORT_REQUEST_TYPES[$type]) || ($feedback ? $rating < 1 || $rating > 5 || ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL))
+        : mb_strlen($message) < 5 || !filter_var($email, FILTER_VALIDATE_EMAIL))) {
         throw new DomainException('invalid');
     }
     $log = json_decode(setting($db, 'report_requests') ?: '{}', true) ?: [];
@@ -332,13 +339,14 @@ function reportRequest(PDO $db, array $project, array $input, ?int $now = null, 
     } catch (DomainException) {
     }
     $request = writeRecord($db, 'requests', ['title' => REPORT_REQUEST_TYPES[$type] . ($client !== '' ? ' · ' . $client : ''), 'project' => $project['id'], 'client' => $project['client'], 'type' => $type,
-        'service' => $text('service', 200), 'message' => $message, 'name' => $text('name', 100), 'email' => $email, 'date' => date('Y-m-d', $now), 'status' => 'Nouă'], null);
+        'service' => $text('service', 200), 'message' => $message, 'name' => $text('name', 100), 'email' => $email, 'rating' => $feedback ? $rating : 0, 'date' => date('Y-m-d', $now), 'status' => 'Nouă'], null);
+    $stars = $feedback ? str_repeat('★', $rating) . str_repeat('☆', 5 - $rating) : '';
     $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
     try {
-        $mail = emailTemplate('Cerere nouă de la ' . ($client ?: $request['name'] ?: $email), 'Din raportul live al proiectului „' . $project['title'] . '”. Răspunde la acest e-mail ca să-i scrii direct clientului.',
-            [['title' => REPORT_REQUEST_TYPES[$type] . ($request['service'] !== '' ? ': ' . $request['service'] : ''), 'items' => [['title' => ($request['name'] !== '' ? $request['name'] . ' · ' : '') . $email,
-                'detail' => $message, 'url' => 'time/' . rawurlencode($project['id']) . '#requests', 'action' => 'Vezi în Contur']]]], (string) setting($db, 'app_url'));
-        sendOwnerEmail($db, $profile, ['to' => (string) ($profile['notification_email'] ?? ''), 'subject' => 'Cerere nouă: ' . REPORT_REQUEST_TYPES[$type] . ($client !== '' ? ' · ' . $client : ''),
+        $mail = emailTemplate(($feedback ? 'Feedback de la ' : 'Cerere nouă de la ') . ($client ?: $request['name'] ?: $email ?: 'client'), 'Din raportul live al proiectului „' . $project['title'] . '”. Răspunde la acest e-mail ca să-i scrii direct clientului.',
+            [['title' => REPORT_REQUEST_TYPES[$type] . ($request['service'] !== '' ? ': ' . $request['service'] : '') . ($stars !== '' ? ' ' . $stars : ''), 'items' => [['title' => ($request['name'] !== '' ? $request['name'] . ' · ' : '') . ($email ?: 'fără e-mail'),
+                'detail' => $message !== '' ? $message : 'Fără comentariu.', 'url' => 'time/' . rawurlencode($project['id']) . '#requests', 'action' => 'Vezi în Contur']]]], (string) setting($db, 'app_url'));
+        sendOwnerEmail($db, $profile, ['to' => (string) ($profile['notification_email'] ?? ''), 'subject' => ($feedback ? 'Feedback ' . $stars : 'Cerere nouă: ' . REPORT_REQUEST_TYPES[$type]) . ($client !== '' ? ' · ' . $client : ''),
             'html' => $mail['html'], 'text' => $mail['text'], 'reply_to' => $email, 'tag' => 'contur-request'], $mailHttp);
     } catch (Throwable $error) {
         error_log('Cerere din raport, e-mail netrimis: ' . $error->getMessage());    // it is in the app anyway

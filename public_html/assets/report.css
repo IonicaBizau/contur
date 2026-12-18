@@ -172,3 +172,24 @@ th:not(:first-child), td:not(:first-child) { text-align: right; padding-right: 0
 .request-big { font-size: 2.6rem; }
 @media (max-width: 540px) { .request-row { grid-template-columns: 1fr; } }
 @media print { .more { display: none; } }
+
+/* The action bar under the title: what the client can ask for, always in sight. */
+.quick { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: -.6rem 0 1.6rem; }
+.quick-label { font-weight: 650; margin-right: .2rem; }
+.quick-button { display: inline-flex; align-items: center; gap: .35rem; border-radius: 2rem; padding: .5rem .95rem; font-weight: 650; color: var(--green-dark); border-color: #b9cbbb; transition: background .15s, transform .15s; }
+.quick-button:hover { background: var(--soft); transform: translateY(-1px); }
+.quick-button.is-feedback { margin-left: auto; color: var(--muted); border-style: dashed; }
+.more-feedback { margin: 1.2rem 0 0; color: var(--muted); }
+.more-feedback button { margin-left: .3rem; border-radius: 2rem; }
+/* Feedback stars: large, the chosen one and those before it filled. */
+.stars { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: .25rem; border: 0; padding: 0; margin: 0; }
+.stars legend { font-weight: 600; font-size: .92rem; margin-bottom: .3rem; width: 100%; }
+.stars label { cursor: pointer; display: block; }
+.stars input { position: absolute; opacity: 0; }
+.stars span { font-size: 2.2rem; line-height: 1; color: #cdd8ce; transition: color .1s, transform .1s; }
+.stars .star-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.stars label:hover span, .stars label:hover ~ label span, .stars input:checked + span, .stars label:has(input:checked) ~ label span { color: #d9a23a; }
+.stars input:focus-visible + span { outline: 3px solid #a47437; outline-offset: 2px; border-radius: .3rem; }
+.stars-said { min-height: 1.2em; margin: -.3rem 0 0; color: var(--muted); font-size: .92rem; }
+@media print { .quick { display: none; } }
+@media (max-width: 640px) { .quick-label { width: 100%; } .quick-button.is-feedback { margin-left: 0; } }

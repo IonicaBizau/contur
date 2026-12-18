@@ -1387,3 +1387,4 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .timer-chip .timer-money.small { font-size: .8rem; font-weight: 650; opacity: .85; }
 @media (max-width: 760px) { .timer-chip .timer-money.small { display: none; } }
 .timer-chip { white-space: nowrap; }
+.request-stars { color: #b7842f; letter-spacing: .05em; }

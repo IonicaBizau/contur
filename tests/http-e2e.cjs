@@ -159,7 +159,7 @@ const ok = async (action, payload, params) => {
     assert.ok(report.invoices.some(invoice => invoice.title === 'WEB-1' && invoice.status === 'overdue'));
     assert.ok(!JSON.stringify(report).includes('RO49AAAA'), 'no bank details');
     // The client asks for more from the report: no session, no CSRF token, the link is the key.
-    assert.deepEqual(report.requests, {services:[]}, 'request buttons, without catalog services');
+    assert.deepEqual(report.requests, {email:'ap@kunde.de', services:[]}, 'request buttons with the client\'s e-mail, without catalog services');
     const ask = (body, address = base + 'report/' + share) => fetch(address, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
     const asked = await ask({type:'call', message:'Can we talk on Monday?', email:'ana@client.de', name:'Ana', shown:6000});
     assert.equal(asked.status, 200);
