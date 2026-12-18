@@ -35,13 +35,13 @@ const existing = vm.runInContext("invoiceForm({id:'existing',date:'2023-12-01',d
 assert.match(existing, /name="due" type="date" value="2023-12-05"/);
 const duplicate = vm.runInContext(`duplicateInvoiceInput({
     id:'original', revision:3, status:'Emisă', title:'WEB-42', number:42,
-    client:'client', series:'WEB', currency:'EUR', language:'Engleză', iban:'RO123', notes:'Note',
+    client:'client', series:'WEB', currency:'EUR', language:'Engleză', iban:'RO123', notes:'Note', no_reverse:'Da',
     date:'2023-12-01', due:'2023-12-05', rate:'5', rate_date:'2023-12-01', rate_source:'BNR',
     correction:'old', attachments:[{id:'attachment'}],
     lines:[{title:'Incomplete',quantity:'',unit:'buc',price:'12.',vat:'19',total:'100'}],
 })`,context);
 assert.deepEqual(JSON.parse(JSON.stringify(duplicate)), {
-    kind:'invoices', client:'client', series:'WEB', currency:'EUR', language:'Engleză', iban:'RO123', notes:'Note',
+    kind:'invoices', client:'client', series:'WEB', currency:'EUR', language:'Engleză', iban:'RO123', notes:'Note', no_reverse:'Da',
     date:'2024-02-01', due:'2024-03-02',
     lines:[{title:'Incomplete',quantity:'',unit:'buc',price:'12.',vat:'19'}],
 });
