@@ -255,6 +255,17 @@ Bifa „Salvează explicația, categoria și procentul la furnizor” le reține
 
 ### TVA UE: D390 și D301 calculate automat
 
+Sus pe pagină, **„Ce depui pentru [luna]”** îți spune direct, pentru D390 și D301, dacă depui sau nu și de ce, din facturile și achizițiile lunii. Pe scurt, pentru servicii (Codul fiscal, art. 278, 307, 316, 317, 326):
+
+| Ce ai făcut în lună | Neplătitor de TVA (cu cod special, art. 317) | Plătitor de TVA (art. 316) |
+|---|---|---|
+| Ai facturat servicii unei firme din UE | factură fără TVA, „Taxare inversă”; **D390** (P) | la fel; **D390** și D300 |
+| Ai cumpărat servicii de la o firmă din UE | **D301** (plătești TVA 21%, fără deducere) și **D390** (S) | taxare inversă în D300 și **D390** |
+| Ai cumpărat servicii din afara UE | **D301** pe CUI, fără D390 | taxare inversă în D300 |
+| Doar vânzări în România sau către persoane fizice | nimic din acestea | doar D300 |
+
+D390 și D301 sunt obligatorii și pentru neplătitorii de TVA; termenul e 25 ale lunii următoare, iar o lună fără astfel de operațiuni nu cere nicio declarație (nu există declarații „cu zero”). Dacă ai operațiuni cu firme din UE și profilul nu are cod special de TVA, pagina te avertizează (formularul D700). Plătitorilor de TVA aplicația nu le cere D301. Regulile pentru bunuri (achiziții din UE, importuri) sunt altele. Verifică întotdeauna cu contabilul.
+
 **TVA UE · D390** arată, pentru fiecare lună: serviciile prestate clienților din UE (tip **P**) și serviciile cumpărate de la furnizori din UE (tip **S**), grupate pe partener și cod de TVA, cu baza în lei rotunjită; plus baza și TVA-ul de plată (21%) pentru D301 din achizițiile de servicii din străinătate (inclusiv din afara UE). Lipsa codurilor de TVA e semnalată, iar rândurile se descarcă în CSV pentru formularul oficial. Pentru achiziții, completează la furnizor țara (cod ISO) și codul de TVA.
 
 ### Ce ai de făcut, la momentul potrivit

@@ -99,4 +99,9 @@ if (array_filter(collectAlerts($rows, $messages, $ef, '2026-12-01T00:00:00+02:00
 // December is still running: its declarations come in January.
 if (array_filter(calendarItems($rows, new DateTimeImmutable('2026-12-20')), static fn(array $item): bool => ($item['key'] ?? '') === 'd390:2026-12')) $fail('Luna curentă nu e încă de declarat.');
 
+// D301 is for those not registered for VAT: a VAT payer (art. 316) reports these purchases in D300, so no D301 alert; D390 stays.
+$abroad = [...$rows, ['id' => 'sx', 'kind' => 'suppliers', 'title' => 'Figma Inc', 'country' => 'US'], ['id' => 'px', 'kind' => 'purchases', 'title' => 'Figma', 'supplier' => 'sx', 'date' => '2026-11-10', 'amount' => '60', 'currency' => 'RON', 'rate' => '1', 'ron' => '60']];
+$titles = static fn(array $profile): array => array_values(array_filter(array_column(collectAlerts($abroad, [], [], '', $near, [], [], $profile), 'title'), static fn(string $title): bool => str_starts_with($title, 'Depune')));
+if ($titles([]) !== ['Depune D390 pentru noiembrie 2026', 'Depune D301 pentru noiembrie 2026 și plătește TVA-ul'] || $titles(['vat_payer' => 'Da']) !== ['Depune D390 pentru noiembrie 2026']) $fail('Plătitor de TVA: ' . json_encode([$titles([]), $titles(['vat_payer' => 'Da'])], JSON_UNESCAPED_UNICODE));
+
 echo "Notification tests passed.\n";

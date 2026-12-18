@@ -151,7 +151,7 @@ function sendOwnerEmail(PDO $db, array $profile, array $message, ?callable $http
 // Everything the owner has to act on today. Each alert has a stable key, so it is e-mailed once.
 // $messages: e-Factura messages (efMessages); $ef: e-Factura config; $since: alerts only for messages fetched after it;
 // $off: features turned off in Settings; $done: tasks marked as done on the home page.
-function collectAlerts(array $rows, array $messages, array $ef, string $since, DateTimeImmutable $today, array $off = [], array $done = []): array
+function collectAlerts(array $rows, array $messages, array $ef, string $since, DateTimeImmutable $today, array $off = [], array $done = [], array $profile = []): array
 {
     $alerts = [];
     $efactura = !in_array('efactura', $off, true);
@@ -212,7 +212,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
     }
 
     // Mandatory deadlines: a week before, the day before and once overdue.
-    foreach (calendarItems($rows, $today, $off, $done) as $item) {
+    foreach (calendarItems($rows, $today, $off, $done, $profile) as $item) {
         if ($item['type'] !== 'Obligatoriu' || in_array($item['status'], ['Finalizat', 'Acceptată'], true) || !dateValue((string) $item['date'])) {
             continue;
         }
@@ -304,7 +304,7 @@ function runAlerts(PDO $db, ?DateTimeImmutable $today = null, ?callable $http = 
     $messages = array_map(static fn(array $row): array => ['id' => $row['id'], 'cif' => $row['cif'], 'type' => $row['type'], 'fetched' => $row['fetched_at'],
         'summary' => json_decode($row['summary'] ?: '{}', true) ?: []], query($db, 'SELECT * FROM efactura_messages')->fetchAll());
     $sent = json_decode(setting($db, 'alerts_sent') ?: '{}', true) ?: [];
-    $alerts = array_values(array_filter(collectAlerts(records($db), $messages, efConfig($db), $since, $today, featuresOff($db), json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
+    $alerts = array_values(array_filter(collectAlerts(records($db), $messages, efConfig($db), $since, $today, featuresOff($db), json_decode(setting($db, 'todo_done') ?: '{}', true) ?: [], $profile),
         static fn(array $alert): bool => !isset($sent[$alert['key']])));
     if (!$alerts) {
         return 0;

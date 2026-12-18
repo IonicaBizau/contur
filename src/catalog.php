@@ -72,11 +72,13 @@ const GUIDES = [
         'După ce primești confirmarea ANAF, introdu codul și data de la care se aplică în Setări. Verifică-l în VIES și păstrează comunicarea ANAF.',
     ]],
     'd390' => ['D390 · Operațiuni intracomunitare', 'https://static.anaf.ro/static/10/Anaf/Declaratii_R/390.html', [
-        'Alege luna și verifică operațiunile declarabile și codurile TVA ale partenerilor. O lună fără operațiuni declarabile nu cere D390.',
+        'Se depune și dacă NU ești plătitor de TVA: pentru fiecare lună în care ai facturat servicii unor firme din UE (rânduri P) sau ai cumpărat servicii de la firme din UE (rânduri S). Ca neplătitor o depui cu codul special de TVA (art. 317). O lună fără astfel de operațiuni nu cere D390; nu există D390 „cu zero”.',
+        'Alege luna și verifică operațiunile declarabile și codurile TVA ale partenerilor în VIES.',
         'Verifică data fiscală și conversia în lei pentru fiecare operațiune.',
         'Pregătește formularul oficial, validează, semnează și depune. Verifică recipisa și corectează eventualele erori.',
     ]],
     'd301' => ['D301 · TVA de plată', 'https://static.anaf.ro/static/10/Anaf/Declaratii_R/301.html', [
+        'O depui tocmai pentru că NU ești plătitor de TVA (art. 316): pentru fiecare lună în care ai cumpărat servicii din străinătate (Google, Adobe, găzduire, reclame), din UE sau din afara ei, și plătești tu TVA-ul de 21%, fără drept de deducere. Pentru furnizorii din afara UE o depui pe CUI. Plătitorii de TVA nu depun D301: trec aceste achiziții prin taxare inversă în D300.',
         'Alege luna în care ai o operațiune care generează TVA de plată prin decontul special.',
         'Verifică facturile, data fiscală, baza în lei și TVA datorată. O achiziție poate apărea și în D390.',
         'Pregătește formularul oficial, validează, semnează și depune. Verifică recipisa și urmărește separat plata TVA.',

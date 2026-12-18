@@ -617,6 +617,25 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       return rows().join() === 'Google Ireland|Furnizor' && document.querySelector('nav a[href="/partners"]');
     } finally { data.rows = data.rows.filter(row => row !== both && row !== bought); partnerFilter = 'all'; }
   });
+  await step('VAT page: says clearly what to file, also when not a VAT payer', async () => {
+    history.replaceState(null, '', '/vat/2026-11'); render(); await wait(20);
+    const duties = () => [...document.querySelectorAll('.vat-duty')].map(item => item.textContent);
+    const [d390, d301] = duties();
+    if (!/Depui D390 până pe 25 decembrie 2026/.test(d390) || !/Ai facturat servicii unor firme din UE: 5\\.000 lei · Kunde GmbH \\(DE\\)/.test(d390) || !/Ai cumpărat servicii de la firme din UE: 60 lei · Google Ireland \\(IE\\)/.test(d390)
+      || !/obligatorie și dacă nu ești plătitor de TVA/.test(d390) || !/Depui D301 și plătești 13 lei TVA/.test(d301) || !/tocmai pentru că nu ești plătitor de TVA/.test(d301)) throw new Error('non-payer ' + duties().join(' || '));
+    if (document.querySelector('.vat-duties .notice.warn')) throw new Error('code warning with a code');
+    const profile = data.profile;
+    data.profile = {...profile, vat:''}; render(); await wait(10);
+    if (!/nu are cod special de TVA/.test(document.querySelector('.vat-duties .notice.warn')?.textContent || '')) throw new Error('missing code warning');
+    data.profile = {...profile, vat_payer:'Da'}; render(); await wait(10);
+    const payer = duties();
+    const payerTask = todos().some(item => item.key === 'd301:2026-11');
+    data.profile = profile;
+    history.replaceState(null, '', '/vat/2026-09'); render(); await wait(10);
+    const empty = duties();
+    return /Nu depui D301: ești plătitor de TVA/.test(payer[1]) && /Depui D390/.test(payer[0]) && !payerTask && /Nu depui D390/.test(empty[0]) && /Nu există D390 „cu zero”/.test(empty[0]) && /Nu depui D301/.test(empty[1])
+      || (() => { throw new Error('payer/empty ' + payer.join(' | ') + ' // ' + empty.join(' | ') + ' task ' + payerTask); })();
+  });
   await step('catalog list shows the price and unit', async () => {
     history.replaceState(null, '', '/products'); render(); await wait(20);
     const cell = [...document.querySelectorAll('#list tbody tr')].find(row => row.textContent.includes('Mentenanță site'))?.querySelector('[data-label="Preț"]');

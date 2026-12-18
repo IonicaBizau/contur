@@ -637,8 +637,9 @@ const MONTHS_RO = ['ianuarie', 'februarie', 'martie', 'aprilie', 'mai', 'iunie',
 // Monthly declarations of the last six finished months, as the page's to-do list computes them (vatReport, todos):
 // D390 for services billed to EU companies or bought from EU suppliers, D301 for services bought from abroad, D112 with employees.
 // Due on the 25th of the next month; gone once a filing is recorded or the owner marked it as filed.
-function monthlyDeclarations(array $rows, DateTimeImmutable $today, array $off = [], array $done = []): array
+function monthlyDeclarations(array $rows, DateTimeImmutable $today, array $off = [], array $done = [], array $profile = []): array
 {
+    $payer = ($profile['vat_payer'] ?? '') === 'Da';    // a VAT payer (art. 316) reports these purchases in D300, not D301
     $byId = array_column($rows, null, 'id');
     $ron = static fn(array $row): float => (float) ($row['ron'] ?? 0) ?: (float) ($row['total'] ?? $row['amount'] ?? 0) * (float) (($row['rate'] ?? '') ?: 1);
     $country = static fn(array $party): string => strtoupper((string) ($party['country'] ?? ''));
@@ -682,7 +683,7 @@ function monthlyDeclarations(array $rows, DateTimeImmutable $today, array $off =
             if ($partners && !$filed('D390', $period)) {
                 $add('d390:' . $period, 'Depune D390 pentru ' . $label, 'vat', $period);
             }
-            if ($d301 > 0 && !$filed('D301', $period)) {
+            if ($d301 > 0 && !$payer && !$filed('D301', $period)) {
                 $add('d301:' . $period, 'Depune D301 pentru ' . $label . ' și plătește TVA-ul', 'vat', $period);
             }
         }
@@ -696,7 +697,7 @@ function monthlyDeclarations(array $rows, DateTimeImmutable $today, array $off =
 
 // Deadlines: the owner's calendar, REGES, recorded filings, e-Factura uploads, document expiry and the monthly declarations.
 // $off: features turned off in Settings; $done: tasks the owner marked as done (todo_done).
-function calendarItems(array $rows, ?DateTimeImmutable $today = null, array $off = [], array $done = []): array
+function calendarItems(array $rows, ?DateTimeImmutable $today = null, array $off = [], array $done = [], array $profile = []): array
 {
     $today ??= new DateTimeImmutable('today');
     $items = array_values(array_filter($rows, static fn(array $row): bool => $row['kind'] === 'calendar'));
@@ -737,7 +738,7 @@ function calendarItems(array $rows, ?DateTimeImmutable $today = null, array $off
             ];
         }
     }
-    $items = array_merge($items, monthlyDeclarations($rows, $today, $off, $done));
+    $items = array_merge($items, monthlyDeclarations($rows, $today, $off, $done, $profile));
     usort($items, static fn(array $a, array $b): int => $a['date'] <=> $b['date']);
     return $items;
 }

@@ -2027,7 +2027,7 @@ function vatReport(month) {
         const country = String(supplier.country || '').toUpperCase();
         if (!country || country === 'RO' || !EU.includes(country)) continue;
         const code = euVatCode(country, supplier.taxid);
-        if (!code) issues.push('Furnizorul ' + (supplier.title || '?') + ' nu are cod de TVA: completează-l în Furnizori.');
+        if (!code) issues.push('Furnizorul ' + (supplier.title || '?') + ' nu are cod de TVA în aplicație: completează-l în Furnizori (firmele din UE îl au, verifică-l în VIES). Fără un cod valid, achiziția intră doar în D301, nu și în D390.');
         add('S', code || purchase.supplier, {name:supplier.title || '—', country, code}, Number(purchase.ron || 0) || Number(purchase.amount) * Number(purchase.rate || 1),
             {title:purchase.title || purchase.reference, url:href('purchases',purchase.id)});
     }
@@ -2048,6 +2048,47 @@ function vatCsv(report) {
     return lines.map(cells => cells.map(cell => '"' + String(cell ?? '').replace(/"/g,'""') + '"').join(';')).join('\r\n');
 }
 
+// What to file for a month, and why, from the month's invoices and purchases. The rules (Codul fiscal art. 278, 307, 316, 317, 326):
+// - services billed to companies in the EU: D390 (P), also when not a VAT payer, with the special VAT code (art. 317), invoice without VAT, "Taxare inversă";
+// - services bought from companies in the EU: D390 (S) and, when not a VAT payer, D301 with the VAT paid (no deduction);
+// - services bought from outside the EU: D301 on the tax ID, no D390, when not a VAT payer;
+// - a VAT payer (art. 316) reports the purchases by reverse charge in D300 instead of D301. No operations: nothing to file, there is no "zero" return.
+function vatObligations(report, month) {
+    const payer = data.profile.vat_payer === 'Da', due = '25 ' + monthLabel(shiftMonth(month,1));
+    const names = type => report.rows.filter(row => row.type === type).slice(0,3).map(row => row.name + ' (' + row.country + ')').join(', ') + (report.rows.filter(row => row.type === type).length > 3 ? '…' : '');
+    const d390 = report.rows.length ? {form:'D390', file:true, title:'Depui D390 până pe ' + due, why:[
+            report.services ? 'Ai facturat servicii unor firme din UE: ' + report.services.toLocaleString('ro-RO') + ' lei · ' + names('P') + ' (rânduri P).' : '',
+            report.purchases ? 'Ai cumpărat servicii de la firme din UE: ' + report.purchases.toLocaleString('ro-RO') + ' lei · ' + names('S') + ' (rânduri S).' : ''].filter(Boolean),
+            note:payer ? 'O depui pe lângă decontul de TVA.' : 'Este obligatorie și dacă nu ești plătitor de TVA: o depui cu codul special de TVA (art. 317).'}
+        : {form:'D390', file:false, title:'Nu depui D390', why:['În ' + monthLabel(month) + ' nu ai facturat servicii firmelor din UE și nu ai cumpărat servicii de la ele.'], note:'Nu există D390 „cu zero”: se depune doar pentru lunile cu astfel de operațiuni.'};
+    const d301 = !report.d301Base ? {form:'D301', file:false, title:'Nu depui D301', why:['În ' + monthLabel(month) + ' nu ai cumpărat servicii din străinătate (sau nu le-ai înregistrat la Achiziții, cu țara furnizorului).'], note:''}
+        : payer ? {form:'D301', file:false, title:'Nu depui D301: ești plătitor de TVA', why:['Achizițiile de servicii din străinătate (' + report.d301Base.toLocaleString('ro-RO') + ' lei) intră prin taxare inversă în decontul de TVA D300.'], note:''}
+        : {form:'D301', file:true, title:'Depui D301 și plătești ' + report.d301Vat.toLocaleString('ro-RO') + ' lei TVA până pe ' + due, why:[
+            report.purchases ? 'Servicii cumpărate din UE: ' + report.purchases.toLocaleString('ro-RO') + ' lei.' : '',
+            report.outsideBase ? 'Servicii cumpărate din afara UE: ' + report.outsideBase.toLocaleString('ro-RO') + ' lei (pentru acestea D301 se depune pe CUI, fără D390).' : '',
+            'TVA ' + VAT_RATE + '% din ' + report.d301Base.toLocaleString('ro-RO') + ' lei = ' + report.d301Vat.toLocaleString('ro-RO') + ' lei, fără drept de deducere.'].filter(Boolean),
+            note:'O depui tocmai pentru că nu ești plătitor de TVA: furnizorul nu ți-a pus TVA pe factură, așa că îl plătești tu.'};
+    const intra = report.services || report.purchases;
+    const missingCode = intra && !payer && !data.profile.vat;
+    return {items:[d390, d301], missingCode};
+}
+
+function vatObligationsCard(report, month) {
+    const {items, missingCode} = vatObligations(report, month);
+    return '<section class="card vat-duties"><h2>Ce depui pentru ' + esc(monthLabel(month)) + '</h2><div class="vat-duty-list">' + items.map(item => '<article class="vat-duty ' + (item.file ? 'is-due' : 'is-free') + '">'
+            + '<p class="vat-duty-title"><span aria-hidden="true">' + (item.file ? '📌' : '✓') + '</span> <strong>' + esc(item.title) + '</strong></p><ul>' + item.why.map(text => '<li>' + esc(text) + '</li>').join('') + '</ul>'
+            + (item.note ? '<p class="vat-duty-note">' + esc(item.note) + '</p>' : '') + '</article>').join('') + '</div>'
+        + (missingCode ? '<p class="notice warn"><strong>Ai operațiuni cu firme din UE, dar profilul nu are cod special de TVA.</strong> Ca neplătitor ai nevoie de el (art. 317, formularul D700) înainte de astfel de servicii; cu el depui D390 și D301. '
+            + '<a data-nav href="' + href('guides','d700') + '">Ghid D700</a> · <a data-nav href="' + href('settings') + '">Am deja codul</a></p>' : '')
+        + '<details class="vat-rules"><summary>Regula pe scurt: ce depun ca PFA ' + (data.profile.vat_payer === 'Da' ? 'plătitor' : 'neplătitor') + ' de TVA?</summary><table class="vat-rules-table"><thead><tr><th>Ce ai făcut în lună</th><th>Neplătitor de TVA (cu cod special art. 317)</th><th>Plătitor de TVA (art. 316)</th></tr></thead><tbody>'
+        + '<tr><th>Ai facturat servicii unei firme din UE</th><td>Factură fără TVA, cu „Taxare inversă” și codul TVA al clientului (verificat în VIES). <strong>D390</strong>, rând P.</td><td>La fel: factură cu „Taxare inversă”, <strong>D390</strong> și decontul D300.</td></tr>'
+        + '<tr><th>Ai cumpărat servicii de la o firmă din UE (Google Ireland, Meta, Adobe Irlanda)</th><td><strong>D301</strong>: plătești tu TVA 21%, fără deducere. <strong>D390</strong>, rând S.</td><td>Taxare inversă în <strong>D300</strong> și <strong>D390</strong>.</td></tr>'
+        + '<tr><th>Ai cumpărat servicii din afara UE (SUA, Marea Britanie, Elveția)</th><td><strong>D301</strong> pe CUI: plătești TVA 21%. Fără D390.</td><td>Taxare inversă în <strong>D300</strong>. Fără D390.</td></tr>'
+        + '<tr><th>Ai vândut doar în România sau unor persoane fizice</th><td>Nimic din acestea.</td><td>Doar decontul D300.</td></tr></tbody></table>'
+        + '<p class="form-help">Termenul e 25 ale lunii următoare, iar TVA-ul din D301 se plătește tot până atunci. Nu se depun declarații „cu zero”. Sunt regulile pentru servicii; bunurile cumpărate din UE sau importate au alte reguli și praguri. '
+        + 'Pe scurt după Codul fiscal (art. 278, 307, 316, 317, 326); regulile se schimbă, așa că verifică cu contabilul situația ta.</p></details></section>';
+}
+
 function vatPage(month) {
     const current = /^\d{4}-\d{2}$/.test(month) ? month : shiftMonth(monthOf(data.today),-1);
     const report = vatReport(current);
@@ -2063,7 +2104,7 @@ function vatPage(month) {
     return '<a data-nav class="back" href="' + href('guides') + '">← Declarații ANAF</a><header class="page-head"><h1>TVA intracomunitar · ' + esc(monthLabel(current)) + '</h1>'
         + '<div class="actions"><a class="secondary" data-nav href="' + href('vat',shiftMonth(current,-1)) + '">← ' + esc(monthLabel(shiftMonth(current,-1))) + '</a>'
         + (current < monthOf(data.today) ? '<a class="secondary" data-nav href="' + href('vat',shiftMonth(current,1)) + '">' + esc(monthLabel(shiftMonth(current,1))) + ' →</a>' : '') + '</div></header>'
-        + (data.profile.vat || data.profile.vat_payer === 'Da' ? '' : '<p class="notice warn">Profilul nu are cod de TVA. Pentru servicii B2B în UE ai nevoie de codul special (D700) înainte de prima prestare. <a data-nav href="' + href('guides','d700') + '">Ghid D700</a></p>')
+        + vatObligationsCard(report, current)
         + report.issues.map(issue => '<p class="notice warn">' + esc(issue) + '</p>').join('')
         + '<div class="metrics"><article class="card metric"><p>D390 · servicii prestate (P)</p><strong>' + report.services.toLocaleString('ro-RO') + ' <small>lei</small></strong></article>'
         + '<article class="card metric"><p>D390 · servicii achiziționate (S)</p><strong>' + report.purchases.toLocaleString('ro-RO') + ' <small>lei</small></strong></article>'
@@ -2078,7 +2119,8 @@ function vatPage(month) {
         + (report.rows.length && !filedD390 ? '<a class="primary" data-nav href="' + href('filings','new') + '?type=D390&title=' + encodeURIComponent('D390 ' + monthLabel(current)) + '&period=' + current + '&status=' + encodeURIComponent('Depusă') + '">Înregistrează depunerea</a>' : '')
         + (filedD390 ? badge('Depusă') : '') + '</div></section>'
         + '<section class="card"><h2>D301 · Decont special de TVA</h2>'
-        + (report.d301Base ? '<p>Achiziții de servicii din străinătate în ' + esc(monthLabel(current)) + ': bază <strong>' + report.d301Base.toLocaleString('ro-RO') + ' lei</strong>'
+        + (report.d301Base && data.profile.vat_payer === 'Da' ? '<p class="form-help">Ești plătitor de TVA: aceste achiziții (' + report.d301Base.toLocaleString('ro-RO') + ' lei) le treci prin taxare inversă în decontul D300, nu în D301.</p>'
+        : report.d301Base ? '<p>Achiziții de servicii din străinătate în ' + esc(monthLabel(current)) + ': bază <strong>' + report.d301Base.toLocaleString('ro-RO') + ' lei</strong>'
             + (report.outsideBase ? ' (din care ' + report.outsideBase.toLocaleString('ro-RO') + ' lei din afara UE)' : '') + ', TVA de plată <strong>' + report.d301Vat.toLocaleString('ro-RO') + ' lei</strong>. Depui D301 și plătești TVA-ul până pe 25.</p>'
             + '<p class="form-help">Ca neplătitor de TVA nu poți deduce acest TVA; îl plătești din contul PFA. Verifică dacă furnizorul nu ți-a facturat deja TVA (atunci nu se aplică taxarea inversă).</p>'
             : '<p class="form-help">Nicio achiziție de servicii din străinătate înregistrată, deci nu depui D301 pentru această lună. Abonamentele (Google, Adobe, hosting) se înregistrează la Achiziții, cu furnizorul și țara lui.</p>')
@@ -3061,13 +3103,14 @@ function todos() {
             key:'d390:' + period, group:'Declarații',
             title:'Depune D390 pentru ' + label,
             detail:'În ' + label + ' ai avut operațiuni cu firme din UE: ' + [vat.services ? 'servicii facturate ' + vat.services.toLocaleString('ro-RO') + ' lei (P)' : '', vat.purchases ? 'servicii cumpărate ' + vat.purchases.toLocaleString('ro-RO') + ' lei (S)' : '']
-                .filter(Boolean).join(', ') + '. ' + (vat.issues.length ? vat.issues.length + ' parteneri fără cod de TVA: completează-l înainte.' : 'Rândurile sunt calculate; verifică codurile TVA în VIES.') + (late ? ' Termenul a trecut: depune cât mai repede.' : ''),
+                .filter(Boolean).join(', ') + '. ' + (vat.issues.length ? vat.issues.length + ' parteneri fără cod de TVA: completează-l înainte.' : 'Rândurile sunt calculate; verifică codurile TVA în VIES.')
+                + (data.profile.vat_payer === 'Da' ? '' : ' Obligatorie și dacă nu ești plătitor de TVA.') + (late ? ' Termenul a trecut: depune cât mai repede.' : ''),
             due, href:href('vat',period), cta:'Vezi D390 calculat', dismiss:'Am depus-o deja',
         });
-        if (vat.d301Base && !filed('D301', period)) add({
+        if (vat.d301Base && data.profile.vat_payer !== 'Da' && !filed('D301', period)) add({
             key:'d301:' + period, group:'Declarații',
             title:'Depune D301 pentru ' + label + ' și plătește ' + vat.d301Vat.toLocaleString('ro-RO') + ' lei TVA',
-            detail:'În ' + label + ' ai cumpărat servicii din străinătate: bază ' + vat.d301Base.toLocaleString('ro-RO') + ' lei, TVA ' + VAT_RATE + '% prin taxare inversă, fără deducere.' + (late ? ' Termenul a trecut: depune și plătește cât mai repede.' : ''),
+            detail:'În ' + label + ' ai cumpărat servicii din străinătate: bază ' + vat.d301Base.toLocaleString('ro-RO') + ' lei, TVA ' + VAT_RATE + '%, fără deducere. O depui tocmai pentru că nu ești plătitor de TVA.' + (late ? ' Termenul a trecut: depune și plătește cât mai repede.' : ''),
             due, href:href('vat',period), cta:'Vezi D301 calculat', dismiss:'Am depus-o deja',
         });
         const staff = employeesBy(period);

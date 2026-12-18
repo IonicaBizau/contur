@@ -330,7 +330,7 @@ try {
         $rows = records($db);
         respond(['rows' => $rows, 'modules' => MODULES, 'hiring' => HIRING, 'guides' => GUIDES,
             'profile' => json_decode(setting($db, 'profile') ?: '{}', true), 'summary' => summary($rows, date('Y')),
-            'today' => date('Y-m-d'), 'now' => time(), 'calendar' => calendarItems($rows, null, featuresOff($db), json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []), 'twoFactor' => setting($db, 'totp') !== null, 'lastCron' => setting($db, 'last_cron'),
+            'today' => date('Y-m-d'), 'now' => time(), 'calendar' => calendarItems($rows, null, featuresOff($db), json_decode(setting($db, 'todo_done') ?: '{}', true) ?: [], json_decode(setting($db, 'profile') ?: '{}', true) ?: []), 'twoFactor' => setting($db, 'totp') !== null, 'lastCron' => setting($db, 'last_cron'),
             'todoDone' => (object) (json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
             'efactura' => efPublic($db), 'efacturaMessages' => efMessages($db), 'logo' => logoSettings($db), 'recurring' => (object) recurringSettings($db),
             'notify' => notifyPublic($db) + ['error' => setting($db, 'alert_error') ?? ''],

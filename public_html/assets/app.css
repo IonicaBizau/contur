@@ -1320,3 +1320,17 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .partner-out { color: #8a3b2b; font-weight: 600; }
 .partners-table td:first-child { min-width: 13rem; }
 .partners-table td[data-label="Ultima operațiune"] { white-space: nowrap; }
+
+/* VAT page: what to file this month, and the rule in short. */
+.vat-duty-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: .8rem; margin-bottom: .8rem; }
+.vat-duty { padding: .9rem 1rem; border-radius: .7rem; border: 1px solid var(--line); background: var(--tint-1); }
+.vat-duty.is-due { border-color: var(--edge-strong); border-left: 5px solid var(--brand); background: var(--tint-2); }
+.vat-duty.is-free { color: var(--muted); }
+.vat-duty-title { margin: 0 0 .4rem; font-size: 1.02rem; color: var(--ink); }
+.vat-duty ul { margin: 0 0 .4rem; padding-left: 1.2rem; }
+.vat-duty li { margin: .2rem 0; }
+.vat-duty-note { margin: 0; font-size: .9rem; font-weight: 600; color: var(--brand-dark); }
+.vat-rules summary { cursor: pointer; font-weight: 600; color: var(--brand); }
+.vat-rules-table { margin-top: .7rem; font-size: .92rem; }
+.vat-rules-table th, .vat-rules-table td { vertical-align: top; }
+.vat-rules-table tbody th { font-weight: 600; color: var(--ink); max-width: 14rem; }
