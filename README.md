@@ -205,7 +205,7 @@ Modelele sunt un punct de pornire, nu consultanță juridică: verifică-le cu u
 
 ### Timp lucrat și raportul pentru client
 
-În **Timp lucrat** creezi un proiect (client, tarif pe oră, buget de ore) și pornești cronometrul; merge un singur cronometru odată și se vede în bara de sus pe orice pagină. Poți adăuga și intervale manuale: `1:30`, `1.5` (ore) sau `45m`. Duratele se rotunjesc la minut.
+În **Timp lucrat** creezi un proiect (client, tarif pe oră, buget de ore) și pornești cronometrul; se vede în bara de sus pe orice pagină, iar pe proiectele cu tarif arată și valoarea orelor, în timp real. Poți adăuga și intervale manuale: `1:30`, `1.5` (ore) sau `45m`. Duratele se rotunjesc la minut.
 
 **Cereri din raport.** La finalul raportului live, clientul vede „What’s next? / Ce urmează?” cu patru butoane: 💡 o idee nouă, ⏱ mai multe ore, 🛠 ceva de reparat, 📅 o discuție, plus, dacă vrei, serviciile din catalog (cu preț doar dacă arăți tariful). Un clic deschide un formular scurt, cu mesajul început; cererea îți vine pe e-mail (răspunzi direct clientului), apare în „De făcut” și pe pagina proiectului, la „Cereri de la client”, unde o marchezi rezolvată. Pagina e publică, așa că cererile au protecție: doar cu linkul valid, un câmp-capcană pentru roboți, câteva secunde pe pagină și cel mult 3 cereri pe oră și 10 pe zi pentru un link. Butoanele și serviciile se aleg în setările proiectului.
 

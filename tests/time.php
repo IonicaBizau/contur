@@ -89,6 +89,25 @@ $closed = $act('time-share', ['id' => $project['id'], 'mode' => 'off'])['record'
 if (sharedProject($db, $renewed['share']) !== null) $fail('Linkul oprit este încă deschis.');
 $act('time-project-delete', ['id' => $project['id'], 'revision' => $closed['revision']]);
 if (count(records($db, 'time')) !== 1 || count(records($db, 'projects')) !== 1) $fail('Ștergerea proiectului.');
+// Timers in parallel: off, a new timer stops the running one; on, they run together, but never two on one project.
+$first = $act('time-project', ['title' => 'Proiect A', 'currency' => 'RON'])['record'];
+$second = $act('time-project', ['title' => 'Proiect B', 'currency' => 'RON'])['record'];
+$running = static fn(): array => array_values(array_map(static fn(array $entry): string => $entry['project'], array_filter(records($db, 'time'), static fn(array $entry): bool => !empty($entry['running']))));
+foreach (records($db, 'time') as $entry) if (!empty($entry['running'])) stopTimer($db, $entry, null, $now + 100);
+$act('time-start', ['project' => $first['id']], 200);
+$act('time-start', ['project' => $second['id']], 300);
+if ($running() !== [$second['id']]) $fail('Fără paralel, cronometrul nou îl oprește pe cel vechi.');
+if ($act('time-parallel', ['on' => '1']) !== ['parallel' => true] || setting($db, 'time_parallel') !== '1') $fail('Setarea în paralel.');
+$act('time-start', ['project' => $first['id']], 400);
+$both = $running();
+sort($both);
+$expected = [$first['id'], $second['id']];
+sort($expected);
+if ($both !== $expected) $fail('În paralel merg amândouă: ' . json_encode($both));
+$refused(static fn() => $act('time-start', ['project' => $first['id']], 500), 'Două cronometre pe același proiect.');
+foreach (records($db, 'time') as $entry) if (!empty($entry['running'])) stopTimer($db, $entry, null, $now + 900);
+$act('time-parallel', ['on' => '']);
+
 // Requests from the live report: protected, saved, e-mailed to the owner with the client as reply-to, shown with the services the owner chose.
 query($db, 'INSERT INTO settings VALUES (?, ?)', ['mailersend', json(['token' => str_repeat('m', 30)])]);
 $client = saveStandard($db, 'clients', ['title' => 'Cafea SRL'], null);

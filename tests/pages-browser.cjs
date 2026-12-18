@@ -78,6 +78,7 @@ window.fetch = async (url, options = {}) => {
         reference:'BF 42', title:'Carburant', category:'Combustibil', liters:'33.5', readable:'da', note:'', supplier_id:'', warnings:['Pe bon nu se vede CUI-ul PFA-ului tău.']}} : {error:'bad image'})
     : api === 'theme' ? (sent.theme === 'roz' ? {theme:'roz'} : {error:'Nu s-a salvat'})
     : api === 'save' ? {record:{...sent, id:'new1', revision:1}}
+    : api === 'time-parallel' ? {parallel:Boolean(sent.on)}
     : api === 'time-save' ? {record:{...(DATA.rows.find(row => row.id === sent.id) || {}), id:sent.id || 'tnew', kind:'time', project:sent.project, title:sent.title, date:sent.date, billable:sent.billable ? '1' : '0', running:false,
         minutes:sent.duration.includes(':') ? Number(sent.duration.split(':')[0]) * 60 + Number(sent.duration.split(':')[1]) : Math.round(parseFloat(sent.duration) * 60), revision:Number(sent.revision || 0) + 1}}
     : api && api.startsWith('time-') ? {record:{}, ok:true}
@@ -667,6 +668,26 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const box = document.createElement('div'); box.innerHTML = card;
     return removed && removed.body.id === 'tnew' && !document.querySelector('tr[data-id=tnew]') && /1h 30m → 2h 00m/.test(box.textContent) && /Proiect.*Magazin online/.test(box.textContent)
       || (() => { throw new Error('delete/chat ' + box.textContent); })();
+  });
+  await step('timers in parallel, each with its live value', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const extra = [{id:'pj2', kind:'projects', revision:1, title:'Mentenanță', client:'c1', rate:'', currency:'RON', archived:'0'},
+      {id:'run1', kind:'time', revision:1, project:'pj1', title:'Coș', date:data.today, minutes:0, billable:'1', running:true, started:now - 3600, created:1},
+      {id:'run2', kind:'time', revision:1, project:'pj2', title:'Backup', date:data.today, minutes:0, billable:'1', running:true, started:now - 600, created:2}];
+    data.rows.push(...extra); data.timeParallel = true;
+    try {
+      history.replaceState(null, '', '/time'); render(); await wait(20);
+      const items = [...document.querySelectorAll('.timer-running')];
+      const money = items.map(item => item.querySelector('.timer-money')?.textContent || '');
+      if (items.length !== 2 || !/^≈ 40,0[0-9] EUR$/.test(money[0]) || money[1] !== '' || !document.querySelector('.timer-overlap') || !/2 cronometre/.test(document.querySelector('.topbar .timer-chip')?.textContent || '') || document.querySelector('#timer-title')) throw new Error('timers ' + money.join('|') + ' items=' + items.length + ' overlap=' + Boolean(document.querySelector('.timer-overlap')) + ' chips=' + document.querySelectorAll('.topbar .timer-chip').length + ' start=' + Boolean(document.querySelector('#timer-title')));
+      const toggle = document.querySelector('[data-time-parallel]');
+      toggle.checked = false; toggle.dispatchEvent(new Event('change')); await wait(40);
+      if (calls.filter(call => call.api === 'time-parallel').pop().body.on !== false || data.timeParallel !== false) throw new Error('switch');
+      const note = document.querySelector('.timer-note[data-running=run2]'); note.value = 'Backup complet';
+      document.querySelector('[data-time=stop][data-id=run2]').click(); await wait(60);
+      const stopped = calls.filter(call => call.api === 'time-stop').pop().body;
+      return stopped.id === 'run2' && stopped.title === 'Backup complet';
+    } finally { data.rows = data.rows.filter(row => !extra.includes(row)); data.timeParallel = false; }
   });
   await step('catalog list shows the price and unit', async () => {
     history.replaceState(null, '', '/products'); render(); await wait(20);

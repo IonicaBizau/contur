@@ -126,9 +126,16 @@ function startTimer(PDO $db, array $input, int $now): array
         throw new DomainException('Proiectul este arhivat.');
     }
     $title = timeText($input, 'title', 500);
+    // One timer at a time, unless the owner turned on timers in parallel: then the others keep running, but never two on one project.
+    $parallel = setting($db, 'time_parallel') === '1';
     foreach (records($db, 'time') as $entry) {
-        if (!empty($entry['running'])) {
+        if (empty($entry['running'])) {
+            continue;
+        }
+        if (!$parallel) {
             stopTimer($db, $entry, null, $now);
+        } elseif ($entry['project'] === $project['id']) {
+            throw new DomainException('Cronometrul merge deja pe acest proiect.');
         }
     }
     return writeRecord($db, 'time', ['project' => $project['id'], 'title' => $title, 'date' => date('Y-m-d', $now), 'minutes' => 0,
@@ -172,6 +179,10 @@ function timeAction(PDO $db, string $action, array $input, ?int $now = null): ar
             return ['record' => saveProject($db, $input)];
         case 'time-share':
             return ['record' => shareProject($db, $id, (string) ($input['mode'] ?? ''))];
+        case 'time-parallel':
+            query($db, 'DELETE FROM settings WHERE name = ?', ['time_parallel']);
+            query($db, 'INSERT INTO settings VALUES (?, ?)', ['time_parallel', empty($input['on']) ? '0' : '1']);
+            return ['parallel' => !empty($input['on'])];
         case 'time-start':
             return ['record' => startTimer($db, $input, $now)];
         case 'time-stop':

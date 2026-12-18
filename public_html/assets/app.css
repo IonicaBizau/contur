@@ -1372,3 +1372,18 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .request-list p { margin: 0 0 .4rem; }
 .request-message { white-space: normal; }
 .request-list .actions { margin: .3rem 0 0; }
+
+/* Several timers: one row each, the start row under them. */
+.timer { display: grid; gap: .6rem; }
+.timer-running, .timer-start-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; }
+.timer-running + .timer-running, .timer-running + .timer-start-row { padding-top: .6rem; border-top: 1px solid var(--line); }
+.timer-running .timer-main, .timer-start-row .timer-main { flex: 1 1 16rem; min-width: 0; }
+.timer-note { width: 100%; }
+.timer-overlap { margin: 0; font-size: .88rem; padding: .45rem .7rem; border-radius: .5rem; background: var(--warn-bg); }
+.timer-chip em { font-style: normal; font-size: .78rem; opacity: .8; margin-right: .25rem; max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parallel-switch { font-size: .92rem; margin: 0 .4rem 0 0; }
+.timer-figures { display: grid; justify-items: end; gap: .1rem; }
+.timer-money { font-weight: 700; color: var(--brand); font-variant-numeric: tabular-nums; }
+.timer-chip .timer-money.small { font-size: .8rem; font-weight: 650; opacity: .85; }
+@media (max-width: 760px) { .timer-chip .timer-money.small { display: none; } }
+.timer-chip { white-space: nowrap; }

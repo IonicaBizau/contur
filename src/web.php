@@ -356,7 +356,7 @@ try {
             'todoDone' => (object) (json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
             'efactura' => efPublic($db), 'efacturaMessages' => efMessages($db), 'logo' => logoSettings($db), 'recurring' => (object) recurringSettings($db),
             'notify' => notifyPublic($db) + ['error' => setting($db, 'alert_error') ?? ''],
-            'scout' => scoutPublic($db), 'theme' => theme($db), 'themes' => THEMES, 'features' => FEATURES, 'featuresOff' => featuresOff($db), 'odometer' => (object) odometers($db), 'backup' => autoBackupPublic($db), 'app' => ['version' => APP_VERSION, 'updated' => appUpdated()],
+            'scout' => scoutPublic($db), 'theme' => theme($db), 'themes' => THEMES, 'features' => FEATURES, 'featuresOff' => featuresOff($db), 'odometer' => (object) odometers($db), 'backup' => autoBackupPublic($db), 'timeParallel' => setting($db, 'time_parallel') === '1', 'app' => ['version' => APP_VERSION, 'updated' => appUpdated()],
             'countries' => json_decode(file_get_contents(ROOT . '/src/countries.json'), true, 512, JSON_THROW_ON_ERROR)]);
     }
     if (str_starts_with((string) $action, 'time-') && $method === 'POST') {

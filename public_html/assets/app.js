@@ -4287,6 +4287,15 @@ const timeProjects = () => data.rows.filter(row => row.kind === 'projects').sort
 const timeEntries = project => data.rows.filter(row => row.kind === 'time' && (!project || row.project === project))
     .sort((a,b) => b.date.localeCompare(a.date) || b.created - a.created);
 const runningEntry = () => data.rows.find(row => row.kind === 'time' && row.running);
+// What a running timer is worth so far, at the project's hourly rate: shown live next to the clock.
+const timerMoney = (started, rate, currency) => '≈ ' + format(elapsedSeconds(started) / 3600 * Number(rate)) + ' ' + currency;
+const timerEarned = (entry, small = false) => {
+    const project = projectOf(entry);
+    if (!Number(project.rate) || entry.billable === '0') return '';
+    return '<span class="timer-money' + (small ? ' small' : '') + '" data-earned="' + esc(entry.started) + '" data-rate="' + esc(project.rate) + '" data-currency="' + esc(project.currency || 'RON') + '" title="La ' + esc(format(project.rate) + ' ' + (project.currency || 'RON')) + ' pe oră">'
+        + timerMoney(entry.started,project.rate,project.currency || 'RON') + '</span>';
+};
+const runningEntries = () => data.rows.filter(row => row.kind === 'time' && row.running).sort((a,b) => Number(a.started) - Number(b.started));
 const projectOf = entry => data.rows.find(row => row.kind === 'projects' && row.id === entry.project) || {title:'Proiect șters', rate:'', currency:'RON'};
 const timeClient = project => data.rows.find(row => row.kind === 'clients' && row.id === project.client)?.title || '';
 const elapsedSeconds = started => Math.max(0,Math.floor(Date.now() / 1000 + (data.clockOffset || 0)) - Number(started));
@@ -4315,26 +4324,34 @@ function timeValue(entries) {
 // Shown in the top bar on every page while the timer runs.
 function timerChip() {
     if (featureOff('time')) return '';
-    const entry = runningEntry();
-    return entry ? '<a class="timer-chip" data-nav href="' + href('time') + '" title="' + esc(projectOf(entry).title) + '"><i class="live-dot"></i><span data-elapsed="' + entry.started + '">' + stopwatch(elapsedSeconds(entry.started)) + '</span></a>' : '';
+    const running = runningEntries(), first = running[0];
+    if (!first) return '';
+    // Several timers: one chip with how many and the oldest clock, so the bar keeps its room.
+    if (running.length > 1) return '<a class="timer-chip" data-nav href="' + href('time') + '" title="' + esc(running.map(entry => projectOf(entry).title).join(', ')) + '"><i class="live-dot"></i><em>' + running.length + ' cronometre</em>'
+        + '<span data-elapsed="' + first.started + '">' + stopwatch(elapsedSeconds(first.started)) + '</span></a>';
+    return '<a class="timer-chip" data-nav href="' + href('time',first.project) + '" title="' + esc(projectOf(first).title) + '"><i class="live-dot"></i><span data-elapsed="' + first.started + '">' + stopwatch(elapsedSeconds(first.started)) + '</span>' + timerEarned(first,true) + '</a>';
 }
 
 function timerCard(project) {
-    const entry = runningEntry();
-    if (entry) {
-        const current = projectOf(entry);
-        return '<section class="card timer is-running"><div class="timer-main"><p class="eyebrow"><i class="live-dot"></i> Lucrezi la <a data-nav href="' + href('time',entry.project) + '">' + esc(current.title) + '</a></p>'
-            + '<input id="timer-title" data-running="' + esc(entry.id) + '" maxlength="500" value="' + esc(entry.title) + '" placeholder="La ce lucrezi acum?" aria-label="La ce lucrezi acum"></div>'
-            + '<strong class="timer-clock" data-elapsed="' + entry.started + '">' + stopwatch(elapsedSeconds(entry.started)) + '</strong>'
-            + '<button type="button" class="timer-stop" data-time="stop" data-id="' + esc(entry.id) + '">■ Oprește</button><p role="alert"></p></section>';
-    }
+    const running = runningEntries().filter(entry => !project || entry.project === project.id || data.timeParallel);
     const projects = timeProjects().filter(item => item.archived !== '1');
-    if (!projects.length || project?.archived === '1') return '';
-    const last = project?.id || timeEntries()[0]?.project;
-    return '<section class="card timer"><div class="timer-main"><input id="timer-title" maxlength="500" placeholder="La ce lucrezi?" aria-label="La ce lucrezi"></div>'
+    // One timer at a time by default; with timers in parallel, another can start while these run (not on a project that already runs).
+    const free = projects.filter(item => !runningEntries().some(entry => entry.project === item.id));
+    const canStart = (!running.length || data.timeParallel) && free.length && project?.archived !== '1' && !(project && running.some(entry => entry.project === project.id));
+    const busy = running.filter(entry => entry.billable !== '0');
+    const items = running.map(entry => '<div class="timer-running"><div class="timer-main"><p class="eyebrow"><i class="live-dot"></i> Lucrezi la <a data-nav href="' + href('time',entry.project) + '">' + esc(projectOf(entry).title) + '</a></p>'
+        + '<input class="timer-note" data-running="' + esc(entry.id) + '" maxlength="500" value="' + esc(entry.title) + '" placeholder="La ce lucrezi acum?" aria-label="La ce lucrezi acum la ' + esc(projectOf(entry).title) + '"></div>'
+        + '<div class="timer-figures"><strong class="timer-clock" data-elapsed="' + entry.started + '">' + stopwatch(elapsedSeconds(entry.started)) + '</strong>' + timerEarned(entry) + '</div>'
+        + '<button type="button" class="timer-stop" data-time="stop" data-id="' + esc(entry.id) + '">■ Oprește</button></div>').join('');
+    const last = project?.id || free.find(item => item.id === timeEntries()[0]?.project)?.id || free[0]?.id;
+    const starter = canStart ? '<div class="timer-start-row"><div class="timer-main"><input id="timer-title" maxlength="500" placeholder="' + (running.length ? 'La ce mai lucrezi, în paralel?' : 'La ce lucrezi?') + '" aria-label="La ce lucrezi"></div>'
         + (project ? '<input type="hidden" id="timer-project" value="' + esc(project.id) + '">'
-            : '<label class="timer-project"><span class="visually-hidden">Proiect</span><select id="timer-project">' + projects.map(item => '<option value="' + esc(item.id) + '"' + (item.id === last ? ' selected' : '') + '>' + esc(item.title) + '</option>').join('') + '</select></label>')
-        + '<button type="button" class="primary timer-start" data-time="start">▶ Pornește</button><p role="alert"></p></section>';
+            : '<label class="timer-project"><span class="visually-hidden">Proiect</span><select id="timer-project">' + free.map(item => '<option value="' + esc(item.id) + '"' + (item.id === last ? ' selected' : '') + '>' + esc(item.title) + '</option>').join('') + '</select></label>')
+        + '<button type="button" class="primary timer-start" data-time="start">▶ Pornește</button></div>' : '';
+    if (!items && !starter) return '';
+    return '<section class="card timer' + (running.length ? ' is-running' : '') + '">' + items + starter
+        + (busy.length > 1 ? '<p class="timer-overlap">Merg ' + busy.length + ' cronometre facturabile: aceeași oră apare la mai mulți clienți. Dacă unul doar așteaptă (o randare, o migrare), fă-l nefacturabil din pontaj.</p>' : '')
+        + '<p role="alert"></p></section>';
 }
 
 function timeMetrics(entries) {
@@ -4363,7 +4380,7 @@ function budgetBar(project, minutes) {
 
 function projectCard(project) {
     const entries = timeEntries(project.id);
-    const running = runningEntry()?.project === project.id;
+    const running = runningEntries().some(entry => entry.project === project.id);
     return '<article class="card project-card' + (running ? ' is-running' : '') + '"><header><div><h3><a data-nav href="' + href('time',project.id) + '">' + esc(project.title) + '</a></h3><p class="muted small">' + (esc(timeClient(project)) || 'Fără client') + '</p></div>'
         + (running ? '<span class="live-dot" title="Cronometrul merge"></span>' : project.archived === '1' ? badge('Arhivat') : '<button type="button" class="round-play" data-time="start" data-project="' + esc(project.id) + '" aria-label="Pornește cronometrul pentru ' + esc(project.title) + '">▶</button>') + '</header>'
         + '<p class="project-hours"><strong>' + duration(timeTotal(entries)) + '</strong> <span class="muted">' + duration(timeTotal(entries.filter(entry => monthOf(entry.date) === monthOf(data.today)))) + ' luna aceasta</span></p>'
@@ -4415,6 +4432,7 @@ function timePage(id) {
     const entries = timeEntries();
     const active = projects.filter(item => item.archived !== '1'), archived = projects.filter(item => item.archived === '1');
     return '<header class="page-head"><div><h1>Timp lucrat</h1><p class="muted">Cronometrează munca pe proiecte și trimite clientului un raport live.</p></div><div class="actions">'
+        + (active.length > 1 ? '<label class="check parallel-switch"><input type="checkbox" data-time-parallel' + (data.timeParallel ? ' checked' : '') + '> Cronometre în paralel</label>' : '')
         + (active.length ? '<button type="button" data-time="add">＋ Interval manual</button>' : '') + '<button type="button" class="' + (active.length ? '' : 'primary') + '" data-time="project">＋ Proiect</button></div></header>'
         + (!projects.length ? '<section class="card empty"><h2>Adaugă primul proiect</h2><p class="muted">Alege clientul și, dacă vrei, tariful pe oră. Apoi pornești cronometrul dintr-un click și îi trimiți clientului un link cu orele lucrate și facturile lui.</p><button type="button" class="primary" data-time="project">＋ Proiect</button></section>' : '')
         + timerCard() + (projects.length ? timeMetrics(entries) : '')
@@ -4497,16 +4515,23 @@ function bindTimePage() {
             toast(button.dataset.undo ? 'Cererea a fost redeschisă' : 'Cerere rezolvată');
         } catch (failure) { button.disabled = false; toast(failure.message,'error'); }
     });
-    const title = q('#timer-title');
-    if (!title) return;
-    if (title.dataset.running) title.addEventListener('change',() => {
-        const row = data.rows.find(item => item.id === title.dataset.running);
-        timerNote = timerNote.then(async () => { Object.assign(row,(await api('time-note',{id:row.id, title:title.value})).record); }).catch(failure => toast(failure.message,'error'));
+    const parallel = q('[data-time-parallel]');
+    if (parallel) parallel.onchange = async () => {
+        try {
+            data.timeParallel = (await api('time-parallel',{on:parallel.checked})).parallel;
+            render();
+            toast(data.timeParallel ? 'Poți porni mai multe cronometre deodată' : 'Un singur cronometru odată: cel nou îl oprește pe cel care merge');
+        } catch (failure) { parallel.checked = !parallel.checked; toast(failure.message,'error'); }
+    };
+    // The description of each running timer is saved as soon as you leave its field, so the live report shows it.
+    document.querySelectorAll('.timer-note').forEach(note => {
+        note.addEventListener('change',() => {
+            const row = data.rows.find(item => item.id === note.dataset.running);
+            timerNote = timerNote.then(async () => { Object.assign(row,(await api('time-note',{id:row.id, title:note.value})).record); }).catch(failure => toast(failure.message,'error'));
+        });
+        note.addEventListener('keydown',event => { if (event.key === 'Enter') note.blur(); });
     });
-    title.addEventListener('keydown',event => {
-        if (event.key !== 'Enter') return;
-        if (title.dataset.running) title.blur(); else q('.timer-start').click();
-    });
+    q('#timer-title')?.addEventListener('keydown',event => { if (event.key === 'Enter') q('.timer-start')?.click(); });
 }
 
 async function copyText(input) {
@@ -4533,7 +4558,7 @@ app.addEventListener('click',async event => {
             q('#timer-title')?.focus({preventScroll:true});
         }
         if (action === 'stop') {
-            const title = q('#timer-title').value;
+            const title = q('.timer-note[data-running="' + row.id + '"]')?.value ?? row.title;
             await timerNote;
             const {record:stopped} = await api('time-stop',{id:row.id, title});
             await refreshTime();
@@ -4576,6 +4601,7 @@ app.addEventListener('click',async event => {
 
 if (typeof setInterval === 'function') setInterval(() => {
     if (data) document.querySelectorAll('[data-elapsed]').forEach(item => { item.textContent = stopwatch(elapsedSeconds(item.dataset.elapsed)); });
+    if (data) document.querySelectorAll('[data-earned]').forEach(item => { item.textContent = timerMoney(item.dataset.earned,item.dataset.rate,item.dataset.currency); });
 },1000);
 
 // ---------- Business card: the PFA's details for when someone asks for the CUI or the IBAN. One tap copies a row. ----------
