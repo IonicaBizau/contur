@@ -51,22 +51,45 @@ function timeTogether(from, to) {
     return [years ? plural(years, t('year','an'), t('years','ani')) : '', months % 12 ? plural(months % 12, t('month','lună'), t('months','luni')) : ''].filter(Boolean).join(t(' ',' și '));
 }
 
+// ---------- Projects: all of the client's, or one ----------
+let selected = 'all';
+let shown = null;
+const decorate = project => project.entries.map(entry => ({...entry, rate:project.rate, currency:project.currency, project:project.title}));
+const allEntries = () => (report.projects?.length ? report.projects.flatMap(decorate) : report.entries);
+// What the hours section shows: one project, or all of them together (each entry keeps its project's rate and name).
+function view() {
+    const list = report.projects || [];
+    if (list.length < 2) return {multi:false, entries:report.entries.map(entry => ({...entry, rate:report.rate, currency:report.currency})), rate:report.rate, currency:report.currency, budget:report.budget, title:report.title};
+    if (selected !== 'all' && !list.some(project => project.key === selected)) selected = 'all';
+    if (selected === 'all') return {multi:true, all:true, entries:list.flatMap(decorate).sort((a,b) => b.date.localeCompare(a.date) || b.started - a.started), rate:'', currency:'', budget:'', title:report.client || report.title};
+    const project = list.find(item => item.key === selected);
+    return {multi:true, key:project.key, entries:decorate(project), rate:project.rate, currency:project.currency, budget:project.budget, title:project.title};
+}
+
+function projectSwitch() {
+    if (!shown.multi) return '';
+    const chip = (key, label, minutes, extra = '') => '<button type="button" class="project-chip" data-project="' + key + '" aria-pressed="' + (selected === key) + '">' + label + ' <span>' + duration(minutes) + '</span>' + extra + '</button>';
+    return '<nav class="projects" aria-label="' + t('Projects','Proiecte') + '">' + chip('all', t('All projects','Toate proiectele'), total(allEntries()))
+        + report.projects.map(project => chip(project.key, esc(project.title), total(project.entries), project.archived ? ' <em>' + t('done','încheiat') + '</em>' : '')).join('') + '</nav>';
+}
+
 // ---------- Sections ----------
 const tile = (label, value, note = '', main = false) => '<div class="tile' + (main ? ' main' : '') + '"><dt>' + label + '</dt><dd>' + value + '</dd>' + (note ? '<dd class="note">' + note + '</dd>' : '') + '</div>';
 
 function inPeriod() {
-    return report.entries.filter(entry => period === 'all' || entry.date.startsWith(period));
+    return shown.entries.filter(entry => period === 'all' || entry.date.startsWith(period));
 }
 
 function hoursSection() {
     const entries = inPeriod();
-    const months = [...new Set(report.entries.map(entry => entry.date.slice(0,7)))];
+    const months = [...new Set(shown.entries.map(entry => entry.date.slice(0,7)))];
     const worked = total(entries);
     const billable = total(entries.filter(entry => entry.billable));
-    const value = report.rate ? money(billable / 60 * Number(report.rate), report.currency) : '';
-    const week = total(report.entries.filter(entry => entry.date >= weekStart(report.today)));
-    const all = total(report.entries);
-    const used = Number(report.budget) ? all / 60 / Number(report.budget) * 100 : 0;
+    // Each entry at its own project's rate, per currency (only projects that show their rate count).
+    const value = sumByCurrency(entries.filter(entry => entry.billable && Number(entry.rate)), entry => minutesOf(entry) / 60 * Number(entry.rate));
+    const week = total(shown.entries.filter(entry => entry.date >= weekStart(report.today)));
+    const all = total(shown.entries);
+    const used = Number(shown.budget) ? all / 60 / Number(shown.budget) * 100 : 0;
     const days = {};
     for (const entry of entries) (days[entry.date] ||= []).push(entry);
     const dates = Object.keys(days);
@@ -75,12 +98,12 @@ function hoursSection() {
         + (months.length > 1 ? '<label class="period"><span>' + t('Period','Perioada') + '</span><select id="period"><option value="all">' + t('All time','Tot timpul') + '</option>'
             + months.map(month => '<option value="' + month + '"' + (month === period ? ' selected' : '') + '>' + monthName(month) + '</option>').join('') + '</select></label>' : '') + '</div>'
         + '<dl class="tiles">' + tile(period === 'all' ? t('Total time','Timp total') : monthName(period), duration(worked), billable !== worked ? duration(billable) + ' ' + t('billable','facturabile') : '', true)
-        + tile(t('This week','Săptămâna aceasta'), duration(week)) + tile(t('This month','Luna aceasta'), duration(total(report.entries.filter(entry => entry.date.startsWith(report.today.slice(0,7))))))
-        + (value ? tile(t('Value','Valoare'), value, money(Number(report.rate), report.currency) + t(' per hour',' pe oră')) : '') + '</dl>'
-        + (used ? '<div class="budget"><div><span>' + t('Hour budget','Buget de ore') + '</span><strong>' + duration(all) + t(' of ',' din ') + number(report.budget) + 'h · ' + Math.round(used) + '%</strong></div><progress max="100" value="' + Math.min(100, used) + '"></progress></div>' : '')
-        + (report.entries.length ? '<figure><figcaption id="chart-title"></figcaption><div id="chart"></div></figure>' : '')
+        + tile(t('This week','Săptămâna aceasta'), duration(week)) + tile(t('This month','Luna aceasta'), duration(total(shown.entries.filter(entry => entry.date.startsWith(report.today.slice(0,7))))))
+        + (value ? tile(t('Value','Valoare'), value, Number(shown.rate) ? money(Number(shown.rate), shown.currency) + t(' per hour',' pe oră') : '') : '') + '</dl>'
+        + (used ? '<div class="budget"><div><span>' + t('Hour budget','Buget de ore') + '</span><strong>' + duration(all) + t(' of ',' din ') + number(shown.budget) + 'h · ' + Math.round(used) + '%</strong></div><progress max="100" value="' + Math.min(100, used) + '"></progress></div>' : '')
+        + (shown.entries.length ? '<figure><figcaption id="chart-title"></figcaption><div id="chart"></div></figure>' : '')
         + (dates.length ? dates.slice(0, dayLimit).map(date => '<article class="day"><header><h3>' + capital(day(date, {weekday:'long', day:'numeric', month:'long', year:'numeric'})) + '</h3><strong>' + duration(total(days[date])) + '</strong></header><ul>'
-            + days[date].map(entry => '<li><span class="what">' + (esc(entry.title) || '<em>' + t('Work session','Sesiune de lucru') + '</em>') + '</span>'
+            + days[date].map(entry => '<li><span class="what">' + (shown.all ? '<span class="project-tag">' + esc(entry.project) + '</span>' : '') + (esc(entry.title) || '<em>' + t('Work session','Sesiune de lucru') + '</em>') + '</span>'
                 + (entry.billable ? '' : '<span class="tag">' + t('No charge','Gratuit') + '</span>')
                 + '<span class="length">' + (entry.started ? '<i class="dot"></i> ' : '') + duration(minutesOf(entry)) + '</span></li>').join('') + '</ul></article>').join('')
             + (dates.length > dayLimit ? '<button type="button" id="more">' + t('Show earlier days','Arată zilele anterioare') + ' (' + (dates.length - dayLimit) + ')</button>' : '')
@@ -95,7 +118,7 @@ const invoiceStates = {
 function historySection() {
     const invoices = report.invoices;
     if (!invoices.length) return '';
-    const first = [invoices.at(-1).date, report.entries.at(-1)?.date].filter(Boolean).sort()[0];
+    const first = [invoices.at(-1).date, ...allEntries().map(entry => entry.date)].filter(Boolean).sort()[0];
     const together = timeTogether(first, report.today);
     const regular = invoices.filter(invoice => !['credit','cancelled'].includes(invoice.status));
     const left = sumByCurrency(regular, invoice => Number(invoice.left));
@@ -129,7 +152,7 @@ function drawChart() {
     let first = period === 'all' ? addDays(report.today, -29) : period + '-01';
     let last = period === 'all' ? report.today : new Date(Date.UTC(Number(period.slice(0,4)), Number(period.slice(5)), 0)).toISOString().slice(0,10);
     const byDay = {};
-    for (const entry of report.entries) byDay[entry.date] = (byDay[entry.date] || 0) + minutesOf(entry);
+    for (const entry of shown.entries) byDay[entry.date] = (byDay[entry.date] || 0) + minutesOf(entry);
     const dates = [];
     for (let date = first; date <= last; date = addDays(date, 1)) dates.push(date);
     document.getElementById('chart-title').textContent = t('Hours per day','Ore pe zi') + ' · ' + (period === 'all' ? t('last 30 days','ultimele 30 de zile') : monthName(period));
@@ -169,7 +192,7 @@ function drawChart() {
 // ---------- Asking for more: a new idea, more hours, a fix, a call, or a service from the owner's catalog ----------
 const REQUESTS = [
     ['idea','💡',() => t('Got a new idea?','Ai o idee nouă?'),() => t('Tell me about it and I’ll send you a quote.','Povestește-mi și îți trimit o ofertă.'),() => t('Hi! I have an idea for the project: ','Salut! Am o idee pentru proiect: ')],
-    ['hours','⏱',() => t('Add more hours','Mai adaugă ore'),() => report.budget ? t('Top up the budget whenever you need it.','Suplimentează bugetul când ai nevoie.') : t('Need more time on it? Just say how much.','Mai e nevoie de timp? Spune-mi cât.'),() => t('Hi! I’d like to add more hours to the project: ','Salut! Aș vrea să mai adăugăm ore la proiect: ')],
+    ['hours','⏱',() => t('Add more hours','Mai adaugă ore'),() => shown?.budget ? t('Top up the budget whenever you need it.','Suplimentează bugetul când ai nevoie.') : t('Need more time on it? Just say how much.','Mai e nevoie de timp? Spune-mi cât.'),() => t('Hi! I’d like to add more hours to the project: ','Salut! Aș vrea să mai adăugăm ore la proiect: ')],
     ['fix','🛠',() => t('Something to fix?','Ceva de reparat?'),() => t('Spotted a bug or want a change? I’m on it.','Ai găsit o problemă sau vrei o schimbare? Mă ocup.'),() => t('Hi! Something needs fixing: ','Salut! Ceva trebuie reparat: ')],
     ['call','📅',() => t('Let’s talk','Hai să vorbim'),() => t('A quick call about what’s next.','O discuție scurtă despre pașii următori.'),() => t('Hi! Let’s talk about what’s next. I’m free on: ','Salut! Hai să vorbim despre pașii următori. Sunt disponibil: ')],
 ];
@@ -228,7 +251,7 @@ function openRequest(type, service) {
         button.disabled = true;
         error.textContent = '';
         try {
-            const response = await fetch(address({}), {method:'POST', credentials:'omit', headers:{'Content-Type':'application/json'}, body:JSON.stringify({type, service:service?.title || '',
+            const response = await fetch(address({}), {method:'POST', credentials:'omit', headers:{'Content-Type':'application/json'}, body:JSON.stringify({type, service:service?.title || '', project:shown?.key || '',
                 message:message.value, name:form.elements.name.value, email:form.elements.email.value, website:form.elements.website.value, shown:Math.round(performance.now())})});
             const result = await response.json().catch(() => ({error:'unavailable'}));
             if (!response.ok) throw new Error(result.error || 'unavailable');
@@ -269,7 +292,7 @@ function openFeedback() {
         button.disabled = true;
         error.textContent = '';
         try {
-            const response = await fetch(address({}), {method:'POST', credentials:'omit', headers:{'Content-Type':'application/json'}, body:JSON.stringify({type:'feedback', rating:Number(rating),
+            const response = await fetch(address({}), {method:'POST', credentials:'omit', headers:{'Content-Type':'application/json'}, body:JSON.stringify({type:'feedback', rating:Number(rating), project:shown?.key || '',
                 message:form.elements.message.value, name:form.elements.name.value, email:form.elements.email.value, website:form.elements.website.value, shown:Math.round(performance.now())})});
             const result = await response.json().catch(() => ({error:'unavailable'}));
             if (!response.ok) throw new Error(result.error || 'unavailable');
@@ -285,15 +308,17 @@ function openFeedback() {
 
 // ---------- Page ----------
 function render() {
-    const running = report.entries.find(entry => entry.started);
+    shown = view();
+    const running = allEntries().find(entry => entry.started);
     const focused = document.activeElement?.id;
     renderedMinute = running ? minutesOf(running) : 0;
-    if (period !== 'all' && !report.entries.some(entry => entry.date.startsWith(period))) period = 'all';
+    if (period !== 'all' && !shown.entries.some(entry => entry.date.startsWith(period))) period = 'all';
     root.innerHTML = '<header class="top"><div class="brand">' + (report.logo ? '<img src="' + esc(report.logo) + '" alt="">' : '<span class="mark" aria-hidden="true">' + esc((report.owner.trim()[0] || '•').toUpperCase()) + '</span>') + '<span>' + esc(report.owner) + '</span></div>'
         + '<div class="status"><i class="dot"></i><span id="updated"></span>' + (report.language_switch ? '<nav class="languages" aria-label="' + t('Language','Limba') + '">' + languageLink('en','EN','English') + languageLink('ro','RO','Română') + '</nav>' : '') + '<button type="button" id="print">' + t('Print / PDF','Printează / PDF') + '</button></div></header>'
-        + '<div class="title"><p>' + t('Project report','Raport de proiect') + (report.client ? t(' for ',' pentru ') + esc(report.client) : '') + '</p><h1>' + esc(report.title) + '</h1></div>'
-        + quickActions()
-        + (running ? '<div class="now"><i class="dot"></i><div><small>' + t('Working on it right now','Se lucrează chiar acum') + '</small><strong>' + (esc(running.title) || t('Work in progress','Lucru în desfășurare')) + '</strong></div><span id="clock">' + stopwatch(elapsed(running.started)) + '</span></div>' : '')
+        + '<div class="title"><p>' + (shown.multi ? t('Projects for ','Proiecte pentru ') + esc(report.client) + ' · ' + plural(report.projects.length, t('project','proiect'), t('projects','proiecte'))
+            : t('Project report','Raport de proiect') + (report.client ? t(' for ',' pentru ') + esc(report.client) : '')) + '</p><h1>' + esc(shown.title) + '</h1></div>'
+        + quickActions() + projectSwitch()
+        + (running ? '<div class="now"><i class="dot"></i><div><small>' + t('Working on it right now','Se lucrează chiar acum') + (running.project && shown.multi ? ' · ' + esc(running.project) : '') + '</small><strong>' + (esc(running.title) || t('Work in progress','Lucru în desfășurare')) + '</strong></div><span id="clock">' + stopwatch(elapsed(running.started)) + '</span></div>' : '')
         + hoursSection() + historySection() + requestsSection()
         + '<footer class="foot">' + t('This page updates by itself. Keep the link private: anyone who has it can see this report.','Pagina se actualizează singură. Păstrează linkul privat: oricine îl are poate vedea raportul.') + '</footer>';
     root.removeAttribute('aria-busy');
@@ -304,7 +329,7 @@ function render() {
 
 function tick() {
     if (!report) return;
-    const running = report.entries.find(entry => entry.started);
+    const running = allEntries().find(entry => entry.started);
     if (running) {
         document.getElementById('clock').textContent = stopwatch(elapsed(running.started));
         if (minutesOf(running) !== renderedMinute && document.activeElement?.id !== 'period') return render();
@@ -345,6 +370,8 @@ async function load() {
 root.addEventListener('change', event => { if (event.target.id === 'period') { period = event.target.value; dayLimit = FIRST_DAYS; render(); } });
 root.addEventListener('click', event => {
     if (event.target.id === 'more') { dayLimit += 30; render(); }
+    const chosen = event.target.closest('[data-project]');
+    if (chosen) { selected = chosen.dataset.project; period = 'all'; dayLimit = FIRST_DAYS; render(); }
     if (event.target.id === 'print') window.print();
     const request = event.target.closest('[data-request]');
     if (request) openRequest(request.dataset.request, report.requests?.services?.[Number(request.dataset.service)]);

@@ -135,6 +135,21 @@ $ask(['type' => 'service', 'service' => 'Monthly maintenance'], 120);
 $refused(static fn() => $ask([], 180), 'Limita pe oră.');
 $ask([], 3700);
 if (count(records($db, 'requests')) !== 4) $fail('După o oră se poate din nou.');
+// All of the client's projects in one report: each with its own settings; archived ones only with hours; a request goes to the project looked at.
+$blog = $act('time-project', ['title' => 'Blog cafenea', 'client' => $client['id'], 'currency' => 'EUR', 'rate' => '50', 'budget' => '10', 'show_amounts' => '1', 'show_budget' => '1'])['record'];
+$act('time-save', ['project' => $blog['id'], 'title' => 'Articol', 'date' => '2026-12-14', 'duration' => '2:00', 'billable' => '1']);
+$act('time-project', ['title' => 'Vechi și gol', 'client' => $client['id'], 'currency' => 'RON', 'archived' => '1']);
+$open = ['show_all' => '1'] + record($db, $open['id']);
+$all = timeReport($db, $open, $now)['projects'];
+if (array_column($all, 'title') !== ['Site cafenea', 'Blog cafenea'] || !$all[0]['current'] || $all[1]['rate'] !== '50' || $all[1]['currency'] !== 'EUR' || $all[1]['budget'] !== '10'
+    || $all[0]['rate'] !== '' || $all[1]['entries'][0]['minutes'] !== 120 || !preg_match('/^p[a-f0-9]{10}$/D', $all[1]['key'])) $fail('Proiectele clientului: ' . json_encode($all, JSON_UNESCAPED_UNICODE));
+if (timeReport($db, ['show_all' => '0'] + $open, $now)['projects'] !== []) $fail('Doar proiectul din link.');
+reportRequest($db, $open, ['type' => 'idea', 'message' => 'Idee pentru blog: rețete.', 'email' => 'ana@cafea.ro', 'shown' => 8000, 'project' => $all[1]['key']], $now + 20000, $mailer);
+reportRequest($db, $open, ['type' => 'idea', 'message' => 'Altă idee, cheie străină.', 'email' => 'ana@cafea.ro', 'shown' => 8000, 'project' => 'pdeadbeef00'], $now + 20100, $mailer);
+$ideas = array_values(array_filter(records($db, 'requests'), static fn(array $row): bool => $row['type'] === 'idea' && $row['date'] === date('Y-m-d', $now + 20000)));
+$byMessage = array_column($ideas, 'project', 'message');
+if (($byMessage['Idee pentru blog: rețete.'] ?? '') !== $blog['id'] || ($byMessage['Altă idee, cheie străină.'] ?? '') !== $open['id'] || !str_contains(end($mails)['html'] ?? '', 'Site cafenea')) $fail('Cererea pe proiectul privit: ' . json_encode($byMessage));
+
 // Feedback: a rating from 1 to 5; the comment and the e-mail may be left out.
 $refused(static fn() => $ask(['type' => 'feedback', 'rating' => 6, 'message' => '', 'email' => ''], 7300), 'Notă peste 5.');
 $refused(static fn() => $ask(['type' => 'feedback', 'rating' => 4, 'email' => 'nu-e-mail'], 7300), 'E-mail invalid la feedback.');

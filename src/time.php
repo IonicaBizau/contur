@@ -83,7 +83,7 @@ function saveProject(PDO $db, array $input): array
         throw new DomainException('Alege limba raportului.');
     }
     $values += ['language' => $language, 'language_switch' => empty($input['language_switch']) ? '0' : '1', 'show_amounts' => empty($input['show_amounts']) ? '0' : '1', 'show_budget' => empty($input['show_budget']) ? '0' : '1',
-        'show_invoices' => empty($input['show_invoices']) ? '0' : '1', 'show_requests' => empty($input['show_requests']) ? '0' : '1', 'show_services' => empty($input['show_services']) ? '0' : '1',
+        'show_invoices' => empty($input['show_invoices']) ? '0' : '1', 'show_requests' => empty($input['show_requests']) ? '0' : '1', 'show_services' => empty($input['show_services']) ? '0' : '1', 'show_all' => empty($input['show_all']) ? '0' : '1',
         'archived' => empty($input['archived']) ? '0' : '1', 'share' => $existing['share'] ?? '', 'shared_at' => $existing['shared_at'] ?? ''];
     if ($values['archived'] === '1' && $existing) {
         foreach (records($db, 'time') as $entry) {
@@ -274,8 +274,35 @@ function timeReport(PDO $db, array $project, ?int $now = null, string $language 
         } catch (DomainException) {
         }
     }
-    $entries = array_values(array_filter(records($db, 'time'), static fn(array $entry): bool => $entry['project'] === $project['id']));
-    usort($entries, static fn(array $a, array $b): int => [$b['date'], $b['created']] <=> [$a['date'], $a['created']]);
+    $allEntries = records($db, 'time');
+    $entriesOf = static function (string $id) use ($allEntries): array {
+        $entries = array_values(array_filter($allEntries, static fn(array $entry): bool => $entry['project'] === $id));
+        usort($entries, static fn(array $a, array $b): int => [$b['date'], $b['created']] <=> [$a['date'], $a['created']]);
+        return array_map(static fn(array $entry): array => ['date' => $entry['date'], 'title' => $entry['title'], 'minutes' => (int) $entry['minutes'],
+            'billable' => $entry['billable'] === '1', 'started' => empty($entry['running']) ? 0 : (int) $entry['started']], $entries);
+    };
+    $entries = $entriesOf($project['id']);
+    // All the client's projects, each with its own settings for rate and budget: this one first, then the rest by latest work. Archived ones only if they have hours.
+    $projects = [];
+    if (($project['show_all'] ?? '1') === '1' && $project['client'] !== '') {
+        foreach (records($db, 'projects') as $other) {
+            if ($other['client'] !== $project['client']) {
+                continue;
+            }
+            $list = $other['id'] === $project['id'] ? $entries : $entriesOf($other['id']);
+            if (($other['archived'] ?? '0') === '1' && !$list) {
+                continue;
+            }
+            $shows = ($other['show_amounts'] ?? '0') === '1' && ($other['rate'] ?? '') !== '';
+            $projects[] = ['key' => 'p' . substr(hash('sha256', $other['id'] . $project['share']), 0, 10), 'title' => $other['title'], 'current' => $other['id'] === $project['id'],
+                'archived' => ($other['archived'] ?? '0') === '1', 'rate' => $shows ? $other['rate'] : '', 'currency' => $shows ? $other['currency'] : '',
+                'budget' => ($other['show_budget'] ?? '0') === '1' ? (string) ($other['budget'] ?? '') : '', 'entries' => $list];
+        }
+        usort($projects, static fn(array $a, array $b): int => [$b['current'], $b['entries'][0]['date'] ?? ''] <=> [$a['current'], $a['entries'][0]['date'] ?? '']);
+        if (count($projects) < 2) {
+            $projects = [];
+        }
+    }
     $switch = ($project['language_switch'] ?? '0') === '1';
     $language = $switch && in_array($language, TIME_LANGUAGES, true) ? $language : (TIME_LANGUAGES[$project['language']] ?? 'ro');
     $today = date('Y-m-d', $now);
@@ -286,8 +313,7 @@ function timeReport(PDO $db, array $project, ?int $now = null, string $language 
         'rate' => $amounts ? $project['rate'] : '', 'currency' => $amounts ? $project['currency'] : '',
         'invoices' => $project['show_invoices'] === '1' && $project['client'] !== '' ? clientInvoices($db, $project['client'], $language === 'en', $today) : [],
         'budget' => $project['show_budget'] === '1' ? $project['budget'] : '',
-        'entries' => array_map(static fn(array $entry): array => ['date' => $entry['date'], 'title' => $entry['title'], 'minutes' => (int) $entry['minutes'],
-            'billable' => $entry['billable'] === '1', 'started' => empty($entry['running']) ? 0 : (int) $entry['started']], $entries),
+        'entries' => $entries, 'projects' => $projects,
         // Buttons for asking more (new idea, more hours, a fix, a call), and the catalog's services if the owner chose to show them. On by default.
         'requests' => ($project['show_requests'] ?? '1') === '1' ? ['email' => $clientEmail, 'services' => ($project['show_services'] ?? '0') === '1' ? array_values(array_map(static fn(array $item): array => [
             'title' => $language === 'en' && ($item['title_en'] ?? '') !== '' ? $item['title_en'] : $item['title'], 'unit' => $language === 'en' && ($item['unit_en'] ?? '') !== '' ? $item['unit_en'] : (string) ($item['unit'] ?? ''),
@@ -331,6 +357,16 @@ function reportRequest(PDO $db, array $project, array $input, ?int $now = null, 
     }
     $recent[] = $now;
     $log[$project['id']] = $recent;
+    // Asked while looking at another of the client's projects in the same report: the request goes to that one. Same key as in timeReport().
+    $link = $project;
+    $key = is_string($input['project'] ?? null) ? $input['project'] : '';
+    if ($key !== '' && ($project['show_all'] ?? '1') === '1' && $project['client'] !== '') {
+        foreach (records($db, 'projects') as $other) {
+            if ($other['client'] === $project['client'] && 'p' . substr(hash('sha256', $other['id'] . $link['share']), 0, 10) === $key) {
+                $project = $other;
+            }
+        }
+    }
     query($db, 'DELETE FROM settings WHERE name = ?', ['report_requests']);
     query($db, 'INSERT INTO settings VALUES (?, ?)', ['report_requests', json($log)]);
     $client = '';

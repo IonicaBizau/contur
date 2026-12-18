@@ -73,14 +73,37 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     expect(english, /feedback-email=office@cafea\.ro/, 'feedback e-mail from the client card');
     expect(english, /no-rating=Pick a rating/, 'a rating is needed');
     expect(english, /said=Good/, 'the rating said in words');
-    expect(english, /feedback-sent=\[\{"type":"feedback","rating":4,"message":"","name":"","email":"office@cafea\.ro","website":""\}\]/, 'feedback sent');
+    expect(english, /feedback-sent=\[\{"type":"feedback","rating":4,"project":"","message":"","name":"","email":"office@cafea\.ro","website":""\}\]/, 'feedback sent');
     expect(english, /email=office@cafea\.ro/, 'request e-mail from the client card');
     expect(english, /empty=Please write a short message/, 'an untouched message is not sent');
-    expect(english, /"type":"hours","service":"","message":"Hi! I’d like to add more hours to the project: 10 more hours for the blog","name":"Ana","email":"ana@cafea.ro","website":""/, 'what is sent');
+    expect(english, /"type":"hours","service":"","project":"","message":"Hi! I’d like to add more hours to the project: 10 more hours for the blog","name":"Ana","email":"ana@cafea.ro","website":""/, 'what is sent');
     expect(english, /after=🙌Thank you!Your request is on its way\. Popescu PFA will reply to ana@cafea\.ro/, 'thank you');
     const romanian = await read(page('ro', {...report, language:'ro', requests:{services:[]}}, {error:'limit'}));
     expect(romanian, /cards=Ai o idee nouă\?\|Mai adaugă ore\|Ceva de reparat\?\|Hai să vorbim/, 'Romanian cards');
     expect(romanian, /chip=\n/, 'no services when the owner did not choose them');
     expect(romanian, /after=Mulțumesc! Ai trimis deja câteva cereri/, 'error code said in the report language');
+    // All of the client's projects: a switch, the project's name on each line, the value per currency; a request carries the project looked at.
+    const several = {...report, title:'Site cafenea', rate:'200', currency:'RON', projects:[
+        {key:'pa', title:'Site cafenea', current:true, archived:false, rate:'200', currency:'RON', budget:'', entries:[{date:'2026-12-15', title:'Design', minutes:90, billable:true, started:0}]},
+        {key:'pb', title:'Blog', current:false, archived:true, rate:'50', currency:'EUR', budget:'10', entries:[{date:'2026-12-14', title:'Articol', minutes:120, billable:true, started:0}]}]};
+    const projectsPage = page('en', several, {ok:true}).replace(/const out = \[\];[\s\S]*?document\.getElementById\('out'\)/, `const out = [];
+  try {
+    for (let i = 0; i < 50 && !document.querySelector('.projects'); i++) await wait(20);
+    const read = () => 'h1=' + document.querySelector('h1').textContent + ' chips=' + [...document.querySelectorAll('.project-chip')].map(chip => chip.textContent + (chip.getAttribute('aria-pressed') === 'true' ? '*' : '')).join('|')
+      + ' tags=' + [...document.querySelectorAll('.project-tag')].map(tag => tag.textContent).join(',') + ' value=' + ([...document.querySelectorAll('.tile')].find(tile => /Value/.test(tile.textContent))?.textContent || '');
+    out.push('all ' + read());
+    document.querySelector('[data-project=pb]').click(); await wait(20);
+    out.push('one ' + read());
+    document.querySelector('.quick [data-request=idea]').click(); await wait(20);
+    const dialog = document.querySelector('dialog[open]');
+    dialog.querySelector('textarea').value += 'recipes';
+    dialog.querySelector('button[value=send]').click(); await wait(60);
+    out.push('project=' + (sent[0] && sent[0].project));
+  } catch (error) { out.push('error=' + error.message); }
+  document.getElementById('out')`);
+    const several_ = await read(projectsPage);
+    expect(several_, /all h1=Cafea SRL chips=All projects 3h 30m\*\|Site cafenea 1h 30m\|Blog 2h done tags=Site cafenea,Blog value=Value300\.00 RON \+ 100\.00 EUR/, 'all projects');
+    expect(several_, /one h1=Blog chips=All projects 3h 30m\|Site cafenea 1h 30m\|Blog 2h done\* tags= value=Value100\.00 EUR50\.00 EUR per hour/, 'one project');
+    expect(several_, /project=pb/, 'request about the project looked at');
     console.log('Report request tests passed.');
 })();

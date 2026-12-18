@@ -178,7 +178,7 @@ th:not(:first-child), td:not(:first-child) { text-align: right; padding-right: 0
 .quick-label { font-weight: 650; margin-right: .2rem; }
 .quick-button { display: inline-flex; align-items: center; gap: .35rem; border-radius: 2rem; padding: .5rem .95rem; font-weight: 650; color: var(--green-dark); border-color: #b9cbbb; transition: background .15s, transform .15s; }
 .quick-button:hover { background: var(--soft); transform: translateY(-1px); }
-.quick-button.is-feedback { margin-left: auto; color: var(--muted); border-style: dashed; }
+.quick-button.is-feedback { color: var(--muted); border-style: dashed; }
 .more-feedback { margin: 1.2rem 0 0; color: var(--muted); }
 .more-feedback button { margin-left: .3rem; border-radius: 2rem; }
 /* Feedback stars: large, the chosen one and those before it filled. */
@@ -193,3 +193,13 @@ th:not(:first-child), td:not(:first-child) { text-align: right; padding-right: 0
 .stars-said { min-height: 1.2em; margin: -.3rem 0 0; color: var(--muted); font-size: .92rem; }
 @media print { .quick { display: none; } }
 @media (max-width: 640px) { .quick-label { width: 100%; } .quick-button.is-feedback { margin-left: 0; } }
+
+/* Several projects of the client: a switch under the title, the project's name on each line when all are shown. */
+.projects { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1.6rem; }
+.project-chip { border-radius: 2rem; padding: .4rem .85rem; font-weight: 600; color: var(--ink); }
+.project-chip span { color: var(--muted); font-weight: 500; margin-left: .2rem; font-variant-numeric: tabular-nums; }
+.project-chip em { font-style: normal; font-size: .78rem; color: var(--muted); }
+.project-chip[aria-pressed=true] { background: var(--green); border-color: var(--green); color: #fff; }
+.project-chip[aria-pressed=true] span, .project-chip[aria-pressed=true] em { color: #d6e7da; }
+.project-tag { display: inline-block; margin-right: .45rem; padding: .05rem .5rem; border-radius: 1rem; background: var(--soft); color: var(--green-dark); font-size: .8rem; font-weight: 600; }
+@media print { .projects { display: none; } }

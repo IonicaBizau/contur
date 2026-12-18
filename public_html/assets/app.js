@@ -4472,6 +4472,7 @@ function projectDialog(project = {}) {
         + check('language_switch','Butonul EN / RO, ca să poată schimba limba. Nebifat: raportul este doar în limba aleasă mai sus',project.language_switch === '1')
         + check('show_invoices','Istoricul facturilor: toate facturile emise către acest client, cu pozițiile și starea plății',isNew || project.show_invoices === '1')
         + check('show_amounts','Tariful și valoarea orelor',project.show_amounts === '1') + check('show_budget','Bugetul de ore și cât s-a folosit',isNew || project.show_budget === '1')
+        + check('show_all','Toate proiectele acestui client, nu doar acesta (fiecare cu setările lui pentru tarif și buget)',isNew || project.show_all !== '0')
         + check('show_requests','Butoane prin care clientul îți cere mai mult: o idee nouă, ore în plus, ceva de reparat, o discuție. Primești cererea pe e-mail și în „De făcut”',isNew || project.show_requests !== '0')
         + check('show_services','Și serviciile din catalog (cu preț doar dacă arăți tariful), ca idei de cerut',project.show_services === '1') + '</div>'
         + (isNew ? '' : '<div class="profile-section">' + check('archived','Arhivează proiectul (linkul rămâne activ)',project.archived === '1') + '</div>'),'Salvează',async fields => {
