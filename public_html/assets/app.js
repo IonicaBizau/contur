@@ -3428,12 +3428,20 @@ function adviceSection(s, kind = 'advice') {
         + (handled.length ? '<details class="todo-more"><summary>Parcurse (' + handled.length + ')</summary><ul class="insight-list">' + handled.map(adviceCard).join('') + '</ul></details>' : '') + '</section>';
 }
 
+const newsInline = text => esc(text).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
+
 function newsCard(item) {
     const tone = {mare:'required', medie:'pending'}[item.importance] || '';
     return '<article class="opportunity' + (item.status === 'Nou' ? ' is-new' : '') + '" id="' + esc(item.id) + '"><header><span class="badge ' + tone + '">Importanță ' + esc(item.importance) + '</span><span class="muted small">'
         + esc([item.source, shortDate(item.date), item.deadline ? 'termen ' + shortDate(item.deadline) : ''].filter(Boolean).join(' · ')) + '</span></header>'
-        + '<h3><a href="' + esc(item.url) + '" target="_blank" rel="noopener noreferrer">' + esc(item.title) + ' ↗</a></h3>' + (item.summary ? '<p>' + esc(item.summary) + '</p>' : '')
+        + '<h3>' + (item.update ? 'Update: ' : '') + '<a href="' + esc(item.url) + '" target="_blank" rel="noopener noreferrer">' + esc(item.title) + ' ↗</a> ' + esc(item.emoji || '') + '</h3>'
+        + (item.rule ? '<p><span class="badge rule-' + esc(item.rule.split(',')[0].replace(/\s+/g,'-')) + '">' + esc(item.rule) + '</span></p>' : '')
+        + (item.update ? '<p class="muted small">Continuă „' + esc(item.update.title) + '”, din ' + esc(shortDate(item.update.date)) + '.</p>' : '')
+        + (item.summary ? '<p>' + esc(item.summary) + '</p>' : '')
+        + (item.context || item.facts?.length ? '<details class="news-more"><summary>Citește tot</summary>' + String(item.context || '').split(/\n{2,}/).filter(Boolean).map(text => '<p>' + newsInline(text) + '</p>').join('')
+            + (item.facts?.length ? '<p><strong>Ce trebuie să știi:</strong></p><ul>' + item.facts.map(fact => '<li>' + newsInline(fact) + '</li>').join('') + '</ul>' : '') + '</details>' : '')
         + (item.impact ? '<p class="idea-first"><span>Pentru tine:</span> ' + esc(item.impact) + '</p>' : '')
+        + (item.actions?.length ? '<p><strong>📌 Ce faci acum:</strong></p><ul class="news-actions">' + item.actions.map(action => '<li>' + newsInline(action) + '</li>').join('') + '</ul>' : '')
         + '<div class="opportunity-actions">' + (item.status === 'Nou' ? '<button type="button" data-scout="advice" data-id="' + esc(item.id) + '" data-status="Citit">✓ Am citit</button>' : '') + chatAsk('news',item.id) + '</div></article>';
 }
 
@@ -5708,6 +5716,16 @@ async function load() {
     data = await api('data');
     render();
     chatMount();
+    // A click on "Ți-a fost utilă ediția?" in the assistant's e-mail.
+    const params = new URLSearchParams(location.search), vote = params.get('feedback'), edition = Number(params.get('edition'));
+    if (vote && edition) {
+        history.replaceState(null,'',location.pathname + location.hash);
+        if (vote === 'idea') {
+            chatState.current = chatDraft();
+            chatOpen().then(() => { const input = q('#chat-input'); if (input) { input.value = 'Sugestie pentru e-mailul cu noutăți (ediția ' + edition + '): '; input.focus(); } });
+        }
+        api('scout-feedback',{edition, vote}).then(result => { data.scout = result.scout; if (vote !== 'idea') toast('Mulțumesc! Următoarele ediții țin cont de răspunsul tău.'); }, failure => toast(failure.message,'error'));
+    }
     // The business card, for the page shown without internet (assets/offline.html); deleted when logging out.
     try { localStorage.setItem('contur-card',JSON.stringify({name:data.profile.name, fields:cardFields(), theme:data.theme, saved:data.today})); } catch {}
 }

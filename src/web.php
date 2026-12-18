@@ -379,6 +379,9 @@ try {
     if ($action === 'scout-advice' && $method === 'POST') {
         respond(['scout' => adviceUpdate($db, (string) ($input['id'] ?? ''), (string) ($input['status'] ?? ''))]);
     }
+    if ($action === 'scout-feedback' && $method === 'POST') {
+        respond(['scout' => newsletterFeedback($db, (int) ($input['edition'] ?? 0), (string) ($input['vote'] ?? ''), (string) ($input['note'] ?? ''))]);
+    }
     if ($action === 'scout-contact' && $method === 'POST') {
         scoutSend($db, scoutOpportunity($db, (string) ($input['id'] ?? '')), (string) ($input['subject'] ?? ''), (string) ($input['message'] ?? ''));
         respond(['scout' => scoutPublic($db)]);

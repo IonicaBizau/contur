@@ -19,7 +19,7 @@ const scout = {settings:{provider:'anthropic', model:'', frequency:'daily', hour
   types:['Proiect','Licitație','Job / contract','Grant / finanțare','Client potențial','Eveniment / networking','Altceva'], statuses:['Nou','Interesant','Contactat','Aplicat','Câștigat','Ignorat'],
   lastRun:'2026-12-02T08:00:00+02:00', error:'', summary:'Un proiect bun.', adviceSummary:'Pe scurt.', advice:[{id:'ad1', found:'2026-12-02 08:00', status:'Nou', title:'Crește tariful', text:'Cere 55 EUR.', basis:'50 EUR pe oră', area:'Prețuri', page:'products'},
     {id:'gr1', kind:'growth', found:'2026-12-02 08:00', status:'Nou', title:'Alege o nișă', text:'Prezintă-te ca specialist.', basis:'', step:'Scrie o frază despre cine ești.', effort:'sub o oră', area:'Poziționare', page:''}],
-  news:[{id:'nw1', found:'2026-12-02 08:00', status:'Nou', title:'Prag nou <CASS>', url:'https://anaf.ro/1', source:'ANAF', date:'2026-11-30', summary:'S-a schimbat pragul.', impact:'Plătești mai puțin.', deadline:'', importance:'mare'}], usage:{searches:5, input:12000, output:900, model:'claude-opus-5-5', at:'x'}, contactedToday:0,
+  news:[{id:'nw1', found:'2026-12-02 08:00', status:'Nou', title:'Prag nou <CASS>', url:'https://anaf.ro/1', source:'ANAF', date:'2026-11-30', summary:'S-a schimbat pragul.', impact:'Plătești mai puțin.', deadline:'', importance:'mare', emoji:'💰', rule:'adoptată, nepublicată', context:'Primul **paragraf**.\n\nAl doilea.', facts:['**Când:** din 2027'], actions:['Păstrează <actele>.'], update:{id:'nw0', title:'Propunerea inițială', date:'2026-11-02'}}], usage:{searches:5, input:12000, output:900, model:'claude-opus-5-5', at:'x'}, contactedToday:0,
   opportunities:[{id:'op1', found:'2026-12-02 08:00', status:'Nou', url:'https://anunturi.ro/1', title:'Magazin online', type:'Proiect', organization:'Cafea SRL', source:'anunturi.ro', location:'Cluj', deadline:'2027-01-10',
     value:'5.000 lei', why:'Potrivit', next_step:'Scrie azi', contact_name:'Ana', contact_email:'ana@cafea.ro', score:9, subject:'Magazin online', message:'Bună ziua', contacted:''}]};
 const data = {...catalog, countries, scout, profile:{name:'Test PFA', taxid:'123', address:'Str. A 1', vat:'RO123', registration:'F12/34/2020', city:'Cluj-Napoca', county:'CJ', iban:'RO49AAAA1B31007593840000', phone:'0722 000 000'}, today:'2026-12-02', calendar:[], todoDone:{}, efacturaMessages:[], efactura:{},
@@ -302,6 +302,9 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     if (!document.querySelector('a[href="/scout#nw1"]')) throw new Error('not on the home page');
     history.replaceState(null, '', '/scout'); render(); await wait(30);
     if (!document.querySelector('#nw1 h3').textContent.includes('Prag nou <CASS>') || !document.querySelector('#ad1 a[href="/products"]') || !/Primul pas: Scrie o frază.*Efort: sub o oră/.test(document.querySelector('#growth #gr1').textContent) || document.querySelector('#advice #gr1')) throw new Error('cards');
+    const card = document.getElementById('nw1');
+    if (!/^Update: Prag nou <CASS> ↗ 💰/.test(card.querySelector('h3').textContent) || !card.querySelector('.badge.rule-adoptată') || card.querySelector('.news-more p strong')?.textContent !== 'paragraf'
+      || card.querySelectorAll('.news-more p').length < 3 || !/Păstrează <actele>\./.test(card.querySelector('.news-actions').textContent) || !/Continuă „Propunerea inițială”/.test(card.textContent)) throw new Error('news card ' + card.innerHTML);
     click('#ad1 [data-status="Nu mi se potrivește"]'); await wait(30);
     const sent = calls.filter(call => call.api === 'scout-advice').pop();
     return sent.body.id === 'ad1' && sent.body.status === 'Nu mi se potrivește';

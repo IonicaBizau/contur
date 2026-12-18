@@ -79,7 +79,7 @@ $titles = array_column($state['opportunities'], 'title');
 if ($titles !== ['Magazin online pentru o cafenea', 'Mentenanță pentru un ONG']) $fail('Oportunități păstrate: ' . json_encode($titles, JSON_UNESCAPED_UNICODE));
 if ($state['opportunities'][0]['contact_email'] !== 'office@cafea.ro' || $state['opportunities'][1]['contact_email'] !== '') $fail('E-mailuri de contact.');
 if ($state['usage']['searches'] !== 5 || $state['usage']['input'] !== 1500 || $state['summary'] !== 'Două proiecte bune.') $fail('Stare: ' . json_encode($state['usage']));
-if ($result !== ['ran' => true, 'added' => 2, 'advice' => 0, 'news' => 0, 'contacted' => 0, 'notified' => true]) $fail('Rezultat: ' . json_encode($result));
+if ($result !== ['ran' => true, 'added' => 2, 'advice' => 0, 'news' => 0, 'contacted' => 0, 'notified' => true]) $fail('Rezultat: ' . json_encode($result) . ' · ' . scoutState($db)['last_error']);
 if (count($mails) !== 1 || $mails[0]['to'][0]['email'] !== 'eu@exemplu.ro' || !str_contains($mails[0]['subject'], 'Magazin online pentru o cafenea')
     || str_contains($mails[0]['text'], 'Mentenanță pentru un ONG')) $fail('E-mail către titular: ' . json_encode($mails[0] ?? null, JSON_UNESCAPED_UNICODE));
 if (scoutRun($db, new DateTimeImmutable('2026-12-16 15:00'), false, $claude, $mailer)['ran']) $fail('A doua rulare în aceeași zi.');
@@ -195,6 +195,40 @@ if (count($requests) !== 1) $fail('Sugestiile se cer cel mult o dată pe zi.');
 scoutRun($db, $at->modify('+30 hours'), false, $adviser, $mailer);
 $prompt = $requests[1]['messages'][0]['content'];
 if (!preg_match('/nu i se potrivesc[^\n]*Crește tariful/u', $prompt) || !str_contains($prompt, 'https://www.anaf.ro/a') || count(scoutPublic($db)['news']) !== 2 || count($mails) !== 1) $fail('A doua rulare: ' . $prompt);
+// The newsletter: numbered editions, feedback in the next prompt, a news item that continues an earlier one, sections of the e-mail.
+$edition = scoutState($db)['edition'];
+if (!str_contains($mails[0]['html'], 'Ce contează pentru PFA-ul tău') || !str_contains($mails[0]['html'], 'ediția ' . $edition . ' ·') || !str_contains($mails[0]['html'], '📋 Ce s-a schimbat')
+    || str_contains($mails[0]['html'], 'feedback=')) $fail('Ediția: ' . $mails[0]['html']);
+try { newsletterFeedback($db, $edition, 'excelent'); $fail('Vot necunoscut.'); } catch (DomainException) {}
+newsletterFeedback($db, $edition, 'meh', 'Prea lung');
+query($db, 'INSERT INTO settings VALUES (?, ?)', ['app_url', 'https://pfa.exemplu.ro/']);
+$adviser2 = static function (string $url, array $headers, string $body) use (&$requests): array {
+    $requests[] = json_decode($body, true);
+    $item = ['emoji' => '⏱️', 'title' => 'Legea a fost adoptată', 'brief' => 'Adoptată de deputați', 'url' => 'https://cdep.ro/lege', 'source' => 'Camera Deputaților', 'date' => '2026-12-17',
+        'status' => 'adoptată, nepublicată', 'summary' => 'S', 'context' => "Primul paragraf cu **cifre**.\n\nAl doilea.", 'facts' => ['**Când:** din 2027', 7, ['x']], 'impact' => 'Te privește.',
+        'actions' => ['Păstrează actele.'], 'importance' => 'mare', 'update_of' => 'https://anaf.ro/a'];
+    $bad = ['emoji' => '<b>', 'title' => 'Altă știre', 'url' => 'https://anaf.ro/alta', 'source' => 'ANAF', 'date' => '2026-12-17', 'status' => 'zvon', 'summary' => 'S', 'impact' => '', 'importance' => 'medie', 'update_of' => 'https://inventat.ro/x'];
+    $seen = array_map(static fn(string $u): array => ['type' => 'web_search_result', 'url' => $u], ['https://cdep.ro/lege', 'https://anaf.ro/alta']);
+    return [200, json_encode(['stop_reason' => 'end_turn', 'content' => [['type' => 'web_search_tool_result', 'content' => $seen], ['type' => 'text', 'text' => json_encode(['summary' => 'Pe scurt.', 'news' => [$item, $bad]])]]])];
+};
+scoutRun($db, $at->modify('+60 hours'), false, $adviser2, $mailer);
+$prompt = end($requests)['messages'][0]['content'];
+if (!str_contains($prompt, 'ediția ' . $edition . ': Poate fi mai bună („Prea lung”)') || !str_contains($prompt, '2026-12-01 · Știre https://www.anaf.ro/a ·')) $fail('Prompt cu păreri și noutăți știute: ' . $prompt);
+$stored = scoutPublic($db)['news'];
+$update = $stored[0];
+if ($update['rule'] !== 'adoptată, nepublicată' || $update['emoji'] !== '⏱️' || $update['facts'] !== ['**Când:** din 2027'] || ($update['update']['title'] ?? '') !== 'Știre https://www.anaf.ro/a' || $update['status'] !== 'Nou') $fail('Noutatea nouă: ' . json_encode($update, JSON_UNESCAPED_UNICODE));
+if ($stored[1]['emoji'] !== '' || $stored[1]['rule'] !== '' || $stored[1]['update'] !== null) $fail('Câmpuri invalide: ' . json_encode($stored[1], JSON_UNESCAPED_UNICODE));
+$mail = end($mails);
+if (count($mails) !== 2 || !str_contains($mail['subject'], 'Noutate PFA: ⏱️ Adoptată de deputați și încă 1 noutate') || !str_contains($mail['html'], 'Update: Legea a fost adoptată')
+    || !str_contains($mail['html'], 'ADOPTATĂ, NEPUBLICATĂ') || !str_contains($mail['html'], 'cu <strong>cifre</strong>') || !str_contains($mail['html'], 'ediția ' . ($edition + 1) . ' ·') || str_contains($mail['html'], '<b>') || !str_contains($mail['html'], 'https://pfa.exemplu.ro/scout?feedback=good&amp;edition=' . ($edition + 1))
+    || !str_contains($mail['text'], 'Ce faci acum:') || scoutState($db)['edition'] !== $edition + 1) $fail('Ediția următoare: ' . $mail['subject'] . ' ' . $mail['text']);
+// Room in the database: older news lose their long texts before anything is forgotten.
+$state = adviceState($db);
+$before = count($state['news']);
+$state['news'] = array_merge($state['news'], array_map(static fn(int $i): array => ['id' => 'x' . $i, 'title' => 'T' . $i, 'url' => 'https://x.ro/' . $i, 'date' => '2026-01-01', 'status' => 'Citit', 'summary' => '', 'impact' => '', 'context' => str_repeat('a', 2400), 'facts' => [str_repeat('b', 400)]], range(1, 40)));
+adviceStore($db, $state);
+$kept = adviceState($db)['news'];
+if (count($kept) !== $before + 40 || isset($kept[10]['context']) || ($kept[0]['context'] ?? '') === '') $fail('Spațiul: ' . count($kept));
 // Only suggestions: no search tool. One part failing keeps the other.
 saveScoutSettings($db, ['do_news' => '0', 'do_growth' => '1']);
 $requests = array_slice($requests, 0, 2);

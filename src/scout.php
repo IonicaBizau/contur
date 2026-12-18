@@ -27,6 +27,7 @@ const SCOUT_MAX_SECONDS = AI_TIME_LIMIT + 120;    // a search still marked as ru
 
 require_once __DIR__ . '/advice.php';
 require_once __DIR__ . '/chat.php';
+require_once __DIR__ . '/newsletter.php';
 
 // ---------- Settings ----------
 
@@ -49,7 +50,7 @@ function scoutSettings(PDO $db): array
 function scoutState(PDO $db): array
 {
     return (json_decode(setting($db, 'scout_state') ?: '{}', true) ?: []) + ['last_run' => '', 'last_error' => '', 'summary' => '', 'advice_summary' => '',
-        'opportunities' => [], 'contacted' => [], 'usage' => [], 'running' => '', 'added' => []];
+        'opportunities' => [], 'contacted' => [], 'usage' => [], 'running' => '', 'added' => [], 'edition' => 0];
 }
 
 function scoutStore(PDO $db, string $name, array $value): void
@@ -538,28 +539,17 @@ function scoutNotify(PDO $db, array $settings, array $added, array $contacted, a
         return false;
     }
     $state = scoutState($db);
-    $items = array_map(static fn(array $item): array => ['title' => $item['score'] . '/10 · ' . $item['title'],
-        'detail' => implode(' · ', array_filter([$item['type'], $item['organization'], $item['location'], $item['deadline'] !== '' ? 'termen ' . $item['deadline'] : '', $item['value']]))
-            . ($item['why'] !== '' ? "\n" . $item['why'] : '') . (in_array($item['id'], $contacted, true) ? "\nContactat automat la " . $item['contact_email'] . '.' : ''),
-        'url' => 'scout#' . $item['id'], 'action' => 'Vezi și răspunde'], $worth);
-    $groups = $items ? [['title' => 'Oportunități noi', 'items' => $items]] : [];
-    if ($news) {
-        $groups[] = ['title' => 'Noutăți pentru PFA', 'items' => array_map(static fn(array $item): array => ['title' => $item['title'],
-            'detail' => implode(' · ', array_filter([$item['source'], $item['date'], $item['deadline'] !== '' ? 'termen ' . $item['deadline'] : ''])) . "\n" . $item['summary'] . ($item['impact'] !== '' ? "\nPentru tine: " . $item['impact'] : ''),
-            'url' => 'scout#' . $item['id'], 'action' => 'Citește'], $news)];
-    }
-    if ($advice) {
-        $groups[] = ['title' => 'Sugestii și sfaturi pentru tine', 'items' => array_map(static fn(array $item): array => ['title' => $item['title'], 'detail' => $item['text']
-            . ($item['basis'] !== '' ? "\nPe baza: " . $item['basis'] : '') . ($item['step'] !== '' ? "\nPrimul pas: " . $item['step'] : ''),
-            'url' => 'scout#' . $item['id'], 'action' => 'Vezi sugestia'], $advice)];
-    }
-    $heading = $worth ? (count($worth) === 1 ? 'O oportunitate nouă pentru tine' : count($worth) . ' oportunități noi pentru tine') : ($news ? 'Noutăți pentru PFA-ul tău' : 'Sugestii pentru tine');
-    $summary = $worth ? $state['summary'] : $state['advice_summary'];
-    $mail = emailTemplate($heading, $summary !== '' ? $summary : 'Asistentul AI a pregătit ceva nou pentru activitatea ta.', $groups, (string) setting($db, 'app_url'),
-        'Primești acest e-mail pentru că ai activat asistentul AI în Contur → Asistent AI. Verifică anunțurile și noutățile la sursă, iar regulile fiscale cu contabilul tău.');
-    $subject = $worth ? (count($worth) === 1 ? 'Oportunitate: ' . $worth[0]['title'] : 'Contur: ' . count($worth) . ' oportunități noi (cea mai bună: ' . $worth[0]['score'] . '/10)')
-        : ($news ? 'Noutate PFA: ' . $news[0]['title'] : 'Contur: ' . (count($advice) === 1 ? 'o sugestie nouă' : count($advice) . ' sugestii noi'));
+    $edition = (int) ($state['edition'] ?? 0) + 1;
+    $mail = newsletterEmail(['news' => $news, 'advice' => array_values(array_filter($advice, static fn(array $item): bool => ($item['kind'] ?? 'advice') !== 'growth')),
+        'growth' => array_values(array_filter($advice, static fn(array $item): bool => ($item['kind'] ?? '') === 'growth')), 'opportunities' => $worth, 'contacted' => $contacted,
+        'summary' => $worth && !$news ? $state['summary'] : $state['advice_summary'], 'edition' => $edition, 'date' => date('Y-m-d'), 'name' => (string) ($profile['name'] ?? '')],
+        (string) setting($db, 'app_url'), (string) setting($db, 'theme'));
+    $first = $news[0] ?? null;
+    $subject = $news ? 'Noutate PFA: ' . trim(($first['emoji'] ?? '') . ' ' . ($first['brief'] ?: $first['title'])) . (count($news) > 1 ? ' și încă ' . (count($news) - 1) . (count($news) === 2 ? ' noutate' : ' noutăți') : '')
+        : ($worth ? (count($worth) === 1 ? 'Oportunitate: ' . $worth[0]['title'] : 'Contur: ' . count($worth) . ' oportunități noi (cea mai bună: ' . $worth[0]['score'] . '/10)')
+        : 'Contur: ' . (count($advice) === 1 ? 'o idee nouă pentru tine' : count($advice) . ' idei noi pentru tine'));
     sendOwnerEmail($db, $profile, ['to' => $recipient, 'subject' => mb_substr($subject, 0, 150), 'html' => $mail['html'], 'text' => $mail['text']], $mailHttp);
+    scoutStore($db, 'scout_state', ['edition' => $edition] + scoutState($db));
     return true;
 }
 

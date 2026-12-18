@@ -170,15 +170,20 @@ function advicePrompt(array $settings, string $activity, array $state, DateTimeI
         }
     }
     if ($news) {
-        $known = array_slice(array_map(static fn(array $item): string => $item['url'], $state['news']), 0, 40);
+        $known = array_slice(array_map(static fn(array $item): string => $item['date'] . ' · ' . $item['title'] . ' · ' . ($item['status'] ?? '') . ' · ' . $item['url'], $state['news']), 0, 40);
+        $votes = array_slice($state['feedback'] ?? [], 0, 5);
         $user .= "\nNOUTĂȚI PENTRU PFA DIN ROMÂNIA\n"
             . '- Caută noutăți din ultimele 45 de zile și schimbări care intră în vigoare în următoarele 90 de zile. Subiecte: ' . ($settings['news_topics'] !== '' ? $settings['news_topics'] : NEWS_DEFAULT_TOPICS) . ".\n"
             . "- Preferă sursele oficiale (anaf.ro, mfinante.gov.ro, monitoruloficial.ro, legislatie.just.ro), apoi presa de specialitate. Deschide pagina înainte să rezumi.\n"
             . "- Include doar ce ai văzut în rezultate, cu adresa exactă și data publicării. Spune clar dacă e doar proiect sau e deja în vigoare. Nu completa din memorie praguri, cote sau termene.\n"
             . "- impact spune ce înseamnă pentru el, pornind de la situația de mai sus. Sari peste noutățile care nu îl privesc. importance: mare dacă îi schimbă taxele sau are ceva de făcut, medie dacă e bine să știe, mică în rest.\n"
             . "- Maximum 6 noutăți; niciuna e un răspuns bun dacă nu s-a schimbat nimic.\n"
-            . ($known ? "- Le știe deja, nu le repeta:\n" . implode("\n", $known) . "\n" : '');
-        $shape[] = '"news":[{"title":"","url":"","source":"","date":"YYYY-MM-DD","summary":"1-2 fraze","impact":"ce înseamnă pentru tine","deadline":"YYYY-MM-DD sau gol","importance":"' . implode('|', NEWS_LEVELS) . '"}]';
+            . "- Le scrii ca într-un buletin pentru un antreprenor ocupat: brief e titlul pentru lista „Pe scurt” (cel mult 70 de caractere), emoji unul potrivit subiectului. "
+            . "context are 2-3 paragrafe scurte separate printr-un rând gol: ce s-a întâmplat, cu date și cifre, și de ce contează. facts sunt 2-4 puncte „Ce trebuie să știi”, fiecare începând cu un cuvânt-cheie îngroșat, de exemplu **Din ce dată:** ... "
+            . "actions sunt 1-3 pași pe care îi poate face el acum, potriviți situației lui. status spune unde e regula: " . implode(', ', NEWS_STATUS) . ".\n"
+            . ($known ? "- Le știe deja (dată · titlu · stare · adresă). Nu le repeta; dacă una a avansat (adoptată, publicată, amânată, retrasă), scrie o noutate cu adresa nouă, pune în update_of adresa celei vechi și spune ce s-a schimbat de data trecută:\n" . implode("\n", $known) . "\n" : '')
+            . ($votes ? '- Ce a spus despre edițiile trecute: ' . implode('; ', array_map(static fn(array $vote): string => 'ediția ' . $vote['edition'] . ': ' . NEWSLETTER_FEEDBACK[$vote['vote']] . ($vote['note'] !== '' ? ' („' . $vote['note'] . '”)' : ''), $votes)) . ". Ține cont de asta.\n" : '');
+        $shape[] = '"news":[{"emoji":"","title":"","brief":"","url":"","source":"","date":"YYYY-MM-DD","status":"' . implode('|', NEWS_STATUS) . '","summary":"1-2 fraze","context":"2-3 paragrafe","facts":[""],"impact":"ce înseamnă pentru tine","actions":[""],"deadline":"YYYY-MM-DD sau gol","importance":"' . implode('|', NEWS_LEVELS) . '","update_of":"adresa unei noutăți știute sau gol"}]';
     }
     $user .= "\nLa final, răspunde DOAR cu un obiect JSON valid, fără text în jurul lui, cu forma:\n{" . implode(',', $shape) . '}';
     return [$system, $user];
@@ -210,6 +215,9 @@ function adviceCollect(array $answer, array $state, array $seen, array $settings
     }
     if ($settings['do_news'] === '1') {
         $known = array_flip(array_map(static fn(array $item): string => scoutUrlKey($item['url']), $state['news']));
+        $previous = array_column(array_map(static fn(array $item): array => ['key' => scoutUrlKey($item['url'])] + $item, $state['news']), null, 'key');
+        $lines = static fn(array $item, string $field, int $count): array => array_values(array_filter(array_map(static fn($line): string => is_string($line) ? mb_substr(trim($line), 0, 400) : '',
+            array_slice(is_array($item[$field] ?? null) ? $item[$field] : [], 0, $count))));
         foreach (array_slice($items('news'), 0, 8) as $item) {
             $url = $clean($item, 'url', 1000);
             $urlKey = scoutUrlKey($url);
@@ -221,9 +229,15 @@ function adviceCollect(array $answer, array $state, array $seen, array $settings
             }
             $known[$urlKey] = true;
             $deadline = $clean($item, 'deadline', 10);
+            $emoji = $clean($item, 'emoji', 12);
+            $update = $previous[scoutUrlKey($clean($item, 'update_of', 1000))] ?? null;
             $news[] = ['id' => 'n' . substr(hash('sha256', $urlKey), 0, 12), 'found' => $found, 'status' => 'Nou', 'title' => $title, 'url' => $url, 'source' => $clean($item, 'source', 100), 'date' => $date,
                 'summary' => $clean($item, 'summary', 700), 'impact' => $clean($item, 'impact', 700), 'deadline' => dateValue($deadline) ? $deadline : '',
-                'importance' => in_array($item['importance'] ?? '', NEWS_LEVELS, true) ? $item['importance'] : 'medie'];
+                'importance' => in_array($item['importance'] ?? '', NEWS_LEVELS, true) ? $item['importance'] : 'medie',
+                'emoji' => preg_match('/^[^\p{L}\p{N}\s<>&"\']{1,4}$/u', $emoji) ? $emoji : '', 'brief' => $clean($item, 'brief', 90),
+                'rule' => in_array($item['status'] ?? '', NEWS_STATUS, true) ? $item['status'] : '', 'context' => $clean($item, 'context', 2500),
+                'facts' => $lines($item, 'facts', 5), 'actions' => $lines($item, 'actions', 4),
+                'update' => $update ? ['id' => $update['id'], 'title' => $update['title'], 'date' => $update['date']] : null];
         }
         usort($news, static fn(array $a, array $b): int => array_search($a['importance'], NEWS_LEVELS, true) <=> array_search($b['importance'], NEWS_LEVELS, true) ?: $b['date'] <=> $a['date']);
     }
@@ -251,6 +265,15 @@ function adviceRun(PDO &$db, array $settings, DateTimeImmutable $now, ?callable 
 
 function adviceStore(PDO $db, array $state): void
 {
+    // Make room: first the long texts of news already read or older (kept: title, summary, impact, link), then the oldest items.
+    foreach ($state['news'] as $index => $item) {
+        if (strlen(json($state)) <= SCOUT_STATE_BYTES) {
+            break;
+        }
+        if ($index >= 6 || $item['status'] !== 'Nou') {
+            $state['news'][$index] = array_diff_key($item, ['context' => 1, 'facts' => 1, 'actions' => 1]);
+        }
+    }
     while (strlen(json($state)) > SCOUT_STATE_BYTES && ($state['news'] || $state['advice'])) {
         array_pop($state[count($state['news']) >= count($state['advice']) ? 'news' : 'advice']);
     }

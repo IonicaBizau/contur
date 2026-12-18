@@ -1229,3 +1229,12 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 
 /* Page shown by the service worker without internet. */
 .offline-page { max-width: 34rem; margin: 0 auto; padding: 1.5rem 1rem; }
+
+/* News from the assistant: stage of the rule, the full text on demand. */
+.badge.rule-în-vigoare { background: #e1f2e5; color: #1d5b31; }
+.badge.rule-adoptată { background: #e3edfb; color: #1d4b80; }
+.badge.rule-proiect { background: #fdf0d6; color: #7a4b00; }
+.badge.rule-termen { background: #fbe4df; color: #8a2c1d; }
+.news-more summary { cursor: pointer; color: var(--brand); font-weight: 600; font-size: .93rem; margin-bottom: .4rem; }
+.news-more ul, .news-actions { margin: .2rem 0 .7rem; padding-left: 1.2rem; }
+.news-more li, .news-actions li { margin: .2rem 0; }
