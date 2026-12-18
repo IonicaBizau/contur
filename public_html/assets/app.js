@@ -324,7 +324,7 @@ function auth(state) {
 }
 
 const groups = {
-    'Activitate': [['home','Acasă','◈'], ['invoices','Facturi','▤'], ['reminders','Mementouri','⏰'], ['clients','Clienți','◎'], ['time','Timp lucrat','◷'], ['transactions','Încasări și plăți','⇄'], ['purchases','Achiziții','⊞'], ['growth','Creștere','↗'], ['scout','Asistent AI','✧'], ['reports','Raport anual','▨'], ['yearend','Dosarul anului','▦'], ['tutorials','Tutoriale','✦']],
+    'Activitate': [['home','Acasă','◈'], ['invoices','Facturi','▤'], ['reminders','Mementouri','⏰'], ['partners','Parteneri','⧉'], ['clients','Clienți','◎'], ['time','Timp lucrat','◷'], ['transactions','Încasări și plăți','⇄'], ['purchases','Achiziții','⊞'], ['growth','Creștere','↗'], ['scout','Asistent AI','✧'], ['reports','Raport anual','▨'], ['yearend','Dosarul anului','▦'], ['tutorials','Tutoriale','✦']],
     'Administrare': [['card','Datele firmei','🪪'], ['documents','Documente','▱'], ['employees','Angajați','◉'], ['payroll','Salarizare','▥'], ['guides','Declarații ANAF','◇'], ['vat','TVA UE · D390','€'], ['efactura','e-Factura','⇪'], ['filings','Depuneri și recipise','▢'], ['taxes','Taxe anuale','◐'], ['calendar','Calendar','▦']],
     'Evidență': [['suppliers','Furnizori','◌'], ['products','Catalog','⊡'], ['series','Serii facturi','№'], ['inventory','Stoc și inventar','▧'], ['assets','Mijloace fixe','▣'], ['vehicles','Vehicule','▰'], ['trips','Foaie de parcurs','⇢'], ['settings','Setări','⚙']],
 };
@@ -4945,6 +4945,96 @@ async function bindWorldMap() {
     svg.addEventListener('pointerleave',() => { tip.hidden = true; highlight(''); });
 }
 
+// ---------- Partners: clients and suppliers in one place ----------
+// The same company as client and supplier (same tax ID) is one row. Amounts in lei: invoiced to them, bought from them, still open.
+let partnerFilter = 'all';
+const taxDigits = value => String(value || '').replace(/\D+/g,'');
+
+function partnerRows() {
+    const partners = new Map();
+    const entry = (record, role) => {
+        const key = taxDigits(record.taxid) ? 'tax:' + taxDigits(record.taxid) + ':' + String(record.country || 'RO').toUpperCase() : role + ':' + record.id;
+        const item = partners.get(key) || {key, title:record.title, taxid:record.taxid || '', country:String(record.country || 'RO').toUpperCase(), client:null, supplier:null,
+            invoiced:0, bought:0, receivable:0, payable:0, invoices:0, purchases:0, last:''};
+        item[role] = record;
+        if (role === 'client') item.title = record.title;
+        partners.set(key,item);
+        return item;
+    };
+    const byRecord = new Map();
+    data.rows.filter(row => row.kind === 'clients').forEach(row => byRecord.set(row.id,entry(row,'client')));
+    data.rows.filter(row => row.kind === 'suppliers').forEach(row => byRecord.set(row.id,entry(row,'supplier')));
+    issuedInvoices().forEach(row => {
+        const item = byRecord.get(row.client);
+        if (!item) return;
+        item.invoiced += ronOf(row); item.invoices++;
+        item.receivable += outstandingOf(row) * Number(row.rate || 1);
+        if (row.date > item.last) item.last = row.date;
+    });
+    data.rows.filter(row => row.kind === 'purchases').forEach(row => {
+        const item = byRecord.get(row.supplier);
+        if (!item) return;
+        item.bought += Number(row.ron || 0) || Number(row.amount || 0) * Number(row.rate || 1); item.purchases++;
+        item.payable += purchaseState(row).left * Number(row.rate || 1);
+        if (row.date > item.last) item.last = row.date;
+    });
+    return [...partners.values()].map(item => ({...item, role:item.client && item.supplier ? 'both' : item.client ? 'client' : 'supplier'}))
+        .sort((a,b) => (b.invoiced + b.bought) - (a.invoiced + a.bought) || a.title.localeCompare(b.title,'ro'));
+}
+
+const PARTNER_ROLES = {client:'Client', supplier:'Furnizor', both:'Client și furnizor'};
+
+function partnersTable(rows) {
+    if (!rows.length) return '<p class="muted">Niciun partener pentru acest filtru.</p>';
+    const money = value => value > 0.005 ? format(value) + ' lei' : '—';
+    return '<div class="table-wrap"><table class="records-table partners-table"><thead><tr><th>Partener</th><th>Rol</th><th>CUI / cod TVA</th><th class="num">Facturat</th><th class="num">Cumpărat</th><th class="num">Deschis</th><th>Ultima operațiune</th></tr></thead><tbody>'
+        + rows.map(item => {
+            const link = item.client ? href('clients',item.client.id) : href('suppliers',item.supplier.id);
+            const open = [item.receivable > 0.005 ? '<span class="partner-in">+' + format(item.receivable) + ' de încasat</span>' : '', item.payable > 0.005 ? '<span class="partner-out">−' + format(item.payable) + ' de plătit</span>' : ''].filter(Boolean).join('<br>');
+            return '<tr><td data-label="Partener"><a data-nav href="' + link + '">' + esc(item.title) + '</a>' + (item.country !== 'RO' ? ' <span class="muted small">' + flag(item.country) + ' ' + esc(regionName(item.country)) + '</span>' : '')
+                + (item.role === 'both' ? '<br><span class="muted small">Fișe: <a data-nav href="' + href('clients',item.client.id) + '">client</a> · <a data-nav href="' + href('suppliers',item.supplier.id) + '">furnizor</a></span>' : '') + '</td>'
+                + '<td data-label="Rol"><span class="badge partner-' + item.role + '">' + PARTNER_ROLES[item.role] + '</span></td><td data-label="CUI / cod TVA">' + esc(item.taxid || '—') + '</td>'
+                + '<td data-label="Facturat" class="num">' + money(item.invoiced) + (item.invoices ? '<small class="muted"> · ' + item.invoices + (item.invoices === 1 ? ' factură' : ' facturi') + '</small>' : '') + '</td>'
+                + '<td data-label="Cumpărat" class="num">' + money(item.bought) + (item.purchases ? '<small class="muted"> · ' + item.purchases + (item.purchases === 1 ? ' achiziție' : ' achiziții') + '</small>' : '') + '</td>'
+                + '<td data-label="Deschis" class="num">' + (open || '—') + '</td><td data-label="Ultima operațiune">' + (item.last ? esc(shortDate(item.last) + ' ' + item.last.slice(0,4)) : '—') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+}
+
+function partnersShown(all) {
+    const needle = lookupNormalize(q('#partner-filter')?.value || '');
+    return all.filter(item => (partnerFilter === 'all' || item.role === partnerFilter || (partnerFilter !== 'both' && item.role === 'both'))
+        && (!needle || lookupNormalize([item.title, item.taxid, regionName(item.country), PARTNER_ROLES[item.role]].join(' ')).includes(needle)));
+}
+
+function partnersPage() {
+    const all = partnerRows();
+    const count = role => all.filter(item => role === 'all' || item.role === role || (role !== 'both' && item.role === 'both')).length;
+    const sum = key => all.reduce((total,item) => total + item[key],0);
+    return '<header class="page-head"><div><p class="eyebrow">Activitate</p><h1>Parteneri</h1><p class="muted">Clienții și furnizorii tăi, la un loc. O firmă care îți e și client, și furnizor (același CUI) apare o singură dată.</p></div>'
+        + '<div class="actions"><a class="secondary" data-nav href="' + href('suppliers','new') + '">＋ Furnizor</a><a class="primary" data-nav href="' + href('clients','new') + '">＋ Client</a></div></header>'
+        + '<div class="metrics"><article class="card metric"><p>Parteneri</p><strong>' + all.length + '</strong><span class="muted small">' + count('client') + ' clienți · ' + count('supplier') + ' furnizori</span></article>'
+        + '<article class="card metric"><p>Facturat</p><strong>' + format(sum('invoiced')) + ' <small>lei</small></strong><span class="muted small">de la început</span></article>'
+        + '<article class="card metric"><p>De încasat</p><strong>' + format(sum('receivable')) + ' <small>lei</small></strong></article>'
+        + '<article class="card metric"><p>De plătit</p><strong>' + format(sum('payable')) + ' <small>lei</small></strong></article></div>'
+        + '<section class="card">' + (all.length ? '<div class="list-tools"><input class="search" id="partner-filter" type="search" placeholder="Caută după nume, CUI sau țară" aria-label="Caută parteneri">'
+            + '<div class="chips" role="group" aria-label="Filtrează partenerii">' + [['all','Toți'],['client','Clienți'],['supplier','Furnizori'],['both','Ambele']].map(([value,label]) =>
+                '<button type="button" class="chip" data-partner-filter="' + value + '" aria-pressed="' + (partnerFilter === value) + '">' + label + ' <span>' + count(value) + '</span></button>').join('') + '</div></div>'
+            + '<div id="partner-list">' + partnersTable(partnersShown(all)) + '</div>'
+            : '<div class="empty"><h2>Niciun partener</h2><p class="muted">Adaugă primul client sau furnizor.</p></div>') + '</section>';
+}
+
+function bindPartnersPage() {
+    const all = partnerRows(), list = q('#partner-list');
+    if (!list) return;
+    const draw = () => { list.innerHTML = partnersTable(partnersShown(all)); };
+    q('#partner-filter').oninput = draw;
+    document.querySelectorAll('[data-partner-filter]').forEach(chip => chip.onclick = () => {
+        partnerFilter = chip.dataset.partnerFilter;
+        document.querySelectorAll('[data-partner-filter]').forEach(other => other.setAttribute('aria-pressed',String(other === chip)));
+        draw();
+    });
+}
+
 // ---------- Toasts ----------
 function toast(message, tone = 'success') {
     let host = document.querySelector('.toasts');
@@ -5189,6 +5279,7 @@ const stripTags = value => String(value ?? '').replace(/<[^>]*>/g,' ').replace(/
 
 // Extra words people may type for a page, besides its name.
 const pageKeywords = {
+    partners:'parteneri clienti furnizori vanzatori firme cui sold de incasat de platit agenda contacte',
     reminders:'memento amintire reminder reinnoire domeniu gazduire hosting abonament anual lunar factura de emis termen client',
     card:'cui cif cod fiscal cod tva iban cont bancar date firma carte de vizita registrul comertului sediu adresa telefon copiaza',
     home:'acasa dashboard rezumat sarcini', invoices:'factura facturi emise ciorne storno incasari restante', clients:'client clienti cumparator beneficiar',
@@ -5399,7 +5490,7 @@ function render() {
     const nav = Object.entries(groups).map(([group,links]) => [group,links.filter(([key]) => !pageOff(key))]).filter(([,links]) => links.length).map(([group,links]) => '<section><p>' + group + '</p>' + links.map(([key,label,icon]) =>
         '<a data-nav href="' + href(key) + '"' + (page === key ? ' aria-current="page"' : '') + '><span>' + icon + '</span>' + label
         + (counts[key] ? '<em class="nav-count ' + counts[key][1] + '">' + counts[key][0] + '</em>' : '') + '</a>').join('') + '</section>').join('');
-    const content = pageOff(page) ? featureOffPage(page) : page === 'home' ? dashboard() : page === 'card' ? businessCard() : page === 'trips' && !id ? tripsPage() : page === 'growth' ? growthPage() : page === 'scout' ? scoutPage() : page === 'time' ? timePage(id) : page === 'documents' ? (id ? documentForm(row) : documentsPage()) : page === 'guides' ? guides(id) : page === 'tutorials' ? tutorialsPage(id) : page === 'vat' ? vatPage(id) : page === 'reports' ? reportsPage(id) : page === 'yearend' ? yearEndPage(id) : page === 'search' ? searchPage(params.get('q') || '') : page === 'taxes' ? taxScreen() : page === 'settings' ? settings() : page === 'efactura' ? efacturaPage()
+    const content = pageOff(page) ? featureOffPage(page) : page === 'home' ? dashboard() : page === 'card' ? businessCard() : page === 'partners' ? partnersPage() : page === 'trips' && !id ? tripsPage() : page === 'growth' ? growthPage() : page === 'scout' ? scoutPage() : page === 'time' ? timePage(id) : page === 'documents' ? (id ? documentForm(row) : documentsPage()) : page === 'guides' ? guides(id) : page === 'tutorials' ? tutorialsPage(id) : page === 'vat' ? vatPage(id) : page === 'reports' ? reportsPage(id) : page === 'yearend' ? yearEndPage(id) : page === 'search' ? searchPage(params.get('q') || '') : page === 'taxes' ? taxScreen() : page === 'settings' ? settings() : page === 'efactura' ? efacturaPage()
         : data.modules[page] ? (id === 'import' && page === 'transactions' ? importForm() : id === 'estimate' && page === 'payroll' ? payrollEstimate() : id ? (page === 'invoices' ? invoiceForm(row) : standardForm(page,row)) : list(page))
         : '<h1>Pagina nu există</h1>';
     app.innerHTML = '<div class="layout"><aside id="main-navigation"><button type="button" data-action="menu" class="menu-close" aria-label="Închide meniul" aria-controls="main-navigation" aria-expanded="false">✕</button><a class="brand" data-nav href="' + href('home') + '"><span class="logo">C</span> Contur</a><nav>' + nav
@@ -5413,6 +5504,7 @@ function render() {
     if (pageOff(page)) return;
     if (page === 'scout') bindScoutPage();
     if (page === 'growth') bindWorldMap();
+    if (page === 'partners') bindPartnersPage();
     if (page === 'trips' && !id) bindTripsPage();
     if (page === 'time') bindTimePage();
     if (page === 'documents') bindDocuments(row);

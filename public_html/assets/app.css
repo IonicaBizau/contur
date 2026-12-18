@@ -1310,3 +1310,13 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .world-tip { position: absolute; z-index: 5; pointer-events: none; max-width: 15rem; padding: .5rem .7rem; border-radius: .5rem; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 8px 24px #14251c26; font-size: .88rem; line-height: 1.4; }
 .world-table tr.is-hover td { background: var(--tint-3); }
 .world-table tfoot th, .world-table tfoot td { font-weight: 700; border-top: 2px solid var(--line); }
+
+/* Partners: clients and suppliers together. */
+.partners-table td.num { white-space: nowrap; }
+.badge.partner-client { background: var(--tint-4); color: var(--brand-dark); }
+.badge.partner-supplier { background: #eceff1; color: #46525e; }
+.badge.partner-both { background: #e3edfb; color: #1d4b80; }
+.partner-in { color: var(--brand-dark); font-weight: 600; }
+.partner-out { color: #8a3b2b; font-weight: 600; }
+.partners-table td:first-child { min-width: 13rem; }
+.partners-table td[data-label="Ultima operațiune"] { white-space: nowrap; }

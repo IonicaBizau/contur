@@ -288,6 +288,10 @@ Contur se poate instala pe ecranul principal (Chrome: „Instalează aplicația�
 
 În **Setări → Funcții** debifezi ce nu-ți trebuie: timp lucrat, creștere, asistent AI, e-Factura, TVA UE, angajați și salarizare, vehicule și foaie de parcurs, stoc, mijloace fixe, documente, dosarul anului, calendar, tutoriale. O funcție oprită dispare din meniu, din căutare, de pe prima pagină și din „De făcut”; pentru e-Factura și asistentul AI se opresc și rulările din sarcina programată. Datele rămân și reapar când o activezi din nou. Facturile, clienții, încasările și plățile, achizițiile și setările rămân mereu.
 
+### Parteneri
+
+Pagina **Parteneri** (meniul Activitate) adună clienții și furnizorii într-un singur tabel: rolul, CUI-ul, țara, cât le-ai facturat, cât ai cumpărat de la ei, ce e de încasat sau de plătit și ultima operațiune, plus totalurile sus. O firmă care îți e și client, și furnizor (același CUI) apare o singură dată, cu link la ambele fișe. Filtrezi după Toți / Clienți / Furnizori / Ambele sau cauți după nume, CUI ori țară.
+
 ### Clienți în lume
 
 Pe pagina **Creștere**, la „Analiza clienților”, harta **Clienți în lume** colorează fiecare țară după ponderea ei în venitul pe ultimele 12 luni (în culoarea temei, de la deschis la închis); țările mici apar ca puncte. Treci cu mouse-ul peste o țară ca să vezi clienții și suma; „Europa” și „Lume” schimbă zona. Sub hartă, tabelul are pe fiecare țară clienții, facturile, venitul pe 12 luni, ponderea, venitul de la început și ultima factură. Contururile vin din Natural Earth (domeniu public), convertite cu `tools/world_svg.py`.

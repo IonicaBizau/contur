@@ -38,7 +38,7 @@ const data = {...catalog, countries, scout, profile:{name:'Test PFA', taxid:'123
         {id:'p1', kind:'purchases', title:'Workspace', supplier:'s1', date:'2026-11-01', amount:'12', currency:'EUR', rate:'5', ron:'60'},
         {id:'p2', kind:'purchases', title:'Revizie', date:'2026-11-20', amount:'300.00', currency:'RON', rate:'1', ron:'300.00', category:'Întreținere auto', deductible:'50.00'},
     ]};
-const pages = ['home','card','reminders','reminders&id=new','products&id=pr1','products&id=new','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
+const pages = ['home','card','partners','reminders','reminders&id=new','products&id=pr1','products&id=new','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
     'tutorials','tutorials&id=km','documents','documents&id=new','documents&id=new&free=1','documents&id=new&type=Comodat auto','documents&id=new&type=Ofertă&client=c1','clients&id=c1','employees','payroll','guides','guides&id=f150','vat','vat&id=2026-11','efactura','filings','taxes','calendar','suppliers','products',
     'series','inventory','assets','assets&id=a1','assets&id=new','vehicles','trips','settings','search&q=kunde','purchases&id=new&bon=1','purchases&id=p2','transactions&id=new'];
 
@@ -598,6 +598,24 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     germany.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, clientX:100, clientY:100}));
     const tip = card.querySelector('.world-tip');
     return !tip.hidden && /Germania/.test(tip.textContent) && card.querySelector('tr[data-country=DE]').classList.contains('is-hover');
+  });
+  await step('partners: clients and suppliers together, the same company once', async () => {
+    const both = {id:'s-both', kind:'suppliers', title:'Kunde GmbH (furnizor)', taxid:'DE 123', country:'DE'};
+    const bought = {id:'p-both', kind:'purchases', title:'Licență', supplier:'s-both', date:'2026-11-25', amount:'100', currency:'EUR', rate:'5', ron:'500'};
+    data.rows.push(both, bought);
+    try {
+      partnerFilter = 'all'; history.replaceState(null, '', '/partners'); render(); await wait(20);
+      const rows = () => [...document.querySelectorAll('#partner-list tbody tr')].map(row => row.querySelector('[data-label=Partener] a').textContent + '|' + row.querySelector('[data-label=Rol]').textContent);
+      const all = rows();
+      const kunde = [...document.querySelectorAll('#partner-list tbody tr')].find(row => row.textContent.includes('Kunde GmbH'));
+      if (all.length !== 2 || all[0] !== 'Kunde GmbH|Client și furnizor' || all[1] !== 'Google Ireland|Furnizor' || !/5\.000,00 lei/.test(kunde.querySelector('[data-label=Facturat]').textContent)
+        || !/500,00 lei/.test(kunde.querySelector('[data-label=Cumpărat]').textContent) || !/−500,00 de plătit/.test(kunde.querySelector('[data-label=Deschis]').textContent)) throw new Error('rows ' + all.join(' / ') + ' ' + kunde?.textContent);
+      document.querySelector('[data-partner-filter=client]').click();
+      if (rows().join() !== 'Kunde GmbH|Client și furnizor') throw new Error('clients filter ' + rows());
+      document.querySelector('[data-partner-filter=all]').click();
+      const search = document.getElementById('partner-filter'); search.value = 'irlanda'; search.dispatchEvent(new Event('input'));
+      return rows().join() === 'Google Ireland|Furnizor' && document.querySelector('nav a[href="/partners"]');
+    } finally { data.rows = data.rows.filter(row => row !== both && row !== bought); partnerFilter = 'all'; }
   });
   await step('catalog list shows the price and unit', async () => {
     history.replaceState(null, '', '/products'); render(); await wait(20);
