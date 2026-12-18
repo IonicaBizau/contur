@@ -379,6 +379,11 @@ try {
     if ($action === 'scout-advice' && $method === 'POST') {
         respond(['scout' => adviceUpdate($db, (string) ($input['id'] ?? ''), (string) ($input['status'] ?? ''))]);
     }
+    if ($action === 'receipt-read' && $method === 'POST') {
+        set_time_limit(AI_TIME_LIMIT);
+        session_write_close();
+        respond(['receipt' => receiptRead($db, (string) ($input['image'] ?? ''), (array) ($input['categories'] ?? []))]);
+    }
     if ($action === 'scout-feedback' && $method === 'POST') {
         respond(['scout' => newsletterFeedback($db, (int) ($input['edition'] ?? 0), (string) ($input['vote'] ?? ''), (string) ($input['note'] ?? ''))]);
     }
@@ -712,7 +717,7 @@ try {
         $db->commit();
         respond(['featuresOff' => $off]);
     }
-    if ((str_starts_with((string) $action, 'scout-') || str_starts_with((string) $action, 'chat-')) && $method === 'POST' && !featureOn($db, 'scout')) {
+    if ((str_starts_with((string) $action, 'scout-') || str_starts_with((string) $action, 'chat-') || $action === 'receipt-read') && $method === 'POST' && !featureOn($db, 'scout')) {
         throw new DomainException('Asistentul AI este dezactivat. Îl poți porni din Setări → Funcții.');
     }
     if ($action === 'theme' && $method === 'POST') {

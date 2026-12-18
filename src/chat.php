@@ -225,7 +225,8 @@ function chatAnswer(PDO $db, string $id, ?callable $http = null): array
         $messages[count($messages) - 1]['content'] .= "\n\n" . chatData($db, $chat['access']);
     }
     try {
-        [$text] = scoutAsk(['searches' => CHAT_SEARCHES] + $settings, $chat['system'], $messages, $http, ['cache' => true]);
+        [$text, , $usage] = scoutAsk(['searches' => CHAT_SEARCHES] + $settings, $chat['system'], $messages, $http, ['cache' => true]);
+        usageRecord(dbAlive($db), 'Conversații', $usage);
         $text = trim($text);
         if ($text === '') {
             throw new DomainException('Asistentul nu a răspuns nimic. Încearcă din nou.');

@@ -350,6 +350,10 @@ Cum funcționează:
 
 **E-mailul cu noutăți** e un buletin numerotat, „Ce contează pentru PFA-ul tău”, în culorile temei alese: „Pe scurt” sus, apoi la fiecare noutate stadiul ei (în vigoare, adoptată și nepublicată, proiect, anunț oficial, termen), contextul, „Ce trebuie să știi”, ce înseamnă pentru tine și „Ce faci acum”. Când un subiect avansează, noutatea apare ca „Update”, legată de cea de data trecută. Urmează sugestiile din cifrele tale, ideea săptămânii și oportunitățile. La final, „Ți-a fost utilă ediția?” cu un clic (foarte utilă, poate fi mai bună, am o sugestie): răspunsul ajunge la asistent, care ține cont de el în edițiile următoare.
 
+**Bon din poză.** La „＋ Bon fiscal” (și la o achiziție nouă), „📷 Fotografiază bonul” trimite poza, micșorată în browser, la asistent. El citește furnizorul și CUI-ul lui, data, suma, moneda, numărul bonului, categoria și litrii de carburant, completează formularul și atașează poza. Furnizorul se potrivește după CUI sau îl adaugi dintr-o atingere. Te avertizează dacă pe bon nu apare CUI-ul PFA-ului (fără el, cheltuiala de obicei nu e deductibilă). Tu verifici și salvezi.
+
+**Cât costă.** Pagina Asistent AI arată costul estimat al lunii (rulări, conversații, bonuri), unde ajunge până la final de lună și cât a fost luna trecută. Estimarea folosește prețurile publice Claude, inclusiv căutările web; pentru OpenAI se numără doar cererile și tokenii.
+
 **Conversații.** Butonul „✧ Întreabă asistentul” din colțul paginii deschide un panou care rămâne deschis cât timp navighezi. Poți pune întrebări generale (prețuri, taxe, clienți, organizare) sau poți porni de la o sugestie, o noutate ori o oportunitate cu „💬 Întreabă”: asistentul primește textul ei și aceleași totaluri ca la rulări, fixate la începutul conversației. Pentru reguli fiscale poate face până la 3 căutări web pe răspuns. Răspunsul se scrie pe server, deci poți închide panoul între timp. Se păstrează ultimele 40 de conversații; dintr-o conversație foarte lungă se uită primele mesaje.
 
 **Modificări în date, cu aprobarea ta.** În panou, la „Date din aplicație”, bifezi ce poate citi asistentul în acea conversație: catalogul, clienții, furnizorii, achizițiile, încasările și plățile, mijloacele fixe, vehiculele sau foaia de parcurs. Abia atunci se trimit înregistrările complete ale secțiunii (cu nume și CUI-uri), la fiecare mesaj, citite din nou de fiecare dată. Îi poți cere o schimbare anume („pune mentenanța la 350 EUR”) sau să curețe datele (diacritice, denumiri unitare, traduceri în engleză, categorii). Asistentul nu scrie nimic singur: fiecare propunere apare ca „înainte → după” și se aplică doar când apeși „Aplică”, prin aceleași verificări ca formularele și cu înregistrare în jurnal. Limite:
@@ -416,7 +420,9 @@ Testele nu au dependențe externe și nu folosesc baza ta din `var/`: lucrează 
 | `php tests/logo.php` |
 | `node tests/offline-browser.cjs` |
 | `node tests/pages-browser.cjs` |
+| `php tests/receipt.php` |
 | `php tests/recurring.php` |
+| `php tests/scout.php` |
 | `node tests/search.cjs` |
 | `node tests/select-browser.cjs` |
 | `php tests/time.php` |

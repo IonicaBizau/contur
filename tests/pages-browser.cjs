@@ -15,7 +15,7 @@ const catalog = JSON.parse(execFileSync('php', ['-r', 'require "' + path.join(ro
 const countries = JSON.parse(fs.readFileSync(path.join(root, 'src/countries.json'), 'utf8'));
 const scout = {settings:{provider:'anthropic', model:'', frequency:'daily', hour:'8', weekday:'1', interval:'6', activity:'Web', keywords:'', city:'Cluj-Napoca', country:'RO', remote:'1',
     markets:'România', sources:'malt.com', exclude:'', types:['Proiect','Licitație'], min_score:'7', max_results:'8', searches:'8', language:'ro', pitch:'', signature:'Ion', auto_contact:'0', contact_score:'8', daily_limit:'3', do_opportunities:'1', do_advice:'1', do_growth:'1', do_news:'1', news_topics:'TVA', news_searches:'6'},
-  hasKey:true, providers:{anthropic:{label:'Claude (Anthropic)', model:'claude-opus-5-5'}, openai:{label:'OpenAI (Codex / GPT)', model:'gpt-6.3-astra'}},
+  hasKey:true, costs:{month:'2026-12', current:{requests:5, input:9000, output:800, searches:3, cost:1.234, unknown:0, by:{'Conversații':4, 'Bon citit din poză':1}}, previous:{cost:3.5}, projected:2.5}, providers:{anthropic:{label:'Claude (Anthropic)', model:'claude-opus-5-5'}, openai:{label:'OpenAI (Codex / GPT)', model:'gpt-6.3-astra'}},
   types:['Proiect','Licitație','Job / contract','Grant / finanțare','Client potențial','Eveniment / networking','Altceva'], statuses:['Nou','Interesant','Contactat','Aplicat','Câștigat','Ignorat'],
   lastRun:'2026-12-02T08:00:00+02:00', error:'', summary:'Un proiect bun.', adviceSummary:'Pe scurt.', advice:[{id:'ad1', found:'2026-12-02 08:00', status:'Nou', title:'Crește tariful', text:'Cere 55 EUR.', basis:'50 EUR pe oră', area:'Prețuri', page:'products'},
     {id:'gr1', kind:'growth', found:'2026-12-02 08:00', status:'Nou', title:'Alege o nișă', text:'Prezintă-te ca specialist.', basis:'', step:'Scrie o frază despre cine ești.', effort:'sub o oră', area:'Poziționare', page:''}],
@@ -66,6 +66,8 @@ window.fetch = async (url, options = {}) => {
         changes:[{n:0, action:'update', kind:'products', id:'pr1', title:'Mentenanță site', fields:{price:'350'}, before:{price:'300'}, reason:'Inflație', status:'proposed', error:''}]}]}, {chat:CHAT})
     : api === 'chat-apply' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'applied'}]}]}), records:[{...DATA.rows.find(row => row.id === 'pr1'), price:'350', revision:2}]}
     : api === 'features' ? {featuresOff:sent.off}
+    : api === 'receipt-read' ? (sent.image.startsWith('data:image/jpeg;base64,') && sent.categories.includes('Combustibil') ? {receipt:{supplier:'Benzinăria Nouă SRL', supplier_taxid:'RO123456', date:'2026-11-30', amount:'250.40', currency:'RON',
+        reference:'BF 42', title:'Carburant', category:'Combustibil', liters:'33.5', readable:'da', note:'', supplier_id:'', warnings:['Pe bon nu se vede CUI-ul PFA-ului tău.']}} : {error:'bad image'})
     : api === 'theme' ? (sent.theme === 'roz' ? {theme:'roz'} : {error:'Nu s-a salvat'})
     : api === 'save' ? {record:{...sent, id:'new1', revision:1}}
     : api && api.startsWith('time-') ? {record:{}, ok:true}
@@ -435,6 +437,28 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     for (const key of ['vehicles','scout']) document.querySelector('#features-card [value=' + key + ']').click();
     await wait(80);
     return data.featuresOff.length === 0 && Boolean(document.querySelector('nav a[href="/trips"]')) && !document.querySelector('.chat-launcher').hidden;
+  });
+  await step('receipt photo: the assistant fills in the purchase, the owner saves', async () => {
+    DATA.scout.costs.current.by = {'Conversații':{requests:4, cost:1}, 'Bon citit din poză':{requests:1, cost:0.234}}; data.scout = DATA.scout;
+    history.replaceState(null, '', '/scout'); render(); await wait(20);
+    const cost = document.querySelector('.ai-cost')?.textContent || '';
+    if (!/Cost estimat în decembrie: ~1,23 USD, spre ~2,50 USD până la final de lună · 5 cereri \\(Conversații 4, Bon citit din poză 1\\) · luna trecută ~3,50 USD/.test(cost)) throw new Error('cost ' + cost);
+    history.replaceState(null, '', '/purchases/new?bon=1'); render(); await wait(30);
+    const form = document.getElementById('record-form'), input = form.querySelector('[data-receipt-photo]');
+    const canvas = document.createElement('canvas'); canvas.width = 600; canvas.height = 400;
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    const files = new DataTransfer(); files.items.add(new File([blob], 'bon.png', {type:'image/png'})); input.files = files.files;
+    // Decoding the photo runs outside the test's virtual time (it works in a normal browser), so the shrinking is replaced here.
+    const shrink = shrinkPhoto;
+    shrinkPhoto = async () => 'data:image/jpeg;base64,AAAA';
+    try { input.dispatchEvent(new Event('change', {bubbles:true})); await wait(80); } finally { shrinkPhoto = shrink; }
+    const status = form.querySelector('[data-receipt-status]').textContent;
+    if (form.elements.amount.value !== '250.40' || form.elements.date.value !== '2026-11-30' || form.elements.category.value !== 'Combustibil' || form.elements.title.value !== 'Carburant · 33,5 l'
+      || form.elements.reference.value !== 'BF 42' || form.elements.document.files[0]?.name !== 'bon.png' || !/Furnizor nou: Benzinăria Nouă SRL \\(RO123456\\)/.test(status) || !/CUI-ul PFA-ului/.test(status)) throw new Error('form ' + status + ' ' + form.elements.amount.value + ' ' + form.elements.title.value);
+    form.querySelector('[data-receipt-supplier]').click(); await wait(60);
+    const supplier = calls.filter(call => call.api === 'save').pop().body;
+    data.rows = data.rows.filter(row => row.id !== 'new1');
+    return supplier.kind === 'suppliers' && supplier.title === 'Benzinăria Nouă SRL' && supplier.taxid === 'RO123456' && form.elements.supplier.value === 'new1';
   });
   await step('payments without a category are marked', async () => {
     const payment = (id, more) => ({id, kind:'transactions', type:'Plată', title:'Plata ' + id, date:'2026-11-21', amount:'10', currency:'RON', rate:'1', ron:'10', deductible:'100', method:'Bancă', ...more});

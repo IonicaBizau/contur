@@ -25,9 +25,11 @@ const AI_TIME_LIMIT = 1800;
 const AI_REQUEST_TIMEOUT = 900;
 const SCOUT_MAX_SECONDS = AI_TIME_LIMIT + 120;    // a search still marked as running after this long was stopped by the server
 
+require_once __DIR__ . '/usage.php';
 require_once __DIR__ . '/advice.php';
 require_once __DIR__ . '/chat.php';
 require_once __DIR__ . '/newsletter.php';
+require_once __DIR__ . '/receipt.php';
 
 // ---------- Settings ----------
 
@@ -82,7 +84,7 @@ function scoutPublic(PDO $db): array
         'types' => SCOUT_TYPES, 'statuses' => SCOUT_STATUSES, 'lastRun' => $state['last_run'], 'running' => scoutRunning($state), 'added' => $state['added'],
         'error' => $state['running'] !== '' && !scoutRunning($state) ? 'Căutarea a fost întreruptă de server înainte să se termine. Încearcă din nou, cu mai puține căutări web.' : $state['last_error'], 'summary' => $state['summary'],
         'adviceSummary' => $state['advice_summary'], 'advice' => $advice['advice'], 'news' => $advice['news'], 'opportunities' => $state['opportunities'], 'usage' => $state['usage'],
-        'contactedToday' => count(array_filter($state['contacted'], static fn(array $item): bool => str_starts_with((string) ($item['at'] ?? ''), date('Y-m-d'))))];
+        'costs' => usageSummary($db), 'contactedToday' => count(array_filter($state['contacted'], static fn(array $item): bool => str_starts_with((string) ($item['at'] ?? ''), date('Y-m-d'))))];
 }
 
 function saveScoutSettings(PDO $db, array $input): array
@@ -353,6 +355,8 @@ function scoutAsk(array $settings, string $system, string|array $user, ?callable
         }
         $response = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
         $usage['input'] += (int) ($response['usage']['input_tokens'] ?? 0);
+        $usage['cache_read'] = ($usage['cache_read'] ?? 0) + (int) ($response['usage']['cache_read_input_tokens'] ?? 0);
+        $usage['cache_write'] = ($usage['cache_write'] ?? 0) + (int) ($response['usage']['cache_creation_input_tokens'] ?? 0);
         $usage['output'] += (int) ($response['usage']['output_tokens'] ?? 0);
         $usage['searches'] += (int) ($response['usage']['server_tool_use']['web_search_requests'] ?? 0);
         $usage['model'] = (string) ($response['model'] ?? $model);
@@ -419,7 +423,9 @@ function scoutRun(PDO $db, DateTimeImmutable $now, bool $force = false, ?callabl
     $failures = [];
     $added = $advice = $news = $contacted = [];
     $usage = ['input' => 0, 'output' => 0, 'searches' => 0, 'model' => ''];
-    $count = static function (array $part) use (&$usage): void {
+    $parts = [];
+    $count = static function (array $part, string $label = 'Rulare asistent') use (&$usage, &$parts): void {
+        $parts[$label] = $part;
         foreach (['input', 'output', 'searches'] as $key) {
             $usage[$key] += $part[$key];
         }
@@ -443,7 +449,7 @@ function scoutRun(PDO $db, DateTimeImmutable $now, bool $force = false, ?callabl
             $known = array_map(static fn(array $item): string => (string) $item['url'], $state['opportunities']);
             [$system, $user] = scoutPrompt($settings, scoutActivity(records($db), $profile, $settings, $now), $known, $now);
             [$text, $seen, $part] = scoutAsk($settings, $system, $user, $http);
-            $count($part);
+            $count($part, 'Oportunități');
             $db = dbAlive($db);
             // Read again: statuses may have changed and messages may have been sent during the search.
             $state = scoutState($db);
@@ -459,7 +465,7 @@ function scoutRun(PDO $db, DateTimeImmutable $now, bool $force = false, ?callabl
     if (($settings['do_advice'] === '1' || $settings['do_growth'] === '1' || $settings['do_news'] === '1') && ($force || $lastAdvice === '' || $now->getTimestamp() - strtotime($lastAdvice) > 20 * 3600)) {
         $attempt('Sugestii și noutăți', static function () use (&$db, &$advice, &$news, $settings, $now, $http, $count): void {
             [$advice, $news, $summary, $part] = adviceRun($db, $settings, $now, $http);
-            $count($part);
+            $count($part, 'Sugestii și noutăți');
             scoutStore($db, 'scout_state', ['advice_summary' => $summary] + scoutState($db));
         });
     }
@@ -481,6 +487,9 @@ function scoutRun(PDO $db, DateTimeImmutable $now, bool $force = false, ?callabl
     $state['last_error'] = mb_substr(implode(' · ', array_map(static fn(string $text, string $label): string => $label . ': ' . $text, array_keys($messages), $messages)), 0, 700);
     if ($usage['model'] !== '') {
         $state['usage'] = $usage + ['at' => $now->format(DATE_ATOM)];
+    }
+    foreach ($parts as $label => $part) {
+        usageRecord($db, $label, $part, $now);
     }
     scoutStore($db, 'scout_state', $state);
     if ($failures && $usage['model'] === '') {

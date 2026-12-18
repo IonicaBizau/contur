@@ -466,6 +466,62 @@ function purchasePaymentLink(purchase, amount) {
 
 const BON_TYPES = [['Carburant','Combustibil'], ['Service, piese, ITP, RCA','Întreținere auto'], ['Parcare, rovinietă','Parcare, rovinietă, taxe auto'], ['Altceva','']];
 
+// A photo of a receipt read by the AI assistant: the form is filled in and the photo attached; the owner checks and saves.
+async function shrinkPhoto(file, size = 1600) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+    return canvas.toDataURL('image/jpeg',0.85);
+}
+
+async function readReceipt(form, input) {
+    const file = input.files[0], status = q('[data-receipt-status]',form);
+    if (!file) return;
+    const button = input.closest('label');
+    button.classList.add('is-busy');
+    status.textContent = 'Citesc bonul… durează câteva secunde.';
+    try {
+        const image = await shrinkPhoto(file).catch(() => { throw new Error('Poza nu a putut fi deschisă. Încearcă JPEG sau PNG.'); });
+        const {receipt} = await api('receipt-read',{image, categories:expenseCategories.map(([name]) => name)});
+        const set = (name, value) => { if (value && form.elements[name]) { form.elements[name].value = value; form.elements[name].dispatchEvent(new Event('input',{bubbles:true})); } };
+        set('date',receipt.date);
+        set('amount',receipt.amount);
+        set('reference',receipt.reference);
+        if (receipt.currency && form.elements.currency) { form.elements.currency.value = receipt.currency; form.elements.currency.dispatchEvent(new Event('change',{bubbles:true})); }
+        if (receipt.title) set('title',receipt.title + (receipt.liters ? ' · ' + receipt.liters.replace('.',',') + ' l' : ''));
+        if (receipt.supplier_id && form.elements.supplier) { setPicker(form.elements.supplier,receipt.supplier_id,data.rows.find(row => row.id === receipt.supplier_id)?.title || receipt.supplier); form.elements.supplier.dispatchEvent(new Event('change',{bubbles:true})); }
+        if (receipt.category && form.elements.category) {
+            form.elements.category.value = receipt.category;
+            form.elements.category.dispatchEvent(new Event('change',{bubbles:true}));
+            form.querySelectorAll('[data-bon-category]').forEach(chip => chip.setAttribute('aria-pressed',String(chip.dataset.bonCategory === receipt.category)));
+        }
+        // The photo goes with the purchase, as if chosen by hand.
+        if (form.elements.document && typeof DataTransfer === 'function') { const files = new DataTransfer(); files.items.add(file); form.elements.document.files = files.files; }
+        const newSupplier = !receipt.supplier_id && receipt.supplier;
+        status.innerHTML = '<strong>✓ Am completat ce am citit.</strong> Verifică datele cu bonul înainte să salvezi.'
+            + (newSupplier ? '<br>Furnizor nou: <strong>' + esc(receipt.supplier) + '</strong>' + (receipt.supplier_taxid ? ' (' + esc(receipt.supplier_taxid) + ')' : '')
+                + ' <button type="button" class="text-button" data-receipt-supplier>＋ Adaugă-l</button>' : '')
+            + receipt.warnings.map(text => '<br><span class="receipt-warning">⚠ ' + esc(text) + '</span>').join('');
+        q('[data-receipt-supplier]',status)?.addEventListener('click',async event => {
+            event.target.disabled = true;
+            try {
+                const {record} = await api('save',{kind:'suppliers', title:receipt.supplier, taxid:receipt.supplier_taxid, country:'RO', category:receipt.category});
+                data.rows.push(record);
+                setPicker(form.elements.supplier,record.id,record.title);
+                event.target.replaceWith(document.createTextNode('✓ adăugat'));
+            } catch (failure) { event.target.disabled = false; toast(failure.message,'error'); }
+        });
+    } catch (failure) {
+        status.textContent = failure.message;
+    } finally {
+        button.classList.remove('is-busy');
+        input.value = '';
+    }
+}
+
 // The payment part of the purchase form: the payments already recorded, or the "paid" checkbox.
 function purchasePaySection(row, bon) {
     const state = row.id ? purchaseState(row) : null;
@@ -785,7 +841,10 @@ function standardForm(page, row) {
     return '<a data-nav class="back" href="' + href(page) + '">← ' + title + '</a><header class="page-head"><h1>' + esc(bon ? 'Bon fiscal' : row.title || (page === 'clients' ? 'Client nou' : singular)) + '</h1></header>'
         + (row.id ? (page === 'clients' ? clientHistory(row) : '') : explainer(page)) + '<section class="card"><p class="form-help">' + esc(formGuides[page]) + ' Câmpurile marcate sunt obligatorii.'
         + (['transactions','purchases'].includes(page) ? ' Verifică data propusă; moneda implicită este RON.' : '')
-        + (['transactions','purchases','payroll'].includes(page) ? ' Pentru zecimale folosește punctul, de exemplu 125.50.' : '') + '</p><form id="record-form">' + bonTypes + controls + remember + '<div class="actions">'
+        + (['transactions','purchases','payroll'].includes(page) ? ' Pentru zecimale folosește punctul, de exemplu 125.50.' : '') + '</p><form id="record-form">'
+        + (page === 'purchases' && !row.id && data.scout?.hasKey && !featureOff('scout') ? '<div class="receipt-read"><label class="secondary receipt-button">📷 ' + (bon ? 'Fotografiază bonul' : 'Citește din poză')
+            + '<input type="file" accept="image/*" capture="environment" data-receipt-photo hidden></label><span class="muted small" data-receipt-status>Asistentul AI citește furnizorul, data și suma și completează formularul. Tu verifici și salvezi.</span></div>' : '')
+        + bonTypes + controls + remember + '<div class="actions">'
         + '<button class="primary">' + (page === 'clients' ? 'Salvează clientul' : 'Salvează') + '</button>'
         + (page === 'purchases' && row.id ? button('Șterge achiziția','delete-purchase','class="danger-text"') : '')
         + (page === 'clients' ? '<a class="secondary" data-nav href="' + href(page) + '">Anulează</a>' : '')
@@ -3463,6 +3522,20 @@ function assistantPreview() {
             + chatAsk(label === 'Noutate' ? 'news' : 'advice',item.id) + '</li>').join('') + '</ul></section>' : '';
 }
 
+// What the assistant cost this month (runs, conversations, receipts), estimated from the provider's prices.
+function aiCostLine(costs) {
+    const current = costs?.current;
+    if (!current) return '';
+    const usd = value => value < 0.01 ? 'sub 0,01 USD' : '~' + value.toLocaleString('ro-RO',{minimumFractionDigits:2, maximumFractionDigits:2}) + ' USD';
+    const parts = Object.entries(current.by || {}).map(([label,item]) => label + ' ' + item.requests);
+    const known = current.requests > current.unknown;
+    return '<p class="ai-cost"><strong>Cost estimat în ' + esc(monthLabel(costs.month).split(' ')[0]) + ':</strong> ' + (known ? usd(current.cost) + (costs.projected > current.cost ? ', spre ' + usd(costs.projected) + ' până la final de lună' : '') : 'fără estimare pentru acest model')
+        + ' · ' + current.requests + (current.requests === 1 ? ' cerere' : ' cereri') + ' (' + esc(parts.join(', ')) + ')'
+        + (current.unknown && known ? ' · ' + current.unknown + ' fără preț cunoscut' : '')
+        + (costs.previous ? ' · luna trecută ' + usd(costs.previous.cost) : '')
+        + '<br><span class="muted small">Orientativ, după prețurile publice ale furnizorului; factura exactă o vezi în consola lui.</span></p>';
+}
+
 function scoutPage() {
     const s = data.scout || {settings:{}, providers:{}, opportunities:[], advice:[], news:[], types:[], statuses:[]};
     const o = s.settings;
@@ -3484,7 +3557,7 @@ function scoutPage() {
         + 'și clienți potriviți. Tu decizi ce faci cu ele.</p></div><div class="actions">'
         + '<button type="button" class="primary" data-scout="run"' + (s.hasKey && !s.running ? '' : ' disabled') + '>⌕ Rulează acum</button>' + (s.hasKey ? '<button type="button" data-chat-panel>💬 Discută</button>' : '') + '<button type="button" data-scout="settings">⚙ Setări</button></div></header>'
         + '<p class="muted small" data-scout-status-line>' + (s.running ? scoutSearching : s.hasKey ? 'Conectat la ' + esc(provider.label || o.provider) + ' · rulează ' + esc(schedule) + (s.lastRun ? ' · ultima rulare ' + esc(s.lastRun.slice(0,16).replace('T',' ')) : ' · nu a rulat încă') : 'Adaugă o cheie API în setările de mai jos ca să pornești asistentul.')
-        + (usage ? '<br>' + usage : '') + '</p><p role="alert"></p>'
+        + (usage ? '<br>' + usage : '') + '</p>' + aiCostLine(s.costs) + '<p role="alert"></p>'
         + (s.error && !s.running ? '<p class="notice warn" data-scout-error>Ultima rulare a eșuat: ' + esc(s.error) + '</p>' : '')
         + (!s.hasKey ? '<section class="card"><h2>Cum îl pornești</h2><ol class="plan-facts">'
             + '<li>Creează o cheie API: <strong>Claude</strong> în <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> sau <strong>OpenAI</strong> în <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a>. Plata se face direct la furnizor, după utilizare.</li>'
@@ -4978,6 +5051,7 @@ function render() {
             form.elements.category.dispatchEvent(new Event('change',{bubbles:true}));
             (chip.dataset.bonCategory ? form.elements.amount : form.elements.title).focus();
         }));
+        form.querySelector('[data-receipt-photo]')?.addEventListener('change',event => readReceipt(form,event.target));
         // Choosing a supplier fills in its saved explanation, unless you already typed your own.
         let filled = '';
         form.elements.supplier?.addEventListener('change',() => {
