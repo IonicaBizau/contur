@@ -83,14 +83,14 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     expect(romanian, /chip=\n/, 'no services when the owner did not choose them');
     expect(romanian, /after=Mulțumesc! Ai trimis deja câteva cereri/, 'error code said in the report language');
     // All of the client's projects: a switch, the project's name on each line, the value per currency; a request carries the project looked at.
-    const several = {...report, title:'Site cafenea', rate:'200', currency:'RON', projects:[
+    const several = {...report, title:'Site cafenea', rate:'200', currency:'RON', client_budget:'7', client_used:210, projects:[
         {key:'pa', title:'Site cafenea', current:true, archived:false, rate:'200', currency:'RON', budget:'', entries:[{date:'2026-12-15', title:'Design', minutes:90, billable:true, started:0}]},
         {key:'pb', title:'Blog', current:false, archived:true, rate:'50', currency:'EUR', budget:'10', entries:[{date:'2026-12-14', title:'Articol', minutes:120, billable:true, started:0}]}]};
     const projectsPage = page('en', several, {ok:true}).replace(/const out = \[\];[\s\S]*?document\.getElementById\('out'\)/, `const out = [];
   try {
     for (let i = 0; i < 50 && !document.querySelector('.projects'); i++) await wait(20);
     const read = () => 'h1=' + document.querySelector('h1').textContent + ' chips=' + [...document.querySelectorAll('.project-chip')].map(chip => chip.textContent + (chip.getAttribute('aria-pressed') === 'true' ? '*' : '')).join('|')
-      + ' tags=' + [...document.querySelectorAll('.project-tag')].map(tag => tag.textContent).join(',') + ' value=' + ([...document.querySelectorAll('.tile')].find(tile => /Value/.test(tile.textContent))?.textContent || '');
+      + ' budget=' + [...document.querySelectorAll('.budget strong')].map(item => item.textContent).join('|') + ' tags=' + [...document.querySelectorAll('.project-tag')].map(tag => tag.textContent).join(',') + ' value=' + ([...document.querySelectorAll('.tile')].find(tile => /Value/.test(tile.textContent))?.textContent || '');
     out.push('all ' + read());
     document.querySelector('[data-project=pb]').click(); await wait(20);
     out.push('one ' + read());
@@ -102,8 +102,8 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   } catch (error) { out.push('error=' + error.message); }
   document.getElementById('out')`);
     const several_ = await read(projectsPage);
-    expect(several_, /all h1=Cafea SRL chips=All projects 3h 30m\*\|Site cafenea 1h 30m\|Blog 2h done tags=Site cafenea,Blog value=Value300\.00 RON \+ 100\.00 EUR/, 'all projects');
-    expect(several_, /one h1=Blog chips=All projects 3h 30m\|Site cafenea 1h 30m\|Blog 2h done\* tags= value=Value100\.00 EUR50\.00 EUR per hour/, 'one project');
+    expect(several_, /all h1=Cafea SRL chips=All projects 3h 30m\*\|Site cafenea 1h 30m\|Blog 2h done budget=3h 30m of 7h · 50% tags=Site cafenea,Blog value=Value300\.00 RON \+ 100\.00 EUR/, 'all projects');
+    expect(several_, /one h1=Blog chips=All projects 3h 30m\|Site cafenea 1h 30m\|Blog 2h done\* budget=2h of 10h · 20%\|3h 30m of 7h · 50% tags= value=Value100\.00 EUR50\.00 EUR per hour/, 'one project');
     expect(several_, /project=pb/, 'request about the project looked at');
     console.log('Report request tests passed.');
 })();

@@ -1412,3 +1412,4 @@ html .chip-radio input[type=radio] { position: absolute; opacity: 0; width: 1px;
 .client-group-head p { margin: .15rem 0 0; }
 .client-group-head button.is-shared { background: var(--tint-4); border-color: var(--edge-strong); color: var(--brand-dark); font-weight: 650; }
 .client-report .share-link { margin-bottom: .4rem; }
+.client-budget { margin: -.2rem 0 .9rem; display: grid; gap: .2rem; max-width: 28rem; }

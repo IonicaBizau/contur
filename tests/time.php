@@ -165,6 +165,16 @@ if ($clientReport['language'] !== 'en' || $clientReport['projects'][0]['rate'] !
 reportRequest($db, sharedProject($db, $settings['share']), ['type' => 'call', 'message' => 'Putem vorbi luni?', 'email' => 'ana@cafea.ro', 'shown' => 8000], $now + 30000, $mailer);
 $call = array_values(array_filter(records($db, 'requests'), static fn(array $row): bool => $row['type'] === 'call' && $row['message'] === 'Putem vorbi luni?'))[0] ?? null;
 if (($call['project'] ?? '') !== $blog['id']) $fail('Cererea din raportul clientului merge la proiectul cel mai recent: ' . json_encode($call));
+// The client's hour budget: all their projects together, beside each project's own budget.
+$refused(static fn() => saveClientReport($db, ['client' => $client['id'], 'mode' => 'save', 'language' => 'Română', 'budget' => 'mult']), 'Buget client invalid.');
+saveClientReport($db, ['client' => $client['id'], 'mode' => 'save', 'language' => 'Engleză', 'budget' => '20,5', 'show_budget' => '1', 'show_requests' => '1']);
+$withBudget = timeReport($db, sharedProject($db, $settings['share']), $now);
+$clientMinutes = array_sum(array_map(static fn(array $project): int => array_sum(array_column($project['entries'], 'minutes')), $withBudget['projects']));
+if ($withBudget['client_budget'] !== '20.5' || $withBudget['client_used'] !== $clientMinutes || $withBudget['projects'][0]['budget'] !== '10') $fail('Bugetul clientului: ' . json_encode([$withBudget['client_budget'], $withBudget['client_used'], $clientMinutes]));
+$viaProject = timeReport($db, ['show_budget' => '1'] + record($db, $blog['id']), $now);
+if ($viaProject['client_budget'] !== '20.5' || $viaProject['budget'] !== '10') $fail('Bugetul clientului și din linkul proiectului.');
+saveClientReport($db, ['client' => $client['id'], 'mode' => 'save', 'language' => 'Engleză', 'budget' => '20.5', 'show_requests' => '1']);
+if (timeReport($db, sharedProject($db, $settings['share']), $now)['client_budget'] !== '') $fail('Bugetul ascuns.');
 $renewed = saveClientReport($db, ['client' => $client['id'], 'mode' => 'renew'])[$client['id']]['share'];
 if ($renewed === $settings['share'] || sharedProject($db, $settings['share']) !== null || sharedProject($db, $renewed) === null) $fail('Linkul înlocuit.');
 saveClientReport($db, ['client' => $client['id'], 'mode' => 'off']);

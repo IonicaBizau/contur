@@ -26,7 +26,7 @@ function adviceState(PDO $db): array
 // ---------- How the owner works ----------
 
 // Aggregated figures only, like scoutActivity(): no names, project titles, tax IDs or descriptions of entries.
-function adviceWork(array $rows, array $profile, DateTimeImmutable $now): string
+function adviceWork(array $rows, array $profile, DateTimeImmutable $now, array $clientBudgets = []): string
 {
     $today = $now->format('Y-m-d');
     $ago = static fn(int $days): string => $now->modify('-' . $days . ' days')->format('Y-m-d');
@@ -99,7 +99,13 @@ function adviceWork(array $rows, array $profile, DateTimeImmutable $now): string
         }
         $rates = array_unique(array_map(static fn(array $row): string => $row['rate'] . ' ' . ($row['currency'] ?? 'RON'), array_filter($projects, static fn(array $row): bool => (float) ($row['rate'] ?? 0) > 0)));
         $over = array_filter($projects, static fn(array $row): bool => (float) ($row['budget'] ?? 0) > 0 && ($spent[$row['id']] ?? 0) > (float) $row['budget']);
-        $lines[] = 'Proiecte active: ' . count($projects) . '; tarife pe oră: ' . ($rates ? implode(', ', array_slice($rates, 0, 8)) : 'necompletate') . '; peste bugetul de ore: ' . count($over) . '.';
+        // Clients with an hour budget for all their projects together.
+        $byClient = [];
+        foreach ($of('projects') as $row) {
+            $byClient[$row['client'] ?? ''] = ($byClient[$row['client'] ?? ''] ?? 0) + ($spent[$row['id']] ?? 0);
+        }
+        $clientsOver = array_filter($clientBudgets, static fn(array $settings, string $client): bool => (float) ($settings['budget'] ?? 0) > 0 && ($byClient[$client] ?? 0) > (float) $settings['budget'], ARRAY_FILTER_USE_BOTH);
+        $lines[] = 'Proiecte active: ' . count($projects) . '; tarife pe oră: ' . ($rates ? implode(', ', array_slice($rates, 0, 8)) : 'necompletate') . '; peste bugetul de ore: ' . count($over) . ' proiecte, ' . count($clientsOver) . ' clienți (buget pe client).';
     }
 
     // Expenses: payments, with the category of the purchase they settle.
@@ -249,7 +255,7 @@ function adviceRun(PDO &$db, array $settings, DateTimeImmutable $now, ?callable 
 {
     $rows = records($db);
     $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
-    $activity = scoutActivity($rows, $profile, $settings, $now) . "\n" . adviceWork($rows, $profile, $now);
+    $activity = scoutActivity($rows, $profile, $settings, $now) . "\n" . adviceWork($rows, $profile, $now, json_decode(setting($db, 'client_reports') ?: '{}', true) ?: []);
     [$system, $user] = advicePrompt($settings, $activity, adviceState($db), $now);
     [$text, $seen, $usage] = scoutAsk(['searches' => $settings['do_news'] === '1' ? $settings['news_searches'] : '0'] + $settings, $system, $user, $http);
     $db = dbAlive($db);

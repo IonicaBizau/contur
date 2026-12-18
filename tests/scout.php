@@ -170,6 +170,7 @@ foreach (['12 ore', 'facturabil 83%', 'în weekend 83%', 'zile cu peste 9 ore: 1
 }
 foreach (['Client Secret', 'Confidențial', 'secretă', 'Gheorghe', 'RO123'] as $private) if (str_contains($work, $private)) $fail('Date trimise în plus: ' . $private);
 if (adviceWork([], [], $at) === '') $fail('Fără date.');
+if (!str_contains(adviceWork(records($db), [], $at, [$client['id'] => ['budget' => '5'], 'altul' => ['budget' => '']]), 'peste bugetul de ore: 1 proiecte, 1 clienți')) $fail('Clienți peste buget.');
 saveScoutSettings($db, ['provider' => 'anthropic', 'api_key' => 'sk-ant-' . str_repeat('x', 40), 'do_opportunities' => '0', 'do_advice' => '1', 'do_news' => '1', 'news_searches' => '4', 'frequency' => 'instant']);
 try { saveScoutSettings($db, ['do_opportunities' => '0', 'do_advice' => '0', 'do_news' => '0']); $fail('Nimic de făcut.'); } catch (DomainException) {}
 $news = static fn(string $url, string $date, string $level = 'mare'): array => ['title' => 'Știre ' . $url, 'url' => $url, 'source' => 'ANAF', 'date' => $date, 'summary' => 'S', 'impact' => 'Plătești mai mult.', 'importance' => $level, 'deadline' => 'curând'];

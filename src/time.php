@@ -246,7 +246,7 @@ function clientReports(PDO $db): array
 function clientReportDefaults(array $client): array
 {
     return ['share' => '', 'shared_at' => '', 'language' => strtoupper((string) ($client['country'] ?? 'RO')) === 'RO' || ($client['country'] ?? '') === '' ? 'Română' : 'Engleză',
-        'language_switch' => '0', 'show_amounts' => '0', 'show_budget' => '1', 'show_invoices' => '1', 'show_requests' => '1', 'show_services' => '0'];
+        'language_switch' => '0', 'show_amounts' => '0', 'show_budget' => '1', 'show_invoices' => '1', 'show_requests' => '1', 'show_services' => '0', 'budget' => ''];
 }
 
 // mode: save (settings only), on (creates the link if there is none), renew (a new link, the old one stops), off (closes it).
@@ -266,6 +266,12 @@ function saveClientReport(PDO $db, array $input): array
             throw new DomainException('Alege limba raportului.');
         }
         $settings['language'] = $language;
+        // Hours for all the client's projects together, beside each project's own budget.
+        $budget = str_replace(',', '.', trim((string) ($input['budget'] ?? '')));
+        if ($budget !== '' && !preg_match('/^\d{1,7}(?:\.\d{1,2})?$/D', $budget)) {
+            throw new DomainException('Bugetul de ore al clientului trebuie să fie un număr pozitiv (de exemplu 40 sau 37.50).');
+        }
+        $settings['budget'] = (float) $budget > 0 ? $budget : '';
         foreach (CLIENT_REPORT_FLAGS as $flag) {
             $settings[$flag] = empty($input[$flag]) ? '0' : '1';
         }
@@ -393,6 +399,18 @@ function timeReport(PDO $db, array $project, ?int $now = null, string $language 
             $projects = [];
         }
     }
+    // The client's hour budget, for all their projects: shown with the hours worked on any of them.
+    $clientBudget = $clientUsed = '';
+    if ($project['client'] !== '' && ($project['show_budget'] ?? '0') === '1') {
+        $clientBudget = (string) ((clientReports($db)[$project['client']] ?? [])['budget'] ?? '');
+        if ($clientBudget !== '') {
+            $theirs = array_column(array_filter(records($db, 'projects'), static fn(array $other): bool => $other['client'] === $project['client']), 'id', 'id');
+            $clientUsed = 0;
+            foreach ($allEntries as $entry) {
+                $clientUsed += isset($theirs[$entry['project']]) ? (int) $entry['minutes'] : 0;
+            }
+        }
+    }
     $switch = ($project['language_switch'] ?? '0') === '1';
     $language = $switch && in_array($language, TIME_LANGUAGES, true) ? $language : (TIME_LANGUAGES[$project['language']] ?? 'ro');
     $today = date('Y-m-d', $now);
@@ -403,7 +421,7 @@ function timeReport(PDO $db, array $project, ?int $now = null, string $language 
         'rate' => $amounts ? $project['rate'] : '', 'currency' => $amounts ? $project['currency'] : '',
         'invoices' => $project['show_invoices'] === '1' && $project['client'] !== '' ? clientInvoices($db, $project['client'], $language === 'en', $today) : [],
         'budget' => $project['show_budget'] === '1' ? $project['budget'] : '',
-        'entries' => $entries, 'projects' => $projects,
+        'entries' => $entries, 'projects' => $projects, 'client_budget' => $clientBudget, 'client_used' => $clientUsed,
         // Buttons for asking more (new idea, more hours, a fix, a call), and the catalog's services if the owner chose to show them. On by default.
         'requests' => ($project['show_requests'] ?? '1') === '1' ? ['email' => $clientEmail, 'services' => ($project['show_services'] ?? '0') === '1' ? array_values(array_map(static fn(array $item): array => [
             'title' => $language === 'en' && ($item['title_en'] ?? '') !== '' ? $item['title_en'] : $item['title'], 'unit' => $language === 'en' && ($item['unit_en'] ?? '') !== '' ? $item['unit_en'] : (string) ($item['unit'] ?? ''),

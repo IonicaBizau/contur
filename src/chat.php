@@ -141,7 +141,7 @@ function chatContext(PDO $db, array $settings, DateTimeImmutable $now): string
     $scout = scoutState($db);
     $titles = static fn(array $list, int $max): string => implode(' | ', array_slice(array_map(static fn(array $item): string => $item['title'], $list), 0, $max));
     $open = static fn(array $list): array => array_values(array_filter($list, static fn(array $item): bool => $item['status'] === 'Nou'));
-    $text = scoutActivity($rows, $profile, $settings, $now) . "\n" . adviceWork($rows, $profile, $now);
+    $text = scoutActivity($rows, $profile, $settings, $now) . "\n" . adviceWork($rows, $profile, $now, json_decode(setting($db, 'client_reports') ?: '{}', true) ?: []);
     $known = array_filter([
         'Rezumatul ultimei analize' => $scout['advice_summary'],
         'Sugestii la care nu a răspuns încă' => $titles($open($advice['advice']), 10),

@@ -79,7 +79,7 @@ window.fetch = async (url, options = {}) => {
     : api === 'theme' ? (sent.theme === 'roz' ? {theme:'roz'} : {error:'Nu s-a salvat'})
     : api === 'save' ? {record:{...sent, id:'new1', revision:1}}
     : api === 'time-parallel' ? {parallel:Boolean(sent.on)}
-    : api === 'time-client-report' ? {clientReports:{c1:{share:sent.mode === 'off' ? '' : 'b'.repeat(40), shared_at:'2026-12-18', language:sent.language || 'Română', show_invoices:'1', show_budget:'1', show_requests:'1'}}}
+    : api === 'time-client-report' ? {clientReports:{c1:{share:sent.mode === 'off' ? '' : 'b'.repeat(40), shared_at:'2026-12-18', language:sent.language || 'Română', show_invoices:'1', show_budget:'1', show_requests:'1', budget:sent.budget || ''}}}
     : api === 'time-save' ? {record:{...(DATA.rows.find(row => row.id === sent.id) || {}), id:sent.id || 'tnew', kind:'time', project:sent.project, title:sent.title, date:sent.date, billable:sent.billable ? '1' : '0', running:false,
         minutes:sent.duration.includes(':') ? Number(sent.duration.split(':')[0]) * 60 + Number(sent.duration.split(':')[1]) : Math.round(parseFloat(sent.duration) * 60), revision:Number(sent.revision || 0) + 1}}
     : api && api.startsWith('time-') ? {record:{}, ok:true}
@@ -244,8 +244,11 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     click('dialog[open] [data-client-link=on]'); await wait(80);
     const made = calls.filter(call => call.api === 'time-client-report');
     if (made.map(call => call.body.mode).join() !== 'save,on' || !document.querySelector('dialog[open] #client-report-url')?.value.endsWith('/report/' + 'b'.repeat(40))) throw new Error('client link ' + JSON.stringify(made.map(call => call.body)));
-    document.querySelector('dialog[open] .dialog-cancel').click(); await wait(10);
+    const budgetForm = document.querySelector('dialog[open] form');
+    budgetForm.elements.budget.value = '40'; budgetForm.requestSubmit(); await wait(80);
+    if (calls.filter(call => call.api === 'time-client-report').pop().body.budget !== '40' || document.querySelector('dialog[open]')) throw new Error('client budget saved');
     history.replaceState(null, '', '/time'); render(); await wait(20);
+    if (!/Bugetul clientului/.test(document.querySelector('.client-budget')?.textContent || '') || !document.querySelector('.client-budget progress')) throw new Error('client budget bar');
     const group = document.querySelector('.client-group');
     if (!group || !group.querySelector('.project-card, [data-project], a') || !/Raport activ/.test(group.querySelector('[data-client-report]').textContent)) throw new Error('grouped by client');
     delete data.clientReports;
