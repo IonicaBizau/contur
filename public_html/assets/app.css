@@ -1388,3 +1388,11 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 @media (max-width: 760px) { .timer-chip .timer-money.small { display: none; } }
 .timer-chip { white-space: nowrap; }
 .request-stars { color: #b7842f; letter-spacing: .05em; }
+
+/* AI assistant settings: folded once saved, with a summary line. */
+.scout-settings > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; cursor: pointer; list-style: none; }
+.scout-settings > summary::-webkit-details-marker { display: none; }
+.scout-settings > summary h2 { margin: 0; }
+.scout-settings > summary::after { content: '▾'; margin-left: auto; color: var(--muted); transition: transform .15s; }
+.scout-settings[open] > summary::after { transform: rotate(180deg); }
+.scout-settings[open] > summary { margin-bottom: 1rem; }

@@ -3772,6 +3772,8 @@ function aiCostLine(costs) {
         + '<br><span class="muted small">Orientativ, după prețurile publice ale furnizorului; factura exactă o vezi în consola lui.</span></p>';
 }
 
+let scoutSettingsOpen = false;    // kept open across redraws while being edited; closed after saving
+
 function scoutPage() {
     const s = data.scout || {settings:{}, providers:{}, opportunities:[], advice:[], news:[], types:[], statuses:[]};
     const o = s.settings;
@@ -3805,7 +3807,10 @@ function scoutPage() {
         + (active.length ? '<div class="opportunity-list">' + active.map(scoutOpportunity).join('') + '</div>' : '<p class="muted">' + (s.hasKey ? 'Nicio oportunitate încă. Apasă „Rulează acum”.' : 'Apar aici după prima căutare.') + '</p>')
         + (ignored ? '<details class="todo-more"><summary>Ignorate (' + ignored + ')</summary><div class="opportunity-list">' + s.opportunities.filter(item => item.status === 'Ignorat').map(scoutOpportunity).join('') + '</div></details>' : '')
         + '</section>'
-        + '<section class="card" id="scout-settings"><h2>Setări asistent</h2><form id="scout-form">'
+        // Open while there is no key yet; afterwards folded, with a one-line summary, and opened by "⚙ Setări" or a link to #scout-settings.
+        + '<details class="card scout-settings" id="scout-settings"' + (s.hasKey && !scoutSettingsOpen ? '' : ' open') + '><summary><h2>Setări asistent</h2>'
+        + (s.hasKey ? '<span class="muted small">' + esc([provider.label || o.provider, 'rulează ' + schedule, [o.do_advice === '1' ? 'sugestii' : '', o.do_growth === '1' ? 'creștere' : '', o.do_news === '1' ? 'noutăți' : '', o.do_opportunities === '1' ? 'oportunități' : ''].filter(Boolean).join(', ')].join(' · ')) + '</span>' : '')
+        + '</summary><form id="scout-form">'
         + '<div class="profile-section"><h3>1. Conexiune AI</h3><div class="fields">'
         + '<label class="field"><span>Furnizor</span><select name="provider">' + Object.entries(s.providers).map(([key,value]) => option(key,value.label,o.provider)).join('') + '</select></label>'
         + '<label class="field"><span>Cheie API' + (s.hasKey ? ' · salvată, lasă gol pentru a o păstra' : '') + '</span><input name="api_key" type="password" autocomplete="off" spellcheck="false" placeholder="' + (o.provider === 'openai' ? 'sk-proj-…' : 'sk-ant-…') + '"></label>'
@@ -3846,7 +3851,7 @@ function scoutPage() {
         + 'Mesajele nesolicitate trebuie să respecte GDPR: scrie doar firmelor, pe subiectul anunțului lor.</small></div>'
         + number('contact_score','Contactează automat de la scorul',1,10) + number('daily_limit','Mesaje automate pe zi (maximum)',0,20)
         + '</div><p class="muted small">Trimise automat azi: ' + (s.contactedToday || 0) + '.</p></div>'
-        + '<div class="actions"><button class="primary">Salvează setările</button></div><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>';
+        + '<div class="actions"><button class="primary">Salvează setările</button></div><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></details>';
 }
 
 // The search runs on the server; the page asks for news until it ends, also after leaving and coming back.
@@ -3878,13 +3883,17 @@ function bindScoutPage() {
     const refreshScout = scout => { data.scout = scout; render(); };
     // Links from the e-mail open the page at one opportunity (scout#id).
     const target = location.hash && document.getElementById(location.hash.slice(1));
-    if (target && !form.dataset.scrolled) { form.dataset.scrolled = '1'; target.scrollIntoView({block:'center'}); target.classList.add('highlight'); }
+    if (target?.id === 'scout-settings') { target.open = true; scoutSettingsOpen = true; }
+    if (target && !form.dataset.scrolled) { form.dataset.scrolled = '1'; target.scrollIntoView({block:target.id === 'scout-settings' ? 'start' : 'center'}); target.classList.add('highlight'); }
+    q('#scout-settings').addEventListener('toggle',event => { scoutSettingsOpen = event.target.open && data.scout?.hasKey; });
     form.onsubmit = async event => {
         event.preventDefault();
         await submitForm(form,async () => {
             const fields = values(form);
             fields.types = new FormData(form).getAll('types');
-            refreshScout((await api('scout-settings',fields)).scout);
+            const saved = (await api('scout-settings',fields)).scout;
+            scoutSettingsOpen = false;    // saved: fold the settings away
+            refreshScout(saved);
             toast('Setările asistentului au fost salvate');
         });
     };
@@ -3899,7 +3908,7 @@ function bindScoutPage() {
         const trigger = event.target.closest('[data-scout]');
         if (!trigger) return;
         const action = trigger.dataset.scout;
-        if (action === 'settings') q('#scout-settings').scrollIntoView({block:'start', behavior:'smooth'});
+        if (action === 'settings') { const settings = q('#scout-settings'); settings.open = true; scoutSettingsOpen = true; settings.scrollIntoView({block:'start', behavior:'smooth'}); }
         else if (action === 'suggest') {
             const suggestion = scoutSuggestion();
             if (suggestion) form.elements.activity.value = suggestion;

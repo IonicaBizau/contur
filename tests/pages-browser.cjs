@@ -263,12 +263,16 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   await step('AI assistant: settings, status and outreach', async () => {
     history.replaceState(null, '', '/scout'); render(); await wait(30);
     if (!/Magazin online/.test(document.getElementById('op1').textContent) || !/Un proiect bun/.test(document.getElementById('content').textContent)) throw new Error('page content');
+    if (document.getElementById('scout-settings').open || !document.querySelector('#scout-settings summary').textContent.includes('Claude (Anthropic) · rulează zilnic')) throw new Error('settings folded with a summary');
+    click('[data-scout=settings]');
+    if (!document.getElementById('scout-settings').open) throw new Error('settings button opens them');
     const form = document.getElementById('scout-form');
     if (form.elements.api_key.value !== '' || /sk-ant-/.test(form.elements.api_key.value)) throw new Error('key shown');
     form.querySelector('[name=types][value="Grant / finanțare"]').checked = true;
     form.requestSubmit(); await wait(40);
     const saved = calls.filter(call => call.api === 'scout-settings').pop();
     if (!saved || JSON.stringify(saved.body.types) !== JSON.stringify(['Proiect','Licitație','Grant / finanțare']) || saved.body.remote !== '1' || saved.body.auto_contact !== '0') throw new Error('settings ' + JSON.stringify(saved && saved.body));
+    if (document.getElementById('scout-settings').open) throw new Error('settings stay open after saving');
     const status = document.querySelector('[data-scout-status=op1]');
     status.value = 'Interesant'; status.dispatchEvent(new Event('change', {bubbles:true})); await wait(30);
     if (!calls.some(call => call.api === 'scout-status' && call.body.id === 'op1' && call.body.status === 'Interesant')) throw new Error('status');
