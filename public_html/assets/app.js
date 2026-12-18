@@ -892,6 +892,22 @@ function bindProductForm(form) {
     });
 }
 
+// In a reminder: which lines of the chosen invoice to copy (none ticked: the whole invoice).
+function reminderLinesField(row) {
+    const invoice = data.rows.find(item => item.kind === 'invoices' && item.id === row.invoice);
+    const chosen = String(row.lines || '').split(',').filter(Boolean);
+    return '<input type="hidden" name="lines" value="' + esc(row.lines || '') + '">' + (invoice?.lines?.length ? '<fieldset class="field wide reminder-pick"><legend>Ce linii copiez · fără bifă, toată factura</legend>'
+        + invoice.lines.map((line,index) => '<label class="check"><input type="checkbox" data-line="' + index + '"' + (chosen.includes(String(index)) ? ' checked' : '') + '> ' + esc(line.title) + '</label>').join('') + '</fieldset>' : '');
+}
+
+function bindReminderLines(form) {
+    form.addEventListener('change',event => {
+        if (event.target.dataset.line !== undefined) form.elements.lines.value = [...form.querySelectorAll('[data-line]:checked')].map(input => input.dataset.line).join(',');
+        // Another invoice chosen: its lines are unknown here, so the whole invoice until reopened.
+        if (event.target.name === 'invoice') { form.elements.lines.value = ''; q('.reminder-pick',form)?.remove(); }
+    });
+}
+
 function standardForm(page, row) {
     const [title,singular,fields] = data.modules[page];
     if (page === 'reminders' && !row.id) { row.repeat ||= 'Anual'; row.lead ||= '14'; }
@@ -906,7 +922,8 @@ function standardForm(page, row) {
         const required = key === 'title' || (requiredFields[page] || []).includes(key);
         if (Array.isArray(label)) return select(key,label[0],label.slice(1),val,required);
         if (relation[key]) return related(key,label,relation[key],val);
-        if (key === 'body') return '<label class="field wide"><span>' + label + '</span><textarea name="body" rows="10">' + esc(val) + '</textarea></label>';
+        if (key === 'body') return '<label class="field wide"><span>' + label + '</span><textarea name="body" rows="' + (page === 'reminders' ? 3 : 10) + '">' + esc(val) + '</textarea></label>';
+        if (key === 'lines') return reminderLinesField(row);
         if (['description','description_en'].includes(key)) return '<label class="field wide"><span>' + label + '</span><textarea name="' + key + '" rows="3">' + esc(val) + '</textarea></label>';
         return field(key,label,val,['date','expires'].includes(key) ? 'date' : key === 'period' ? 'month' : 'text',required);
     };
@@ -1379,13 +1396,13 @@ function invoiceView(row) {
         + (canPay ? button('✓ Înregistrează încasarea','pay','class="primary"') : '')
         + (invoiceLock(row) ? '' : '<a class="secondary" data-nav href="' + href('invoices',row.id) + '?edit=1">✎ Modifică factura</a>')
         + button('✉ Trimite pe e-mail','email-invoice') + button('Tipărește / salvează PDF','print') + button('Duplică factura','duplicate') + button('Creează ciornă storno','storno')
-        + (pageOff('reminders') || !dateValid(row.date) ? '' : '<a class="secondary" data-nav href="' + newRecord('reminders',{title:'Facturează din nou: ' + ((row.lines || [])[0]?.title || row.title), client:row.client || '', invoice:row.id, date:shiftMonth(monthOf(row.date),12) + row.date.slice(7), repeat:'Anual'}) + '">⏰ Amintește-mi</a>')
+        + (reminderCardShown(row) ? button('⏰ Amintește-mi','scroll-reminders') : '')
         + '</div></header><p role="alert"></p>'
         + emailHistory(row)
         + (row.amended_at ? '<p class="muted small">Modificată ' + (row.amendments > 1 ? 'de ' + row.amendments + ' ori, ultima dată ' : '') + esc(String(row.amended_at).slice(0,16).replace('T',' ')) + '.</p>' : '')
         + (vatIds.warning ? '<p class="notice warn">' + vatIds.warning + '</p>' : '')
         + (state === 'Restantă' ? '<p class="notice warn">Scadența a trecut (' + esc(relativeDue(row.due)) + '). Rest de încasat: <strong>' + format(outstandingOf(row)) + ' ' + esc(row.currency) + '</strong>. ' + button('✉ Trimite reminder','email-reminder','class="text-button"') + '</p>' : '')
-        + invoicePaper(row) + efacturaCard(row) + recurringCard(row)
+        + invoicePaper(row) + efacturaCard(row) + recurringCard(row) + invoiceRemindersCard(row)
         + '<section class="card"><header class="card-head"><h2>Încasări asociate</h2>' + (canPay ? button('＋ Înregistrează încasarea','pay','class="text-button"') : '') + '</header>'
         + (payments.length ? '<ul class="plain-list">' + payments.map(item => '<li><a data-nav href="' + href('transactions',item.id) + '">' + esc(item.date) + '</a> · ' + format(item.amount) + ' ' + esc(item.currency) + ' · ' + esc(item.method) + '</li>').join('') + '</ul>' : '')
         + '<p><strong>' + format(paid) + ' / ' + format(row.total) + ' ' + esc(row.currency) + '</strong> încasat</p><p role="alert"></p></section>' + attachments(row);
@@ -2966,8 +2983,20 @@ function todos() {
         add({
             key:'reminder:' + row.id, group:'Mementouri', title:row.title,
             detail:[client, row.repeat && row.repeat !== 'O singură dată' ? row.repeat.toLowerCase() : '', row.body].filter(Boolean).join(' · ') || 'Memento',
-            due:row.date, href:source ? href('invoices','new') + '?from=' + encodeURIComponent(source.id) : row.client ? href('invoices','new') + '?client=' + encodeURIComponent(row.client) : href('reminders',row.id),
+            due:row.date, href:source ? href('invoices','new') + '?from=' + encodeURIComponent(source.id) + (row.lines ? '&lines=' + row.lines : '') : row.client ? href('invoices','new') + '?client=' + encodeURIComponent(row.client) : href('reminders',row.id),
             cta:source || row.client ? 'Pregătește factura' : 'Deschide', dismiss:row.repeat && row.repeat !== 'O singură dată' ? '✓ Gata, până data viitoare' : '✓ Gata',
+        });
+    });
+
+    // Lines of recent invoices that look like they come back: a reminder is proposed once, until created or declined.
+    issued.filter(row => daysBetween(row.date,today) <= 30 && reminderCardShown(row) && !(data.recurring || {})[row.id]).forEach(row => {
+        const proposed = reminderLines(row).filter(item => item.suggested);
+        if (!proposed.length) return;
+        add({
+            key:'suggest:' + row.id, group:'Mementouri', low:true,
+            title:'Memento pentru „' + proposed[0].line.title + '”' + (proposed.length > 1 ? ' și încă ' + (proposed.length - 1) : '') + '?',
+            detail:clientName(row) + ' · ' + row.title + ' · ' + proposed.map(item => item.reason).filter(Boolean).join('; ') + '. Te anunț când trebuie facturat din nou.',
+            href:href('invoices',row.id) + '#reminder-card', cta:'Vezi propunerea', dismiss:'Nu e cazul',
         });
     });
 
@@ -4731,6 +4760,104 @@ function bindTripsPage() {
 }
 let tripProposalsShown = [];
 
+// ---------- Reminders from invoice lines: chosen by hand, or proposed when a line looks like it comes back ----------
+// No AI: words and units on the line (domains, hosting, licences, subscriptions, "anual", "lună"), and the history of the same line for the same client.
+const REMINDER_LEADS = {'Lunar':5, 'La 3 luni':7, 'La 6 luni':14, 'Anual':14};
+const REMINDER_MONTHS = {'Lunar':1, 'La 3 luni':3, 'La 6 luni':6, 'Anual':12};
+const REMINDER_HINTS = [
+    [/\b[a-z0-9][a-z0-9-]*\.(ro|com|net|org|eu|io|dev|app|info|biz|shop|online|store|co|md)\b/i, 'Anual', 'pare un domeniu'],
+    [/domeni|domain/i, 'Anual', 'domeniu'],
+    [/\bssl\b|certificat/i, 'Anual', 'certificat SSL'],
+    [/g[aă]zduire|hosting/i, '', 'găzduire'],
+    [/licen[țţt][aăe]|licen[cs]e/i, '', 'licență'],
+    [/abonament|subscription/i, '', 'abonament'],
+    [/mentenan[țţt]|maintenance|retainer/i, '', 'mentenanță'],
+    [/re[îi]nnoire|renewal|prelungire/i, '', 'reînnoire'],
+];
+const reminderPeriodIn = (text, unit) => {
+    const words = lookupNormalize(text), measure = lookupNormalize(unit);
+    if (/\b(anual|annual|yearly|per year|pe an|12 luni|12 months)\b/.test(words) || /\b(an|ani|year|years)\b/.test(measure)) return 'Anual';
+    if (/\b(semestr\w*|6 luni|6 months)\b/.test(words)) return 'La 6 luni';
+    if (/\b(trimestr\w*|quarter\w*|3 luni|3 months)\b/.test(words)) return 'La 3 luni';
+    if (/\b(lunar|monthly|per month|pe luna)\b/.test(words) || /\b(luna|luni|month|months)\b/.test(measure)) return 'Lunar';
+    return '';
+};
+const sameLine = (a, b) => lookupNormalize(a) === lookupNormalize(b);
+
+function nextInvoiceDate(date, repeat) {
+    const month = shiftMonth(date.slice(0,7),REMINDER_MONTHS[repeat] || 12), last = monthEnd(month);
+    return month + '-' + String(Math.min(Number(date.slice(8,10)),Number(last.slice(8,10)))).padStart(2,'0');
+}
+
+// For each line of an issued invoice: proposed or not, the repetition and why, and whether a reminder already covers it.
+function reminderLines(invoice) {
+    const reminders = data.rows.filter(row => row.kind === 'reminders' && row.status !== 'Finalizat');
+    const earlier = issuedInvoices().filter(row => row.client === invoice.client && row.id !== invoice.id && row.date < invoice.date && Number(row.total) > 0);
+    return (invoice.lines || []).map((line, index) => {
+        const text = [line.title, line.title_en, line.description].filter(Boolean).join(' ');
+        const hint = REMINDER_HINTS.find(([pattern]) => pattern.test(text));
+        // The same line billed before: the gap gives the rhythm.
+        const before = earlier.filter(row => (row.lines || []).some(item => sameLine(item.title,line.title))).sort((a,b) => b.date.localeCompare(a.date))[0];
+        const gap = before ? daysBetween(before.date,invoice.date) : 0;
+        const rhythm = gap >= 23 && gap <= 38 ? 'Lunar' : gap >= 76 && gap <= 106 ? 'La 3 luni' : gap >= 160 && gap <= 205 ? 'La 6 luni' : gap >= 335 && gap <= 395 ? 'Anual' : '';
+        const repeat = rhythm || reminderPeriodIn(text,line.unit) || hint?.[1] || 'Anual';
+        const covered = reminders.find(row => (row.invoice === invoice.id && (!row.lines || row.lines.split(',').includes(String(index))))
+            || (row.client === invoice.client && lookupNormalize(row.title).includes(lookupNormalize(line.title))));
+        const reason = rhythm ? 'ai facturat-o și pe ' + shortDate(before.date) + ' ' + before.date.slice(0,4) : hint ? hint[2] + (reminderPeriodIn(text,line.unit) ? ', ' + reminderPeriodIn(text,line.unit).toLowerCase() : '') : '';
+        return {index, line, repeat, reason, suggested:Boolean(rhythm || hint) && !covered, covered, date:nextInvoiceDate(invoice.date,repeat)};
+    });
+}
+
+const reminderCardShown = invoice => invoice.status === 'Emisă' && dateValid(invoice.date) && Number(invoice.total) > 0 && !invoice.correction && !pageOff('reminders') && (invoice.lines || []).length > 0;
+
+function invoiceRemindersCard(invoice) {
+    if (!reminderCardShown(invoice)) return '';
+    const lines = reminderLines(invoice), proposed = lines.filter(item => item.suggested), asked = proposed.length && !(data.todoDone || {})['suggest:' + invoice.id];
+    const option = (value, current) => '<option' + (value === current ? ' selected' : '') + '>' + value + '</option>';
+    return '<section class="card reminder-card' + (asked ? ' is-asking' : '') + '" id="reminder-card"><header class="card-head"><h2>⏰ Mementouri din această factură</h2></header>'
+        + '<p class="form-help">' + (asked ? '<strong>' + (proposed.length === 1 ? 'O linie pare să se repete' : proposed.length + ' linii par să se repete') + '.</strong> Vrei să-ți amintesc când trebuie facturate din nou? Le-am bifat; schimbă ce nu se potrivește.'
+            : 'Bifează liniile pe care le vei factura din nou (reînnoiri, abonamente) și primești un memento la timp, cu factura pregătită doar cu ele.') + '</p>'
+        + '<form id="reminder-lines"><ul class="reminder-lines">' + lines.map(item => '<li' + (item.covered ? ' class="is-covered"' : '') + '><label class="check"><input type="checkbox" name="pick" value="' + item.index + '"'
+            + (item.suggested && asked ? ' checked' : '') + (item.covered ? ' disabled' : '') + '> <span><strong>' + esc(item.line.title) + '</strong><small class="muted">'
+            + esc([format(item.line.price) + ' ' + invoice.currency + (item.line.unit ? ' / ' + item.line.unit : ''), item.covered ? 'are deja memento' : item.reason].filter(Boolean).join(' · ')) + '</small></span></label>'
+            + (item.covered ? '<a class="small" data-nav href="' + href('reminders',item.covered.id) + '">Vezi mementoul</a>'
+                : '<label class="visually-hidden" for="repeat-' + item.index + '">Repetare</label><select id="repeat-' + item.index + '" name="repeat-' + item.index + '">' + Object.keys(REMINDER_MONTHS).map(value => option(value,item.repeat)).join('') + '</select>'
+                + '<label class="visually-hidden" for="date-' + item.index + '">Data</label><input type="date" id="date-' + item.index + '" name="date-' + item.index + '" value="' + item.date + '">') + '</li>').join('') + '</ul>'
+        + '<div class="actions"><button class="primary">⏰ Creează mementourile</button>' + (asked ? '<button type="button" class="text-button" data-reminder="dismiss">Nu e cazul</button>' : '') + '</div><p role="alert"></p></form></section>';
+}
+
+function bindInvoiceReminders(invoice) {
+    const form = q('#reminder-lines');
+    if (!form) return;
+    // A new date follows the repetition chosen, until changed by hand.
+    form.addEventListener('change',event => {
+        const match = event.target.name?.match(/^repeat-(\d+)$/);
+        if (match) form.elements['date-' + match[1]].value = nextInvoiceDate(invoice.date,event.target.value);
+    });
+    form.onsubmit = async event => {
+        event.preventDefault();
+        const picked = [...form.querySelectorAll('[name=pick]:checked')].map(input => Number(input.value));
+        if (!picked.length) return error('Bifează cel puțin o linie.',form);
+        await submitForm(form,async () => {
+            for (const index of picked) {
+                const line = invoice.lines[index], repeat = form.elements['repeat-' + index].value;
+                const {record} = await api('save',{kind:'reminders', title:'Facturează din nou: ' + line.title, date:form.elements['date-' + index].value, repeat, lead:String(REMINDER_LEADS[repeat] || 14),
+                    client:invoice.client || '', invoice:invoice.id, lines:String(index), body:[format(line.price) + ' ' + invoice.currency + (line.unit ? ' / ' + line.unit : ''), line.description].filter(Boolean).join(' · ')});
+                data.rows.push(record);
+            }
+            data.todoDone = (await api('todo',{key:'suggest:' + invoice.id, done:true})).todoDone;
+            render();
+            q('#reminder-card')?.scrollIntoView({block:'center'});
+            toast(picked.length === 1 ? 'Memento creat' : picked.length + ' mementouri create');
+        });
+    };
+    q('[data-reminder=dismiss]',form)?.addEventListener('click',async () => {
+        data.todoDone = (await api('todo',{key:'suggest:' + invoice.id, done:true})).todoDone;
+        render();
+        toast('Bine, nu mai întreb pentru această factură');
+    });
+}
+
 // ---------- Toasts ----------
 function toast(message, tone = 'success') {
     let host = document.querySelector('.toasts');
@@ -5170,6 +5297,9 @@ function render() {
         const source = page === 'invoices' && data.rows.find(item => item.kind === 'invoices' && item.id === params.get('from'));
         if (source) {
             const {kind, ...copy} = duplicateInvoiceInput(source);
+            // From a reminder about some lines: only those.
+            const only = (params.get('lines') || '').split(',').filter(value => /^\d+$/.test(value)).map(Number);
+            if (only.length) copy.lines = copy.lines.filter((line,index) => only.includes(index));
             row = copy;
         }
         const allowed = Object.keys(data.modules[page][2]).concat(page === 'invoices' ? ['client'] : page === 'purchases' ? ['efactura_message'] : []);
@@ -5237,6 +5367,8 @@ function render() {
         update();
     }
     if (page === 'products' && q('#record-form')) bindProductForm(q('#record-form'));
+    if (page === 'invoices' && q('#reminder-card')) bindInvoiceReminders(row);
+    if (page === 'reminders' && q('#record-form')) bindReminderLines(q('#record-form'));
     if (page === 'purchases' && q('#record-form')) {
         const form = q('#record-form');
         // "Paid": show the payment date and method; the payment date follows the purchase date until changed.
@@ -5844,6 +5976,7 @@ app.addEventListener('click',async event => {
                 error(failure.message,q('#attachments'));
             }
         }
+        if (action === 'scroll-reminders') { const card = q('#reminder-card'); card?.scrollIntoView({block:'center', behavior:'smooth'}); card?.classList.add('highlight'); q('[name=pick]:not(:disabled)',card)?.focus({preventScroll:true}); }
         if (action === 'delete-product') {
             const current = data.rows.find(item => item.kind === 'products' && item.id === id);
             if (!current || !await confirmAction('Ștergi din catalog?','„' + current.title + '” nu va mai apărea în catalog și la facturile noi. Facturile emise rămân exact cum sunt.','Șterge')) return;

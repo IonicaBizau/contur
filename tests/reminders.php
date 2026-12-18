@@ -42,4 +42,9 @@ try { reminderDone($db, $client['id']); $fail('Gata pe altceva decât un memento
 // Calendar: active reminders, not the finished ones.
 $calendar = array_values(array_filter(calendarItems(records($db), new DateTimeImmutable('2026-12-20')), static fn(array $item): bool => ($item['source'] ?? '') === 'reminder'));
 if (count($calendar) !== 1 || $calendar[0]['date'] !== '2027-12-28' || $calendar[0]['target_kind'] !== 'reminders') $fail('Calendar: ' . json_encode($calendar, JSON_UNESCAPED_UNICODE));
+// Only some lines of the invoice: kept on the reminder and in the e-mail link.
+try { saveStandard($db, 'reminders', ['title' => 'X', 'date' => '2027-01-10', 'lines' => '0;2'], null); $fail('Linii invalide.'); } catch (DomainException) {}
+$line = saveStandard($db, 'reminders', ['title' => 'Facturează din nou: Domeniu', 'date' => '2027-01-10', 'repeat' => 'Anual', 'lead' => '14', 'client' => $client['id'], 'invoice' => 'inv2', 'lines' => '0,2'], null);
+$alert = array_values(array_filter(collectAlerts(records($db), [], [], '', new DateTimeImmutable('2026-12-28')), static fn(array $item): bool => str_contains($item['key'], $line['id'])))[0] ?? null;
+if ($line['lines'] !== '0,2' || ($alert['url'] ?? '') !== 'invoices/new?from=inv2&lines=0,2') $fail('Liniile în e-mail: ' . json_encode($alert, JSON_UNESCAPED_UNICODE));
 echo "Reminder tests passed.\n";

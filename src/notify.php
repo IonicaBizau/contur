@@ -207,7 +207,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
             'title' => $reminder['title'] . ($client !== '' ? ' · ' . $client : ''),
             'detail' => ($onDay ? ($reminder['date'] === $day ? 'Azi' : 'De pe ' . $reminder['date']) : 'Pe ' . $reminder['date']) . (($reminder['body'] ?? '') !== '' ? ' · ' . mb_substr((string) $reminder['body'], 0, 300) : '')
                 . (($reminder['repeat'] ?? '') !== '' && $reminder['repeat'] !== 'O singură dată' ? ' · se repetă ' . mb_strtolower((string) $reminder['repeat']) : ''),
-            'url' => ($reminder['invoice'] ?? '') !== '' ? 'invoices/new?from=' . rawurlencode($reminder['invoice']) : (($reminder['client'] ?? '') !== '' ? 'invoices/new?client=' . rawurlencode($reminder['client']) : 'reminders/' . rawurlencode($reminder['id'])),
+            'url' => ($reminder['invoice'] ?? '') !== '' ? 'invoices/new?from=' . rawurlencode($reminder['invoice']) . (($reminder['lines'] ?? '') !== '' ? '&lines=' . $reminder['lines'] : '') : (($reminder['client'] ?? '') !== '' ? 'invoices/new?client=' . rawurlencode($reminder['client']) : 'reminders/' . rawurlencode($reminder['id'])),
             'action' => ($reminder['invoice'] ?? '') !== '' || ($reminder['client'] ?? '') !== '' ? 'Pregătește factura' : 'Deschide'];
     }
 

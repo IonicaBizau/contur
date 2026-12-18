@@ -268,7 +268,7 @@ Lista „De făcut” de pe prima pagină arată fiecare sarcină abia când îi
 
 ### Mementouri: facturi de emis la timp
 
-În **Mementouri** îți notezi ce ai de făcut și când: de exemplu „Facturează reînnoirea domeniului exemplu.ro”, anual pe 15 martie, cu 14 zile înainte, pentru un client, copiind factura de anul trecut. Repetarea poate fi o singură dată, lunar, la 3 luni, la 6 luni sau anual. Pe o factură emisă, „⏰ Amintește-mi” creează mementoul peste un an, cu clientul și factura completate.
+În **Mementouri** îți notezi ce ai de făcut și când: de exemplu „Facturează reînnoirea domeniului exemplu.ro”, anual pe 15 martie, cu 14 zile înainte, pentru un client, copiind factura de anul trecut. Repetarea poate fi o singură dată, lunar, la 3 luni, la 6 luni sau anual. Pe fiecare factură emisă, cardul **„⏰ Mementouri din această factură”** îți arată liniile ei: bifezi ce vei factura din nou (de exemplu doar domeniul, nu și lucrul făcut o dată), alegi repetarea și data, iar la termen factura se pregătește doar cu acele linii. Aplicația te și întreabă singură, fără AI, când o linie pare să se repete: după cuvinte și unități (domenii ca `exemplu.ro`, găzduire, SSL, licență, abonament, mentenanță, „an”, „lună”) sau pentru că ai facturat aceeași linie aceluiași client și acum o lună, un trimestru sau un an. Întrebarea apare și în „De făcut” pentru facturile din ultimele 30 de zile; „Nu e cazul” o închide.
 
 Când vine vremea, mementoul apare în „De făcut” cu butonul „Pregătește factura” (o copie a facturii alese sau o factură nouă pentru client) și primești e-mail la începutul perioadei de anunț și în ziua respectivă. „✓ Gata” îl mută la data următoare (sau îl încheie, dacă nu se repetă). Mementourile apar și în Calendar.
 

@@ -66,6 +66,10 @@ function saveStandard(PDO $db, string $kind, array $input, ?array $existing): ar
             throw new DomainException('Anunțul se dă cu 0 până la 365 de zile înainte.');
         }
         $values['lead'] = (string) (int) $values['lead'];
+        // Only some lines of the invoice to copy: their positions, e.g. "0,2". Empty: the whole invoice.
+        if ($values['lines'] !== '' && !preg_match('/^\d{1,3}(,\d{1,3}){0,49}$/D', $values['lines'])) {
+            throw new DomainException('Liniile alese de pe factură sunt invalide.');
+        }
         $values['status'] = $existing['status'] ?? 'Activ';
         $values['done_at'] = $existing['done_at'] ?? '';
     }

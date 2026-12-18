@@ -504,13 +504,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       const dismiss = [...document.querySelectorAll('#todo [data-key="reminder:rm1"]')].pop();
       dismiss.click(); await wait(60);
       if (!calls.some(call => call.api === 'reminder-done' && call.body.id === 'rm1') || data.rows.find(row => row.id === 'rm1').date !== '2027-12-05' || todos().some(entry => entry.key === 'reminder:rm1')) throw new Error('done');
-      history.replaceState(null, '', '/invoices/i1'); render(); await wait(20);
-      const link = [...document.querySelectorAll('a')].find(a => a.textContent.includes('Amintește-mi'));
-      const params = new URL(link.href).searchParams;
-      if (new URL(link.href).pathname !== '/reminders/new' || params.get('invoice') !== 'i1' || params.get('client') !== 'c1' || params.get('date') !== '2027-11-15' || params.get('repeat') !== 'Anual') throw new Error('link ' + link.href);
-      history.replaceState(null, '', link.pathname + link.search); render(); await wait(20);
-      const form = document.getElementById('record-form');
-      return form.elements.repeat.value === 'Anual' && form.elements.lead.value === '14' && form.elements.date.value === '2027-11-15' && form.elements.invoice.value === 'i1';
+      return true;
     } finally {
       DATA.rows = DATA.rows.filter(row => row.id !== 'rm1'); data.rows = data.rows.filter(row => row.id !== 'rm1');
     }
@@ -550,6 +544,44 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const saved = calls.filter(call => call.api === 'save').pop().body;
     data.rows = data.rows.filter(row => row.id !== 'new1');
     return saved.kind === 'products' && saved.title === 'Găzduire' && saved.title_en === 'Hosting' && saved.unit_en === 'year' && saved.type === 'Produs' && saved.price === '250' && saved.currency === 'RON';
+  });
+  await step('reminders from invoice lines: proposed without AI, chosen by hand, invoice prepared with those lines', async () => {
+    const lines = [{title:'Domeniu pixel.ro', quantity:'1', unit:'an', price:'60', total:'60'}, {title:'Dezvoltare pagină', quantity:'10', unit:'oră', price:'50', total:'500'}, {title:'Suport tehnic', quantity:'1', unit:'buc', price:'100', total:'100'}];
+    const extra = [
+      {id:'i-old', kind:'invoices', status:'Emisă', title:'WEB-0', client:'c1', client_name:'Kunde GmbH', client_snapshot:{country:'DE', type:'Firmă'}, date:'2025-11-28', currency:'EUR', total:'100', rate:'5', ron:'500', lines:[{title:'Suport tehnic', quantity:'1', unit:'buc', price:'100'}]},
+      {id:'i-new', kind:'invoices', status:'Emisă', title:'WEB-9', client:'c1', client_name:'Kunde GmbH', client_snapshot:{country:'DE', type:'Firmă'}, issuer:{name:'Test PFA'}, date:'2026-11-30', due:'2026-12-10', currency:'EUR', total:'660', rate:'5', ron:'3300', lines},
+    ];
+    data.rows.push(...extra); DATA.rows.push(...extra);
+    try {
+      const found = reminderLines(extra[1]);
+      if (!found[0].suggested || found[0].repeat !== 'Anual' || found[0].date !== '2027-11-30' || !/domeniu/.test(found[0].reason) || found[1].suggested
+        || !found[2].suggested || found[2].repeat !== 'Anual' || !/ai facturat-o și pe/.test(found[2].reason)) throw new Error('detect ' + JSON.stringify(found.map(item => [item.suggested, item.repeat, item.reason])));
+      const question = todos().find(item => item.key === 'suggest:i-new');
+      if (!question || !/Memento pentru „Domeniu pixel.ro” și încă 1\?/.test(question.title) || question.href !== '/invoices/i-new#reminder-card') throw new Error('question ' + JSON.stringify(question));
+      history.replaceState(null, '', '/invoices/i-new'); render(); await wait(20);
+      const form = document.getElementById('reminder-lines');
+      const checked = [...form.querySelectorAll('[name=pick]:checked')].map(input => input.value).join(',');
+      if (checked !== '0,2' || !document.querySelector('#reminder-card.is-asking')) throw new Error('card ' + checked);
+      form.querySelector('[name=pick][value="2"]').click();
+      form.elements['repeat-0'].value = 'La 6 luni'; form.elements['repeat-0'].dispatchEvent(new Event('change', {bubbles:true}));
+      if (form.elements['date-0'].value !== '2027-05-30') throw new Error('date follows repeat ' + form.elements['date-0'].value);
+      const before = calls.length;
+      form.requestSubmit(); await wait(80);
+      const created = calls.slice(before).filter(call => call.api === 'save').map(call => call.body);
+      const closed = calls.slice(before).find(call => call.api === 'todo');
+      if (created.length !== 1 || created[0].title !== 'Facturează din nou: Domeniu pixel.ro' || created[0].lines !== '0' || created[0].invoice !== 'i-new' || created[0].repeat !== 'La 6 luni'
+        || created[0].date !== '2027-05-30' || created[0].lead !== '14' || created[0].client !== 'c1' || !closed || closed.body.key !== 'suggest:i-new') throw new Error('created ' + JSON.stringify(created));
+      data.rows = data.rows.filter(row => row.id !== 'new1');
+      history.replaceState(null, '', '/invoices/new?from=i-new&lines=0'); render(); await wait(30);
+      const titles = [...document.querySelectorAll('#invoice-form [name=title]')].map(input => input.value);
+      if (titles.join('|') !== 'Domeniu pixel.ro') throw new Error('prefill ' + titles.join('|'));
+      history.replaceState(null, '', '/reminders/new?invoice=i-new&lines=0'); render(); await wait(20);
+      const reminder = document.getElementById('record-form');
+      reminder.querySelector('[data-line="2"]').click();
+      return reminder.elements.lines.value === '0,2' && reminder.querySelectorAll('[data-line]').length === 3;
+    } finally {
+      data.rows = data.rows.filter(row => !extra.includes(row)); DATA.rows = DATA.rows.filter(row => !extra.includes(row));
+    }
   });
   await step('catalog list shows the price and unit', async () => {
     history.replaceState(null, '', '/products'); render(); await wait(20);
