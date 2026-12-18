@@ -1253,3 +1253,25 @@ body.chat-open .toasts { right: calc(min(27rem, 100vw) + 1rem); bottom: 1rem; }
 .odometer-form .fields { grid-template-columns: repeat(auto-fit, minmax(10rem, 14rem)); }
 .odometer-verdict { margin: .2rem 0 0; font-size: .93rem; }
 .odometer-verdict.warn { padding: .5rem .7rem; border-radius: .5rem; background: var(--warn-bg); }
+
+/* Catalog item: type and price, the wording in two language tabs, a preview of the invoice line. */
+.product-shared { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem 1.2rem; margin-bottom: 1rem; }
+.product-shared .fields { flex: 1 1 18rem; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); margin: 0; }
+.type-switch { display: flex; gap: .4rem; margin: 0; padding: 0; border: 0; }
+.type-switch legend { font-size: .9rem; font-weight: 600; margin-bottom: .35rem; padding: 0; }
+.chip-radio { display: inline-flex; align-items: center; gap: .35rem; padding: .45rem .8rem; border: 1px solid var(--edge); border-radius: 2rem; cursor: pointer; font-weight: 600; background: var(--surface); }
+.chip-radio input { position: absolute; opacity: 0; pointer-events: none; }
+.chip-radio:has(input:checked) { background: var(--brand); color: #fff; border-color: var(--brand); }
+.chip-radio:has(input:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+.lang-tabs { display: flex; gap: .2rem; border-bottom: 1px solid var(--line); margin-bottom: .9rem; }
+.lang-tabs [role=tab] { border: 0; border-bottom: 3px solid transparent; border-radius: .5rem .5rem 0 0; background: transparent; padding: .55rem .9rem; font-weight: 600; color: var(--muted); }
+.lang-tabs [role=tab][aria-selected=true] { color: var(--brand); border-bottom-color: var(--brand); background: var(--tint-2); }
+.lang-missing { margin-left: .35rem; padding: .05rem .45rem; border-radius: 1rem; font-size: .75rem; background: var(--warn-bg); color: #7a4b00; }
+.lang-panel .form-help { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; }
+.product-preview { margin: .4rem 0 1rem; padding: .8rem 1rem; border: 1px dashed var(--edge); border-radius: .7rem; background: var(--tint-1); }
+.product-preview .eyebrow { margin: 0 0 .4rem; }
+.preview-line { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
+.preview-line small { display: block; color: var(--muted); margin-top: .2rem; white-space: pre-line; }
+.preview-line .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.preview-en { color: var(--muted); font-weight: 500; }
+@media (max-width: 540px) { .preview-line { flex-direction: column; gap: .3rem; } }

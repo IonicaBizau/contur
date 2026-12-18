@@ -38,7 +38,7 @@ const data = {...catalog, countries, scout, profile:{name:'Test PFA', taxid:'123
         {id:'p1', kind:'purchases', title:'Workspace', supplier:'s1', date:'2026-11-01', amount:'12', currency:'EUR', rate:'5', ron:'60'},
         {id:'p2', kind:'purchases', title:'Revizie', date:'2026-11-20', amount:'300.00', currency:'RON', rate:'1', ron:'300.00', category:'Întreținere auto', deductible:'50.00'},
     ]};
-const pages = ['home','card','reminders','reminders&id=new','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
+const pages = ['home','card','reminders','reminders&id=new','products&id=pr1','products&id=new','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
     'tutorials','tutorials&id=km','documents','documents&id=new','documents&id=new&free=1','documents&id=new&type=Comodat auto','documents&id=new&type=Ofertă&client=c1','clients&id=c1','employees','payroll','guides','guides&id=f150','vat','vat&id=2026-11','efactura','filings','taxes','calendar','suppliers','products',
     'series','inventory','assets','assets&id=a1','assets&id=new','vehicles','trips','settings','search&q=kunde','purchases&id=new&bon=1','purchases&id=p2','transactions&id=new'];
 
@@ -67,6 +67,7 @@ window.fetch = async (url, options = {}) => {
     : api === 'chat-apply' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'applied'}]}]}), records:[{...DATA.rows.find(row => row.id === 'pr1'), price:'350', revision:2}]}
     : api === 'features' ? {featuresOff:sent.off}
     : api === 'delete' ? {ok:true}
+    : api === 'catalog-translate' ? {translation:{title_en:'Hosting', unit_en:'year', description_en:''}}
     : api === 'reminder-done' ? {record:{...DATA.rows.find(row => row.id === sent.id), date:'2027-12-05', done_at:'2026-12-02', revision:2}}
     : api === 'backup-settings' ? (sent.passphrase === sent.passphrase_again ? {backup:{...DATA.backup, frequency:sent.frequency, keep:sent.keep, ready:true}} : {error:'Parolele nu se potrivesc.'})
     : api === 'chat-undo' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'undone'}]}]}), record:{...DATA.rows.find(row => row.id === 'pr1'), revision:3}, deleted:''}
@@ -525,6 +526,30 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const html = chatChanges({changes:[{n:0, action:'delete', kind:'products', id:'pr1', title:'Mentenanță site', fields:{}, before:{title:'Mentenanță site', price:'300'}, reason:'Dublură', status:'proposed', error:''}]}, 1);
     const box = document.createElement('div'); box.innerHTML = html;
     return /Șterge: Mentenanță site/.test(box.textContent) && box.querySelectorAll('del').length === 2 && box.querySelector('[data-decision=apply]');
+  });
+  await step('catalog form: language tabs, invoice preview, translation', async () => {
+    history.replaceState(null, '', '/products/pr1'); render(); await wait(20);
+    const form = document.getElementById('record-form');
+    const preview = () => form.querySelector('[data-product-preview]').textContent;
+    if (form.querySelector('#panel-ro').hidden || !form.querySelector('#panel-en').hidden || !/Mentenanță site \\/ Website maintenance/.test(preview()) || !/1 lună \\/ month × 300,00 EUR/.test(preview())
+      || !form.querySelector('.lang-missing').hidden || form.querySelector('input[name=type][value=Serviciu]').checked !== true) throw new Error('initial ' + preview());
+    form.querySelector('#tab-en').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft', bubbles:true}));
+    form.querySelector('#tab-ro').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
+    if (form.querySelector('#panel-en').hidden || form.querySelector('#tab-en').getAttribute('aria-selected') !== 'true') throw new Error('arrow keys');
+    form.elements.title_en.value = ''; form.elements.title_en.dispatchEvent(new Event('input', {bubbles:true}));
+    if (form.querySelector('.lang-missing').hidden) throw new Error('missing badge');
+    form.elements.title.value = ''; form.requestSubmit(); await wait(20);
+    if (form.querySelector('#panel-ro').hidden) throw new Error('invalid field tab');
+    history.replaceState(null, '', '/products/new'); render(); await wait(20);
+    const fresh = document.getElementById('record-form');
+    fresh.elements.title.value = 'Găzduire'; fresh.elements.unit.value = 'an'; fresh.elements.price.value = '250';
+    fresh.querySelector('[data-product=translate]').click(); await wait(60);
+    if (fresh.elements.title_en.value !== 'Hosting' || fresh.elements.unit_en.value !== 'year' || !/Găzduire \\/ Hosting/.test(fresh.querySelector('[data-product-preview]').textContent)) throw new Error('translate');
+    fresh.querySelector('input[name=type][value=Produs]').click();
+    fresh.requestSubmit(); await wait(60);
+    const saved = calls.filter(call => call.api === 'save').pop().body;
+    data.rows = data.rows.filter(row => row.id !== 'new1');
+    return saved.kind === 'products' && saved.title === 'Găzduire' && saved.title_en === 'Hosting' && saved.unit_en === 'year' && saved.type === 'Produs' && saved.price === '250' && saved.currency === 'RON';
   });
   await step('catalog list shows the price and unit', async () => {
     history.replaceState(null, '', '/products'); render(); await wait(20);

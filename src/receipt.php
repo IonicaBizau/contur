@@ -64,3 +64,26 @@ function receiptRead(PDO $db, string $image, array $categories, ?callable $http 
     }
     return $result;
 }
+
+// English wording for a catalog item, for bilingual invoices. Only fills in the form; the owner checks and saves.
+function catalogTranslate(PDO $db, array $input, ?callable $http = null): array
+{
+    $settings = scoutSettings($db);
+    if ($settings['api_key'] === '') {
+        throw new DomainException('Adaugă mai întâi cheia API pentru Claude sau OpenAI, în Asistent AI → Setări.');
+    }
+    $text = static fn(string $key, int $max): string => mb_substr(trim(is_string($input[$key] ?? null) ? $input[$key] : ''), 0, $max);
+    $source = ['title' => $text('title', 300), 'unit' => $text('unit', 40), 'description' => $text('description', 3000)];
+    if ($source['title'] === '') {
+        throw new DomainException('Scrie întâi denumirea în română.');
+    }
+    $system = 'Traduci în engleză texte de pe facturile unui freelancer din România, pentru clienți străini. Engleză de afaceri, scurtă și firească, cu majuscule doar unde e nevoie; '
+        . 'nu adaugi și nu scoți nimic, iar numele proprii și termenii tehnici rămân cum sunt. Răspunzi DOAR cu un obiect JSON valid.';
+    $user = "Tradu:\n" . json($source) . "\nUnitatea se scrie la singular, ca pe o factură (lună → month, oră → hour, buc → pcs). Câmpurile goale rămân goale.\n"
+        . 'Răspunde cu: {"title_en":"","unit_en":"","description_en":""}';
+    [$answer, , $usage] = scoutAsk(['searches' => '0'] + $settings, $system, $user, $http);
+    usageRecord(dbAlive($db), 'Traduceri', $usage);
+    $data = scoutParse($answer);
+    $clean = static fn(string $key, int $max, string $from): string => $source[$from] === '' ? '' : mb_substr(trim(is_string($data[$key] ?? null) ? $data[$key] : ''), 0, $max);
+    return ['title_en' => $clean('title_en', 300, 'title'), 'unit_en' => $clean('unit_en', 40, 'unit'), 'description_en' => $clean('description_en', 3000, 'description')];
+}

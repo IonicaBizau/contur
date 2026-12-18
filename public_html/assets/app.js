@@ -829,6 +829,69 @@ const requiredFields = {
     assets: ['date','amount','life'],
 };
 
+// Catalog item: type, price and currency, then the wording in two tabs (Romanian and English), and how the line looks on an invoice.
+function productFields(row) {
+    const type = row.type || 'Serviciu';
+    const text = (name, label, value, extra = '') => '<label class="field"><span>' + esc(label) + '</span><input name="' + name + '" value="' + esc(value || '') + '"' + extra + '></label>';
+    const area = (name, label, value) => '<label class="field wide"><span>' + esc(label) + '</span><textarea name="' + name + '" rows="3">' + esc(value || '') + '</textarea></label>';
+    const translate = data.scout?.hasKey && !featureOff('scout') ? '<button type="button" class="text-button" data-product="translate">✨ Tradu cu asistentul</button>' : '';
+    return '<div class="product-shared"><fieldset class="type-switch"><legend>Tip</legend>' + [['Serviciu','🛠'],['Produs','📦']].map(([value,icon]) =>
+            '<label class="chip-radio"><input type="radio" name="type" value="' + value + '"' + (type === value ? ' checked' : '') + '> ' + icon + ' ' + value + '</label>').join('') + '</fieldset>'
+        + '<div class="fields">' + text('price','Preț unitar',row.price,' inputmode="decimal" placeholder="Ex.: 300"') + text('currency','Monedă',row.currency || 'RON',' list="product-currencies" maxlength="3"') + '</div>'
+        + '<datalist id="product-currencies">' + ['RON','EUR','USD','GBP','CHF'].map(code => '<option value="' + code + '">').join('') + '</datalist></div>'
+        + '<div class="lang-tabs" role="tablist" aria-label="Limba textului">'
+        + '<button type="button" role="tab" id="tab-ro" aria-controls="panel-ro" aria-selected="true">🇷🇴 Română</button>'
+        + '<button type="button" role="tab" id="tab-en" aria-controls="panel-en" aria-selected="false" tabindex="-1">🇬🇧 English <span class="lang-missing"' + (row.title_en ? ' hidden' : '') + '>lipsește</span></button></div>'
+        + '<div class="lang-panel" role="tabpanel" id="panel-ro" aria-labelledby="tab-ro"><div class="fields">' + text('title','Denumire',row.title,' required') + text('unit','Unitate',row.unit,' placeholder="Ex.: lună, oră, buc"')
+        + area('description','Descriere detaliată · Opțional',row.description) + '</div></div>'
+        + '<div class="lang-panel" role="tabpanel" id="panel-en" aria-labelledby="tab-en" hidden><p class="form-help">Apare pe facturile bilingve, sub textul în română. ' + translate + '</p><div class="fields">'
+        + text('title_en','Name',row.title_en,' placeholder="Ex.: Website maintenance"') + text('unit_en','Unit',row.unit_en,' placeholder="Ex.: month, hour, pcs"')
+        + area('description_en','Detailed description · Optional',row.description_en) + '</div></div>'
+        + '<div class="product-preview"><p class="eyebrow">Așa apare pe factură</p><div data-product-preview aria-live="polite"></div></div>';
+}
+
+function bindProductForm(form) {
+    const tabs = [...form.querySelectorAll('[role=tab]')];
+    const show = tab => {
+        tabs.forEach(other => { const on = other === tab; other.setAttribute('aria-selected',String(on)); other.tabIndex = on ? 0 : -1; q('#' + other.getAttribute('aria-controls'),form).hidden = !on; });
+    };
+    tabs.forEach((tab,index) => {
+        tab.addEventListener('click',() => show(tab));
+        tab.addEventListener('keydown',event => {
+            if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
+            const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+            show(next);
+            next.focus();
+        });
+    });
+    // A required field in the hidden tab: show that tab, so the browser can point at it.
+    form.addEventListener('invalid',event => { const panel = event.target.closest('[role=tabpanel]'); if (panel?.hidden) show(q('#' + panel.getAttribute('aria-labelledby'),form)); },true);
+    const preview = () => {
+        const value = name => form.elements[name]?.value.trim() || '';
+        const both = (ro, en) => esc(ro) + (en ? '<span class="preview-en"> / ' + esc(en) + '</span>' : '');
+        const price = Number(value('price').replace(',','.'));
+        q('[data-product-preview]',form).innerHTML = '<div class="preview-line"><div><strong>' + both(value('title') || 'Denumirea serviciului', value('title_en')) + '</strong>'
+            + (value('description') || value('description_en') ? '<small>' + both(value('description'), value('description_en')) + '</small>' : '') + '</div>'
+            + '<div class="num">1 ' + both(value('unit') || 'buc', value('unit_en')) + ' × ' + (price ? format(price) : '—') + ' ' + esc((value('currency') || 'RON').toUpperCase()) + '</div></div>';
+        q('.lang-missing',form).hidden = Boolean(value('title_en'));
+    };
+    form.addEventListener('input',preview);
+    preview();
+    q('[data-product=translate]',form)?.addEventListener('click',async event => {
+        const button = event.currentTarget;
+        if (!form.elements.title.value.trim()) { show(tabs[0]); form.elements.title.focus(); return toast('Scrie întâi denumirea în română.','error'); }
+        button.disabled = true;
+        button.textContent = 'Traduc…';
+        try {
+            const {translation} = await api('catalog-translate',{title:form.elements.title.value, unit:form.elements.unit.value, description:form.elements.description.value});
+            for (const name of ['title_en','unit_en','description_en']) if (translation[name]) form.elements[name].value = translation[name];
+            preview();
+            toast('Verifică traducerea, apoi salvează');
+        } catch (failure) { toast(failure.message,'error'); }
+        finally { button.disabled = false; button.textContent = '✨ Tradu cu asistentul'; }
+    });
+}
+
 function standardForm(page, row) {
     const [title,singular,fields] = data.modules[page];
     if (page === 'reminders' && !row.id) { row.repeat ||= 'Anual'; row.lead ||= '14'; }
@@ -848,7 +911,7 @@ function standardForm(page, row) {
         return field(key,label,val,['date','expires'].includes(key) ? 'date' : key === 'period' ? 'month' : 'text',required);
     };
     const entries = Object.entries(fields);
-    const controls = page === 'clients' ? clientFields(row) : '<div class="fields">'
+    const controls = page === 'clients' ? clientFields(row) : page === 'products' ? productFields(row) : '<div class="fields">'
         + entries.filter(([key]) => !optional.includes(key)).map(control).join('')
         + (page === 'suppliers' ? '<div class="field company-lookup">' + button('🔎 Completează din ANAF / VIES','company-lookup') + '</div>' : '') + '</div>'
         + (page === 'suppliers' ? '<p class="company-status" role="status"></p>' : '')
@@ -5173,6 +5236,7 @@ function render() {
         form.elements.currency.addEventListener('change',update);
         update();
     }
+    if (page === 'products' && q('#record-form')) bindProductForm(q('#record-form'));
     if (page === 'purchases' && q('#record-form')) {
         const form = q('#record-form');
         // "Paid": show the payment date and method; the payment date follows the purchase date until changed.

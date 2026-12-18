@@ -51,11 +51,19 @@ $openai = static function (string $url, array $headers, string $body) use (&$req
 $read = receiptRead($db, $photo, $categories, $openai);
 if (end($requests)['input'][0]['content'][0] !== ['type' => 'input_image', 'image_url' => $photo] || $read['amount'] !== '10' || $read['warnings'] !== []) $fail('OpenAI: ' . json_encode(end($requests)));
 
+// English wording for a catalog item.
+saveScoutSettings($db, ['provider' => 'anthropic', 'api_key' => 'sk-ant-' . str_repeat('x', 40)]);
+$answer = ['title_en' => 'Website maintenance', 'unit_en' => 'month', 'description_en' => 'Invented text'];
+try { catalogTranslate($db, ['title' => ' '], $claude); $fail('Fără denumire.'); } catch (DomainException) {}
+$translated = catalogTranslate($db, ['title' => 'Mentenanță site', 'unit' => 'lună', 'description' => ''], $claude);
+if ($translated !== ['title_en' => 'Website maintenance', 'unit_en' => 'month', 'description_en' => ''] || isset(end($requests)['tools']) || !str_contains(end($requests)['messages'][0]['content'], 'Mentenanță site')) $fail('Traducerea: ' . json_encode($translated));
+saveScoutSettings($db, ['provider' => 'openai', 'api_key' => 'sk-proj-' . str_repeat('y', 40)]);
+
 // What it costs: Claude by its price list, OpenAI counted without a price.
 if (abs(usageCost(['model' => 'claude-opus-5-5', 'input' => 1_000_000, 'output' => 100_000, 'cache_read' => 1_000_000, 'cache_write' => 0, 'searches' => 10]) - (4 + 2 + 0.2 + 0.1)) > 0.0001) $fail('Prețul Opus 5.5.');
 if (usageCost(['model' => 'gpt-6.3-astra', 'input' => 10]) !== null) $fail('Preț necunoscut.');
 $month = usageSummary($db)['current'];
-if ($month['requests'] !== 3 || $month['unknown'] !== 1 || abs($month['cost'] - 2 * (2000 * 4 + 200 * 20) / 1_000_000) > 0.0001 || $month['by']['Bon citit din poză']['requests'] !== 3) $fail('Costul lunii: ' . json_encode($month));
+if ($month['requests'] !== 4 || $month['unknown'] !== 1 || abs($month['cost'] - 3 * (2000 * 4 + 200 * 20) / 1_000_000) > 0.0001 || $month['by']['Bon citit din poză']['requests'] !== 3 || $month['by']['Traduceri']['requests'] !== 1) $fail('Costul lunii: ' . json_encode($month));
 usageRecord($db, 'Conversații', ['model' => 'claude-opus-5-5', 'input' => 1000, 'output' => 0], new DateTimeImmutable('first day of last month'));
 if (usageSummary($db)['previous']['requests'] !== 1 || usageSummary($db)['projected'] < $month['cost']) $fail('Luna trecută și estimarea.');
 echo "Receipt and cost tests passed.\n";
