@@ -25,12 +25,14 @@ $other = parseAnafCompany($cluj);
 if ($other['city'] !== 'Mun. Cluj-Napoca' || $other['county'] !== 'CJ' || !$other['inactive'] || $other['title'] !== 'FIRMĂ CU ȘI ȚĂ SRL') $fail('ANAF Cluj: ' . json_encode($other, JSON_UNESCAPED_UNICODE));
 if (parseAnafCompany(['found' => [], 'notFound' => [99]]) !== null) $fail('CUI inexistent.');
 
-$vies = parseVies(['isValid' => true, 'name' => 'EXAMPLE  GMBH', 'address' => "MUSTERSTR. 1\n10115 BERLIN", 'vatNumber' => '123456789'], 'DE');
-if ($vies !== ['valid' => true, 'title' => 'EXAMPLE GMBH', 'address' => 'MUSTERSTR. 1 10115 BERLIN', 'country' => 'DE', 'taxid' => 'DE123456789', 'type' => 'Firmă', 'source' => 'VIES']) $fail('VIES: ' . json_encode($vies));
-$hidden = parseVies(['isValid' => true, 'name' => '---', 'address' => '---', 'vatNumber' => '999'], 'GR');
-if ($hidden['title'] !== '' || $hidden['taxid'] !== 'EL999') $fail('VIES fără date / Grecia.');
-if (parseVies(['isValid' => false, 'vatNumber' => '1'], 'FR')['valid'] !== false) $fail('VIES invalid.');
-if (parseVies(['error' => 'MS_UNAVAILABLE'], 'FR') !== null) $fail('VIES indisponibil.');
-if (parseVies(['isValid' => false, 'userError' => 'MS_UNAVAILABLE', 'vatNumber' => '1'], 'FR') !== null) $fail('MS_UNAVAILABLE nu înseamnă cod invalid.');
-if (parseVies(['isValid' => false, 'userError' => 'INVALID', 'vatNumber' => '1'], 'FR')['valid'] !== false) $fail('INVALID rămâne invalid.');
+// VIES check-vat-number (official answer shape, as returned on 2026-12-22).
+$vies = parseViesCheck(['countryCode' => 'LT', 'vatNumber' => '100014934011', 'requestDate' => '2026-12-22T04:59:34.428Z', 'valid' => true, 'requestIdentifier' => 'WAPIAAAAW1',
+    'name' => 'UAB  "Data troops"', 'address' => "Švitrigailos g. 32,\nVilniaus m.", 'traderName' => '---']);
+if ($vies !== ['valid' => true, 'request_date' => '2026-12-22T04:59:34.428Z', 'request_id' => 'WAPIAAAAW1', 'name' => 'UAB "Data troops"', 'address' => 'Švitrigailos g. 32, Vilniaus m.', 'code' => 'LT100014934011']) $fail('VIES: ' . json_encode($vies, JSON_UNESCAPED_UNICODE));
+$hidden = parseViesCheck(['countryCode' => 'EL', 'vatNumber' => '999', 'valid' => false, 'requestIdentifier' => '', 'name' => '---', 'address' => '---']);
+if ($hidden['valid'] !== false || $hidden['name'] !== '' || $hidden['request_id'] !== '' || $hidden['code'] !== 'EL999') $fail('VIES invalid / fără date.');
+try { parseViesCheck(['actionSucceed' => false, 'errorWrappers' => [['error' => 'MS_UNAVAILABLE']]]); $fail('O eroare VIES nu înseamnă cod invalid.'); }
+catch (DomainException $error) { if (!str_contains($error->getMessage(), 'MS_UNAVAILABLE')) $fail('Mesajul erorii VIES: ' . $error->getMessage()); }
+if (euVatCode('100014934011', 'LT') !== 'LT100014934011' || euVatCode('lt 1000-1493-4011', 'LT') !== 'LT100014934011' || euVatCode('123', 'GR') !== 'EL123') $fail('Prefixul codului TVA UE.');
+if (euCountry('GB') || euCountry('RO') || !euCountry('LT') || euCountry('US')) $fail('GB și RO nu sunt „alt stat UE”.');
 echo "Company lookup tests passed.\n";

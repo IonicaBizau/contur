@@ -80,6 +80,7 @@ function saveStandard(PDO $db, string $kind, array $input, ?array $existing): ar
         $values['deductible'] = money($values['deductible']);
     }
     if ($kind === 'clients') {
+        $values = clientVies($values, $existing) + $values;
         $values['county'] = strtoupper(preg_replace('/^RO-/i', '', $values['county']));
         if ($values['county'] !== '' && !in_array($values['county'], EF_COUNTIES, true)) {
             throw new DomainException('Alege județul din listă.');
@@ -313,6 +314,7 @@ function saveInvoice(PDO $db, array $input, ?array $existing, bool $issue, bool 
     $values['status'] = 'Ciornă';
     $values['attachments'] = $existing['attachments'] ?? [];
     $values['correction'] = $existing['correction'] ?? '';
+    $values['replaces'] = $existing['replaces'] ?? '';
     if ($issue) {
         if (!dateValue($values['date']) || !dateValue($values['due']) || $values['due'] < $values['date']
             || $values['lines'] === [] || $values['rate'] <= 0) {
@@ -331,6 +333,8 @@ function saveInvoice(PDO $db, array $input, ?array $existing, bool $issue, bool 
         if (empty($values['issuer']['taxid']) || empty($values['issuer']['address'])) {
             throw new DomainException('Completează CUI-ul și adresa emitentului în Setări.');
         }
+        // The VAT regime and its mention are decided now and kept: later changes to the client do not touch this invoice.
+        $values = regimeSnapshot($db, $values, $client, $values['issuer']) + $values;
         if ($amend) {
             // Same number; the date must keep the series in chronological order.
             $neighbour = static function (string $sql) use ($db, $existing): ?array {
@@ -483,6 +487,64 @@ function depreciation(array $rows, string $year): string
     return $total;
 }
 
+// The gross minimum wage the CAS and CASS thresholds of an income year are counted in, with the act that set it.
+// Since 2025 the Fiscal Code (art. 135^1) takes the wage in force on 1 January of the income year; before, the one in force
+// at the D212 deadline (25 May of the same year), the same amounts here. A raise later in the year (e.g. 4.325 lei from
+// 1 July 2026, HG 146/2026) counts only from the next year. ANAF confirms 4.050 lei for 2026 (material informativ, 23.11.2026).
+// Add a year when its Government decision is published in Monitorul Oficial (TODO: de confirmat cu contabilul la fiecare an nou).
+const MINIMUM_WAGES = [
+    '2021' => ['lei' => 2300, 'act' => 'HG 4/2021'],
+    '2022' => ['lei' => 2550, 'act' => 'HG 1071/2021'],
+    '2023' => ['lei' => 3000, 'act' => 'HG 1447/2022'],
+    '2024' => ['lei' => 3300, 'act' => 'HG 900/2023'],
+    '2025' => ['lei' => 4050, 'act' => 'HG 1506/2024'],
+    '2026' => ['lei' => 4050, 'act' => 'HG 1506/2024'],
+    '2027' => ['lei' => 4325, 'act' => 'HG 146/2026'],
+];
+// The CASS base of a PFA in the real system: the net income, at least 6 and at most this many minimum wages.
+// 60 for 2023-2024, 72 from 2025 (OUG 156/2024). Before 2023 CASS followed other rules: the sheet says so.
+const CASS_MAXIMUM_WAGES = ['2023' => 60, '2024' => 60, '2025' => 72];
+
+// The wage of a year; a year not in the list takes the last known one, marked as not confirmed.
+function minimumWage(string $year): array
+{
+    $known = MINIMUM_WAGES[$year] ?? null;
+    if ($known) {
+        return $known + ['year' => $year, 'confirmed' => true];
+    }
+    $years = array_keys(MINIMUM_WAGES);
+    $nearest = (int) $year < (int) $years[0] ? $years[0] : end($years);
+    return MINIMUM_WAGES[$nearest] + ['year' => $year, 'confirmed' => false];
+}
+
+function cassMaximumWages(string $year): int
+{
+    $maximum = 60;
+    foreach (CASS_MAXIMUM_WAGES as $from => $count) {
+        if ((int) $year >= (int) $from) {
+            $maximum = $count;
+        }
+    }
+    return $maximum;
+}
+
+// The CAS base the law asks for at a net income: 24 minimum wages from 24, 12 from 12, none below (optional then).
+function casRequiredBase(float $net, int $minimum): int
+{
+    return $net >= 24 * $minimum ? 24 * $minimum : ($net >= 12 * $minimum ? 12 * $minimum : 0);
+}
+
+// Benefits deductible only up to a yearly cap, in one place: the Annual taxes page and the home-page tasks show how much
+// of each is used and how much is left. eur: a cap per person and year, in euro; percent: a share of the calculation base
+// (gross income minus the other deductible costs). category and words recognise the payments (words without diacritics).
+// TODO: de confirmat cu contabilul, pentru fiecare an (valorile din ghidurile fiscale actuale).
+const TAX_CAPS = [
+    'sport' => ['eur' => 100, 'category' => 'Abonament sport', 'words' => ['abonament sala', 'fitness', 'gym', 'world class', '18gym', 'piscina', 'abonament sport', '7card']],
+    'medical' => ['eur' => 400, 'category' => 'Abonament medical', 'words' => ['regina maria', 'medlife', 'sanador', 'medicover', 'abonament medical', 'asigurare de sanatate', 'asigurare medicala']],
+    'pension' => ['eur' => 400, 'category' => 'Pensie facultativă', 'words' => ['pensie facultativa', 'pilon iii', 'pilonul iii', 'pensii facultative']],
+    'protocol' => ['percent' => 2, 'category' => 'Protocol', 'words' => ['protocol']],
+];
+
 function estimate2026(array $rows, array $input): array
 {
     $net = (float) summary($rows, '2026')['net'];
@@ -499,20 +561,21 @@ function estimate2026(array $rows, array $input): array
             throw new DomainException('Răspunde la fiecare întrebare fiscală.');
         }
     }
-    $calculate = static function (float $net) use ($input, $loss, $paid, $elected): array {
-        $minimum = 4050;
-        $casMinimum = $net >= 24 * $minimum ? 24 * $minimum : ($net >= 12 * $minimum ? 12 * $minimum : 0);
+    $minimum = minimumWage('2026')['lei'];
+    $cassMaximum = cassMaximumWages('2026');
+    $calculate = static function (float $net) use ($input, $loss, $paid, $elected, $minimum, $cassMaximum): array {
+        $casMinimum = casRequiredBase($net, $minimum);
         $casBase = $input['cas_exempt'] === 'Da' ? 0 : max($casMinimum, $elected > 0 ? max($elected, 12 * $minimum) : 0);
         $cas = round($casBase * .25);
-        $cassBase = min(max($net, 0), 72 * $minimum);
+        $cassBase = min(max($net, 0), $cassMaximum * $minimum);
         $cassFromNet = round($cassBase * .10);
-        $cass = $net > 0 && $input['cass_exception'] !== 'Da' ? max($cassFromNet, 2430) : $cassFromNet;
+        $cass = $net > 0 && $input['cass_exception'] !== 'Da' ? max($cassFromNet, round(6 * $minimum * .10)) : $cassFromNet;
         $allowedLoss = min(max($net, 0) * .70, $loss);
         $taxable = max(0, $net - $allowedLoss - $cas - $cassFromNet);
         $tax = $input['income_exempt'] === 'Da' ? 0 : round($taxable * .10);
         $total = $cas + $cass + $tax;
         $remaining = max(0, $total - $paid);
-        return compact('net', 'casMinimum', 'casBase', 'cas', 'cassBase', 'cassFromNet', 'cass', 'allowedLoss', 'taxable', 'tax', 'total', 'remaining');
+        return compact('net', 'minimum', 'casMinimum', 'casBase', 'cas', 'cassBase', 'cassFromNet', 'cass', 'allowedLoss', 'taxable', 'tax', 'total', 'remaining');
     };
     return [
         'actual' => $calculate($net),
@@ -977,6 +1040,91 @@ function runRecurringLocked(PDO $db, DateTimeImmutable $today, string $month): a
 }
 
 // ---------- Invoice e-mail ----------
+// The person behind the PFA, as forms ask for them (D212, statements, contracts): kept apart from the PFA profile and never
+// sent to the AI assistant. Every field is optional; what is given must be valid.
+const HOLDER_FIELDS = ['name' => 120, 'cnp' => 20, 'address' => 200, 'city' => 80, 'county' => 2, 'postal' => 6, 'id_doc' => 60, 'phone' => 40, 'email' => 120];
+
+function holder(PDO $db): array
+{
+    $saved = json_decode(setting($db, 'holder') ?: '{}', true) ?: [];
+    $holder = [];
+    foreach (array_keys(HOLDER_FIELDS) as $key) {
+        $holder[$key] = (string) ($saved[$key] ?? '');
+    }
+    return $holder;
+}
+
+// A Romanian CNP: 13 digits, a valid date of birth and the control digit (weights 279146358279).
+function cnpValid(string $cnp): bool
+{
+    if (!preg_match('/^[1-9]\d{12}$/D', $cnp)) {
+        return false;
+    }
+    $century = ['1' => 1900, '2' => 1900, '3' => 1800, '4' => 1800, '5' => 2000, '6' => 2000, '7' => 1900, '8' => 1900, '9' => 1900][$cnp[0]];
+    if (!checkdate((int) substr($cnp, 3, 2), (int) substr($cnp, 5, 2), $century + (int) substr($cnp, 1, 2))) {
+        return false;
+    }
+    $sum = 0;
+    foreach (str_split('279146358279') as $index => $weight) {
+        $sum += (int) $cnp[$index] * (int) $weight;
+    }
+    $control = $sum % 11 === 10 ? 1 : $sum % 11;
+    return $control === (int) $cnp[12];
+}
+
+function saveHolder(PDO $db, array $input): array
+{
+    $holder = holder($db);
+    foreach (HOLDER_FIELDS as $key => $max) {
+        if (!array_key_exists($key, $input)) {
+            continue;    // a form that does not show a field keeps it
+        }
+        $value = preg_replace('/\s+/u', ' ', trim(is_string($input[$key]) ? $input[$key] : ''));
+        if (mb_strlen($value) > $max) {
+            throw new DomainException('Câmpul „' . $key . '” este prea lung.');
+        }
+        $holder[$key] = $value;
+    }
+    $holder['cnp'] = str_replace(' ', '', $holder['cnp']);
+    if ($holder['cnp'] !== '' && !cnpValid($holder['cnp'])) {
+        throw new DomainException('CNP-ul nu este valid: verifică cele 13 cifre.');
+    }
+    if ($holder['county'] !== '' && !in_array($holder['county'], EF_COUNTIES, true)) {
+        throw new DomainException('Alege județul din listă.');
+    }
+    if ($holder['postal'] !== '' && !preg_match('/^\d{6}$/D', $holder['postal'])) {
+        throw new DomainException('Codul poștal are 6 cifre.');
+    }
+    if ($holder['email'] !== '' && !filter_var($holder['email'], FILTER_VALIDATE_EMAIL)) {
+        throw new DomainException('Adresa de e-mail nu este validă.');
+    }
+    query($db, 'DELETE FROM settings WHERE name = ?', ['holder']);
+    query($db, 'INSERT INTO settings VALUES (?, ?)', ['holder', json($holder)]);
+    return $holder;
+}
+
+// A HEIC/HEIF photo turned into JPEG in place, when the server's Imagick can read HEIC (not every host has it).
+function heicToJpeg(string $path): bool
+{
+    if (!class_exists('Imagick') || !\Imagick::queryFormats('HEI*')) {
+        return false;
+    }
+    try {
+        $image = new \Imagick($path);
+        if (method_exists($image, 'autoOrient')) {
+            $image->autoOrient();    // the phone's rotation is in the metadata; JPEG viewers would ignore it
+        }
+        $image->setImageFormat('jpeg');
+        $image->setImageCompressionQuality(90);
+        $image->stripImage();
+        $done = $image->writeImage($path);
+        $image->clear();
+        return $done && (new finfo(FILEINFO_MIME_TYPE))->file($path) === 'image/jpeg';
+    } catch (\Throwable) {
+        return false;
+    }
+}
+
 // Builds a MIME message with the invoice as a standalone HTML page and, when available, ANAF's PDF rendering.
 function invoiceEmail(array $invoice, array $profile, array $input, string $css, ?string $pdf): array
 {
@@ -1045,21 +1193,6 @@ function parseAnafCompany(array $response): ?array
     ];
 }
 
-// Reads the VIES REST answer for an EU VAT number.
-function parseVies(array $response, string $country): ?array
-{
-    $error = strtoupper((string) ($response['userError'] ?? ''));
-    if (!array_key_exists('isValid', $response) || ($error !== '' && !in_array($error, ['VALID', 'INVALID'], true))) {
-        return null;    // e.g. MS_UNAVAILABLE, MS_MAX_CONCURRENT_REQ, TIMEOUT
-    }
-    $clean = static fn($value): string => trim(preg_replace('/\s+/', ' ', in_array($value, ['---', null], true) ? '' : (string) $value));
-    $address = $clean($response['address'] ?? '');
-    return [
-        'valid' => (bool) $response['isValid'], 'title' => $clean($response['name'] ?? ''), 'address' => $address, 'country' => $country,
-        'taxid' => ($country === 'GR' ? 'EL' : $country) . preg_replace('/[^A-Za-z0-9]/', '', (string) ($response['vatNumber'] ?? '')), 'type' => 'Firmă', 'source' => 'VIES',
-    ];
-}
-
 // ---------- Register of receipts and payments ----------
 // Rows in the official layout: cash and bank columns, one line per transaction, sorted by date.
 function registerLines(array $transactions): array
@@ -1076,7 +1209,7 @@ function registerLines(array $transactions): array
     return $lines;
 }
 
-const REGISTER_HEADER = ['Nr.', 'Data', 'Document', 'Explicații', 'Încasări numerar', 'Încasări bancă', 'Plăți numerar', 'Plăți bancă'];
+const REGISTER_HEADER = ['Nr.', 'Data', 'Document', 'Explicații', 'Încasări numerar (lei)', 'Încasări bancă (lei)', 'Plăți numerar (lei)', 'Plăți bancă (lei)'];
 
 // ---------- Package for the accountant ----------
 // A ZIP with CSV registers, e-Factura XML files and attached documents for a month (YYYY-MM) or a year (YYYY).
@@ -1239,6 +1372,255 @@ function monthlyDigest(array $rows, array $profile, DateTimeImmutable $today): ?
         $lines[] = 'De depus D301 până pe ' . $deadline . ': servicii din străinătate ' . $money($base) . ', TVA ' . $money(round($base * 0.21)) . '.';
     }
     $lines[] = '';
-    $lines[] = 'Detalii în Contur: Acasă, TVA UE și Raport anual.';
+    $lines[] = 'Detalii în Contur: Acasă, TVA UE și Rapoarte.';
     return implode("\n", $lines) . "\n";
+}
+
+// ---------- EU VAT: VIES status on the client, the invoice's VAT regime, corrections ----------
+// The texts printed on invoices are settings, because their exact wording is confirmed with the accountant.
+const VIES_STATUSES = ['valid', 'invalid', 'neverificat', 'nu se aplică'];
+// The other EU member states (GR is Greece; its VAT codes start with EL). GB is outside the EU.
+const VIES_EU = ['AT','BE','BG','CY','CZ','DE','DK','EE','EL','GR','ES','FI','FR','HR','HU','IE','IT','LT','LU','LV','MT','NL','PL','PT','SE','SI','SK'];
+const VIES_URL = 'https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number';    // POST, Vies on-the-Web (swagger_publicVAT.yaml)
+const INVOICE_MENTIONS = [
+    // TODO: de confirmat cu contabilul (formularea exactă a fiecărei mențiuni).
+    'reverse' => 'Taxare inversă · art. 278 alin. (2) Cod fiscal',
+    'reverse_en' => 'Reverse charge · Art. 278(2) Romanian Fiscal Code',
+    'exempt_310' => 'Scutit de TVA conform art. 310 Cod fiscal',
+    'exempt_310_en' => 'VAT exempt under Art. 310 Romanian Fiscal Code',
+    'outside_eu' => 'Operațiune neimpozabilă în România · art. 278 alin. (2) Cod fiscal',
+    'outside_eu_en' => 'Not subject to VAT in Romania · Art. 278(2) Romanian Fiscal Code',
+    'vies_days' => '30',
+];
+
+function euCountry(string $country): bool
+{
+    $country = strtoupper($country);
+    return in_array($country, VIES_EU, true);
+}
+
+// The EU VAT code with its country prefix (EL for Greece), from what was typed with or without the prefix.
+function euVatCode(string $code, string $country): string
+{
+    $code = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $code));
+    $prefix = strtoupper($country) === 'GR' ? 'EL' : strtoupper($country);
+    return $code === '' ? '' : (str_starts_with($code, $prefix) ? $code : $prefix . $code);
+}
+
+function invoiceMentions(PDO $db): array
+{
+    $saved = json_decode(setting($db, 'invoice_mentions') ?: '{}', true) ?: [];
+    return array_merge(INVOICE_MENTIONS, array_intersect_key(array_map('strval', $saved), INVOICE_MENTIONS));
+}
+
+function saveInvoiceMentions(PDO $db, array $input): array
+{
+    $values = [];
+    foreach (INVOICE_MENTIONS as $key => $default) {
+        $value = trim((string) ($input[$key] ?? $default));
+        if (mb_strlen($value) > 500) {
+            throw new DomainException('O mențiune poate avea cel mult 500 de caractere.');
+        }
+        $values[$key] = $value;
+    }
+    if (!preg_match('/^\d{1,4}$/D', $values['vies_days']) || (int) $values['vies_days'] < 1) {
+        throw new DomainException('Introdu numărul de zile după care verificarea VIES se reface (de exemplu 30).');
+    }
+    $values['vies_days'] = (string) (int) $values['vies_days'];
+    query($db, 'DELETE FROM settings WHERE name = ?', ['invoice_mentions']);
+    query($db, 'INSERT INTO settings VALUES (?, ?)', ['invoice_mentions', json($values)]);
+    return $values;
+}
+
+// The VIES fields of a client being saved: the EU VAT code is kept apart from the local tax code (NIP, NIF, EIN…),
+// which is never sent to VIES. A changed code or country needs a new check.
+function clientVies(array $values, ?array $existing): array
+{
+    $country = strtoupper($values['country'] ?: 'RO');
+    if (!euCountry($country)) {
+        return ['vat_code' => '', 'vies_status' => $country === 'RO' ? '' : 'nu se aplică', 'vies_checked_at' => '', 'vies_proof' => []];
+    }
+    $code = euVatCode($values['vat_code'] ?? '', $country);
+    if ($code !== '' && !preg_match('/^[A-Z]{2}[A-Z0-9]{2,13}$/D', $code)) {
+        throw new DomainException('Codul TVA UE are forma prefix de țară + număr, de exemplu LT100014934011.');
+    }
+    if ($existing && ($existing['vat_code'] ?? '') === $code && strtoupper((string) ($existing['country'] ?? '')) === $country && ($existing['vies_status'] ?? '') !== '') {
+        return ['vat_code' => $code, 'vies_status' => $existing['vies_status'], 'vies_checked_at' => $existing['vies_checked_at'] ?? '', 'vies_proof' => $existing['vies_proof'] ?? []];
+    }
+    return ['vat_code' => $code, 'vies_status' => $code === '' ? 'invalid' : 'neverificat', 'vies_checked_at' => '', 'vies_proof' => $code === '' ? ['note' => 'Fără cod TVA UE'] : []];
+}
+
+// One answer of POST check-vat-number. Errors come as {actionSucceed:false, errorWrappers:[{error}]}.
+function parseViesCheck(array $response): array
+{
+    if (($response['actionSucceed'] ?? true) === false || !array_key_exists('valid', $response)) {
+        $code = (string) ($response['errorWrappers'][0]['error'] ?? 'necunoscută');
+        throw new DomainException('VIES nu a putut verifica acum codul (eroare ' . $code . '). Serviciul statului membru poate fi indisponibil; încearcă mai târziu.');
+    }
+    $clean = static fn($value): string => trim(preg_replace('/\s+/', ' ', in_array($value, ['---', null], true) ? '' : (string) $value));
+    return ['valid' => (bool) $response['valid'], 'request_date' => (string) ($response['requestDate'] ?? ''), 'request_id' => $clean($response['requestIdentifier'] ?? ''),
+        'name' => $clean($response['name'] ?? ''), 'address' => $clean($response['address'] ?? ''), 'code' => (string) ($response['countryCode'] ?? '') . (string) ($response['vatNumber'] ?? '')];
+}
+
+// Asks VIES about an EU VAT code. With the PFA's own VAT code as requester, VIES also returns a consultation number.
+function viesCheck(string $code, string $requester = ''): array
+{
+    $request = ['countryCode' => substr($code, 0, 2), 'vatNumber' => substr($code, 2)];
+    $requester = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $requester));
+    $send = static function (array $body): array {
+        [$status, $answer] = efHttp('POST', VIES_URL, ['Content-Type: application/json', 'Accept: application/json'], json_encode($body), 20);
+        if ($status !== 200) {
+            throw new DomainException('VIES nu răspunde acum (HTTP ' . $status . '). Încearcă mai târziu.');
+        }
+        return json_decode($answer, true) ?: [];
+    };
+    $response = $requester !== '' ? $send($request + ['requesterMemberStateCode' => substr($requester, 0, 2), 'requesterNumber' => substr($requester, 2)]) : $send($request);
+    $requesterRefused = ($response['errorWrappers'][0]['error'] ?? '') === 'INVALID_REQUESTER_INFO';
+    if ($requesterRefused) {
+        $response = $send($request);    // the check still counts; only the consultation number is missing
+    }
+    return parseViesCheck($response) + ['requester_refused' => $requesterRefused];
+}
+
+// Saves the outcome of a VIES check on the client, with the proof.
+function recordViesCheck(PDO $db, array $client, array $result): array
+{
+    $values = array_diff_key($client, array_flip(['id', 'kind', 'revision']));
+    $values['vies_status'] = $result['valid'] ? 'valid' : 'invalid';
+    $values['vies_checked_at'] = date(DATE_ATOM);
+    $values['vies_proof'] = array_filter(['checked_at' => $values['vies_checked_at'], 'request_date' => $result['request_date'], 'request_id' => $result['request_id'],
+        'name' => $result['name'], 'address' => $result['address'], 'code' => $client['vat_code'],
+        'note' => !empty($result['requester_refused']) ? 'Fără număr de consultare: VIES nu a acceptat codul de TVA al PFA ca solicitant.' : ''], static fn($value): bool => $value !== '');
+    return writeRecord($db, 'clients', $values, $client);
+}
+
+// The VAT regime of a service invoice, from the client as it is now. Saved on the invoice when it is issued.
+function invoiceRegime(array $client, array $issuer, array $mentions): array
+{
+    $country = strtoupper((string) ($client['country'] ?? '')) ?: 'RO';
+    $regime = static fn(string $key): array => ['vat_regime' => $key, 'vat_mention' => $mentions[$key] ?? '', 'vat_mention_en' => $mentions[$key . '_en'] ?? ''];
+    if ($country === 'RO') {
+        return ['vat_regime' => 'ro', 'vat_mention' => '', 'vat_mention_en' => ''];    // unchanged: the lines carry their own VAT
+    }
+    if (!euCountry($country)) {
+        return $regime('outside_eu');
+    }
+    if (($client['vies_status'] ?? '') === 'valid' && ($client['vat_code'] ?? '') !== '' && ($client['type'] ?? '') !== 'Persoană fizică') {
+        return $regime('reverse');
+    }
+    // No valid VIES code: the place of supply is Romania. A normal VAT payer keeps the VAT on the lines instead.
+    return ($issuer['vat_payer'] ?? '') === 'Da' ? ['vat_regime' => 'ro', 'vat_mention' => '', 'vat_mention_en' => ''] : $regime('exempt_310');
+}
+
+// What an issued invoice keeps of the VAT regime and of the client's VIES status at that moment.
+function regimeSnapshot(PDO $db, array $values, array $client, array $issuer): array
+{
+    if (($values['correction'] ?? '') !== '') {
+        // A storno repeats the regime of the invoice it cancels.
+        foreach (records($db, 'invoices') as $original) {
+            if (($original['title'] ?? '') === $values['correction'] && ($original['status'] ?? '') === 'Emisă') {
+                if (!empty($original['vat_regime'])) {
+                    return array_intersect_key($original, array_flip(['vat_regime', 'vat_mention', 'vat_mention_en', 'vies_at_issue']));
+                }
+                break;
+            }
+        }
+    }
+    return invoiceRegime($client, $issuer, invoiceMentions($db)) + ['vies_at_issue' => ['status' => $client['vies_status'] ?? '', 'checked_at' => $client['vies_checked_at'] ?? '',
+        'request_id' => $client['vies_proof']['request_id'] ?? '', 'vat_code' => $client['vat_code'] ?? '']];
+}
+
+// A storno draft for an issued invoice: same lines in minus, today, at the original rate. One per invoice.
+function stornoDraft(PDO $db, array $invoice): array
+{
+    if (($invoice['status'] ?? '') !== 'Emisă') {
+        throw new DomainException('Alege o factură emisă.');
+    }
+    if (($invoice['correction'] ?? '') !== '' || bccomp((string) $invoice['total'], '0', 2) <= 0) {
+        throw new DomainException('O factură storno nu se mai stornează. Dacă storno-ul e greșit, emite o factură nouă pentru diferență.');
+    }
+    $previous = null;
+    foreach (records($db, 'invoices') as $other) {
+        if (($other['correction'] ?? '') === $invoice['title']) {
+            $previous = $other;
+        }
+    }
+    if ($previous && ($previous['status'] ?? '') === 'Emisă') {
+        throw new DomainException('Factura ' . $invoice['title'] . ' a fost deja stornată prin ' . $previous['title'] . '.');
+    }
+    if ($previous) {
+        return $previous;
+    }
+    $values = invoiceCopy($invoice);
+    $values['title'] = 'Storno ' . $invoice['title'];
+    $values['correction'] = $invoice['title'];
+    foreach ($values['lines'] as &$line) {
+        $line['price'] = bcsub('0', $line['price'], 4);
+    }
+    unset($line);
+    return writeRecord($db, 'invoices', $values);
+}
+
+// The content of an issued invoice as a new draft dated today: what was decided at issue (number, snapshots, e-Factura, regime) is left out.
+function invoiceCopy(array $invoice): array
+{
+    $values = array_diff_key($invoice, array_flip(['id', 'kind', 'revision', 'number', 'ron', 'issuer', 'client_snapshot', 'attachments', 'efactura', 'amended_at', 'amendments',
+        'emails', 'reminders', 'vat_regime', 'vat_mention', 'vat_mention_en', 'vies_at_issue', 'no_reverse', 'replaces', 'correction']));
+    $values['status'] = 'Ciornă';
+    $values['date'] = $values['due'] = date('Y-m-d');
+    // Foreign currency keeps the original rate, so the amounts in lei stay those of the original invoice.
+    if (($invoice['currency'] ?? 'RON') === 'RON') {
+        $values['rate'] = $values['rate_date'] = $values['rate_source'] = '';
+    }
+    return $values;
+}
+
+// "Corectează mențiunea": a storno of the invoice and a new draft with the same lines, which gets the right regime when issued.
+// The original invoice is neither changed nor deleted.
+function correctRegime(PDO $db, array $invoice): array
+{
+    $storno = stornoDraft($db, $invoice);
+    foreach (records($db, 'invoices') as $other) {
+        if (($other['replaces'] ?? '') === $invoice['title']) {
+            return ['storno' => $storno, 'replacement' => $other];
+        }
+    }
+    $values = invoiceCopy($invoice);
+    $values['title'] = 'Factură';
+    $values['replaces'] = $invoice['title'];
+    return ['storno' => $storno, 'replacement' => writeRecord($db, 'invoices', $values)];
+}
+
+// Once: the VIES status of the clients saved before it existed. A VAT code typed in the tax ID field moves to the EU VAT code.
+function migrateVies(PDO $db): void
+{
+    if (setting($db, 'vies_migrated') === '1') {
+        return;
+    }
+    foreach (records($db, 'clients') as $client) {
+        if (($client['vies_status'] ?? '') !== '') {
+            continue;
+        }
+        $country = strtoupper((string) ($client['country'] ?? '')) ?: 'RO';
+        $values = array_diff_key($client, array_flip(['id', 'kind', 'revision']));
+        if ($country === 'RO') {
+            continue;
+        }
+        if (!euCountry($country)) {
+            $values += ['vat_code' => ''];
+            $values['vies_status'] = 'nu se aplică';
+        } else {
+            $taxid = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) ($client['taxid'] ?? '')));
+            $prefix = $country === 'GR' ? 'EL' : $country;
+            $code = ($client['vat_code'] ?? '') !== '' ? euVatCode($client['vat_code'], $country) : (str_starts_with($taxid, $prefix) ? $taxid : '');
+            $values['vat_code'] = $code;
+            // As decided for the existing clients: the Lithuanian code was valid; a local code alone (NIP, NIF) is not a VIES code.
+            $values['vies_status'] = $code === '' ? 'invalid' : ($code === 'LT100014934011' ? 'valid' : 'neverificat');
+            $values['vies_proof'] = ['note' => $code === '' ? 'Migrare: fără cod TVA UE (doar cod fiscal local).' : 'Migrare: status setat fără verificare în VIES; verifică din nou.'];
+        }
+        $values['vies_checked_at'] = '';
+        writeRecord($db, 'clients', $values, $client);
+    }
+    query($db, 'DELETE FROM settings WHERE name = ?', ['vies_migrated']);
+    query($db, 'INSERT INTO settings VALUES (?, ?)', ['vies_migrated', '1']);
 }

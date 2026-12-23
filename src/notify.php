@@ -171,7 +171,7 @@ function collectAlerts(array $rows, array $messages, array $ef, string $since, D
             'title' => ($sm['supplier'] ?? ('CIF ' . $message['cif'])) . (isset($sm['number']) ? ' · ' . $sm['number'] : ''),
             'detail' => implode(' · ', array_filter([isset($sm['date']) ? 'emisă ' . $sm['date'] : '', isset($sm['total']) ? $money($sm['total'], $sm['currency'] ?? '') : '',
                 isset($sm['due']) ? 'scadentă ' . $sm['due'] : ''])),
-            'url' => 'efactura', 'action' => 'Adaugă la achiziții'];
+            'url' => 'purchases/new?efactura_message=' . rawurlencode((string) $message['id']), 'action' => 'Adaugă la achiziții'];
     }
 
     // Own invoices rejected by ANAF.

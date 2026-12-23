@@ -203,3 +203,8 @@ th:not(:first-child), td:not(:first-child) { text-align: right; padding-right: 0
 .project-chip[aria-pressed=true] span, .project-chip[aria-pressed=true] em { color: #d6e7da; }
 .project-tag { display: inline-block; margin-right: .45rem; padding: .05rem .5rem; border-radius: 1rem; background: var(--soft); color: var(--green-dark); font-size: .8rem; font-weight: 600; }
 @media print { .projects { display: none; } }
+
+/* iOS Safari zooms into any focused field whose text is under 16px; on touch screens keep fields at 16px so it never does. Pinch zoom still works. */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea, [contenteditable=true], [contenteditable=""] { font-size: 16px !important; }
+}

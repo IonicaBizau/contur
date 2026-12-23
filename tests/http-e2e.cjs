@@ -59,13 +59,17 @@ const ok = async (action, payload, params) => {
     assert.match(bad.error, /expeditorului/);
 
     // Client, invoice draft, issue.
-    const client = (await ok('save', {kind:'clients', title:'Kunde GmbH', country:'DE', taxid:'DE123456789', type:'Firmă', email:'ap@kunde.de', address:'Hauptstr. 5', city:'Berlin'})).record;
+    const client = (await ok('save', {kind:'clients', title:'Kunde GmbH', country:'DE', taxid:'HRB 12345', vat_code:'DE123456789', type:'Firmă', email:'ap@kunde.de', address:'Hauptstr. 5', city:'Berlin'})).record;
     const lines = [{title:'Mentenanță site · {luna}', title_en:'Website maintenance · {month}', unit:'lună', quantity:'1', price:'300', vat:'0'}];
     const header = {kind:'invoices', client:client.id, series:'WEB', currency:'EUR', rate:'4.9750', rate_date:'2026-11-14', rate_source:'BNR', language:'Engleză', date:'2026-11-15', due:'2026-11-29', iban:'RO49AAAA1B31007593840000', lines};
     let draft = (await ok('save', header)).record;
     const issued = (await ok('issue', {...header, id:draft.id, revision:draft.revision})).record;
     assert.equal(issued.title, 'WEB-1');
     assert.equal(issued.issuer.vat, 'RO12345678');
+    // Not checked in VIES (no network here): no reverse charge; the regime is saved on the invoice.
+    assert.equal(client.vies_status, 'neverificat');
+    assert.equal(issued.vat_regime, 'exempt_310');
+    assert.equal(issued.vies_at_issue.status, 'neverificat');
 
     // Plain save of an issued invoice is refused; amend keeps the number.
     assert.match((await api('save', {...header, id:issued.id, revision:issued.revision})).error, /Modifică factura|emisă/);
@@ -74,10 +78,33 @@ const ok = async (action, payload, params) => {
     assert.equal(amended.total, '350.00');
     assert.equal(amended.amendments, 1);
 
-    // e-Factura XML for the EU client uses reverse charge.
+    // e-Factura XML for an EU client without a valid VIES check: no reverse charge, the art. 310 mention.
     const xml = await (await fetch(base + '?api=efactura-xml&id=' + issued.id, {headers:{cookie}})).text();
-    assert.match(xml, /<cbc:ID>AE<\/cbc:ID>/);
-    assert.match(xml, /DE123456789/);
+    assert.doesNotMatch(xml, /<cbc:ID>AE<\/cbc:ID>/);
+    assert.match(xml, /art\. 310/);
+    assert.match(xml, /HRB12345/);
+    // The VIES check needs the official service; refused for clients outside the EU.
+    const usClient = (await ok('save', {kind:'clients', title:'US Inc', country:'US', taxid:'12-3456789', type:'Firmă'})).record;
+    assert.equal(usClient.vies_status, 'nu se aplică');
+    assert.match((await api('vies-check', {id:usClient.id})).error, /doar clienților din alte state UE/);
+    // Mentions are settings; the vies_days threshold is validated.
+    assert.match((await ok('mentions', {exempt_310:'Text test 310'})).mentions.exempt_310, /Text test 310/);
+    assert.match((await api('mentions', {vies_days:'0'})).error, /zile/);
+    await ok('mentions', {});
+    // Tax tasks on the home page can be closed: their keys have a hyphen in the first part.
+    for (const key of ['tax-cap:2026:abonament-sport', 'tax-cap-over:2026:sport', 'tax-ai:2026:plateste-abonamentele-pe-2027', 'tax-costs:2026', 'tax-cas:2026:12', 'tax-prefill:2026']) {
+        await ok('todo', {key, done:true});
+    }
+    // D212 sheet: read, corrected, validated.
+    const year = String(new Date().getFullYear());
+    assert.equal((await ok('d212', undefined, {year})).d212.year, year);
+    assert.equal((await ok('d212', {year, values:{caen:'6201', venit_brut:'1000'}})).d212.saved.caen, '6201');
+    assert.match((await api('d212', {year, values:{caen:'62'}})).error, /CAEN/);
+    assert.equal((await ok('d212', undefined, {year})).d212.saved.venit_brut, '1000.00');
+    // Annual taxes: the assistant's state can be read; without an API key it does not start.
+    assert.equal((await ok('tax-prefill-state')).job.status, '');
+    assert.match((await api('tax-prefill', {})).error, /cheia API/);
+    assert.equal((await ok('tax-prefill-state')).job.status, '');
 
     // E-mail (sendmail is /usr/bin/true): logged on the invoice.
     const html = '<article class="card invoice-paper inv">WEB-1</article>';
@@ -104,11 +131,16 @@ const ok = async (action, payload, params) => {
     assert.match((await api('logo', {mode:'image', image:'data:image/png;base64,AAAA'})).error, /PNG/);
 
     // Storno locks further amendments.
-    await ok('storno', {id:issued.id, revision:mailed.record.revision});
+    const stornoDraft = (await ok('storno', {id:issued.id, revision:mailed.record.revision})).record;
+    assert.equal(stornoDraft.status, 'Ciornă');
+    assert.equal(stornoDraft.correction, issued.title);
+    assert.equal(Number(stornoDraft.lines[0].price), -Number(mailed.record.lines[0].price), 'same lines, in minus');
+    assert.equal(Number(stornoDraft.rate), 4.975, 'foreign currency: the original rate, so the lei cancel exactly');
+    assert.equal(stornoDraft.rate_date, '2026-11-14');
+    assert.equal((await ok('storno', {id:issued.id, revision:mailed.record.revision})).record.id, stornoDraft.id, 'asking again reopens the same draft');
     data = await ok('data');
     const current = data.rows.find(row => row.id === issued.id);
     assert.match((await api('amend', {...header, id:issued.id, revision:current.revision})).error, /storno/);
-
     // Accountant package: a real ZIP over HTTP.
     const zip = await fetch(base + '?api=export&period=2026-11', {headers:{cookie}});
     assert.equal(zip.headers.get('content-type'), 'application/zip');
@@ -137,6 +169,13 @@ const ok = async (action, payload, params) => {
     const edited = (await ok('save', {...loan, id:contract.id, revision:uploaded.record.revision, title:'Comodat 2'})).record;
     assert.equal(edited.attachments.length, 1, 'editing keeps the signed copy');
     assert.equal((await fetch(base + '?api=file&record=' + contract.id + '&id=' + edited.attachments[0].id, {headers:{cookie}})).headers.get('content-type'), 'image/png');
+    // A HEIC photo from an iPhone (64 px): JPEG when the server's Imagick reads HEIC, otherwise a clear message.
+    const heic = new FormData();
+    for (const [key, value] of Object.entries({id:contract.id, revision:edited.revision})) heic.set(key, value);
+    heic.set('file', new Blob([Buffer.from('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', 'base64')]), 'IMG_0001.HEIC');
+    const photo = await (await fetch(base + '?api=attach', {method:'POST', headers:{cookie, 'X-CSRF-Token':csrf}, body:heic})).json();
+    if (photo.record) assert.deepEqual([photo.record.attachments[1].name, photo.record.attachments[1].mime], ['IMG_0001.jpg', 'image/jpeg']);
+    else assert.match(photo.error, /HEIC și nu am putut-o converti/);
 
     // Time tracking: the shared report opens without a login and closes when sharing stops.
     const project = (await ok('time-project', {title:'Magazin', client:client.id, rate:'40', currency:'EUR', language:'Engleză', show_invoices:'1', show_requests:'1'})).record;
@@ -189,6 +228,19 @@ const ok = async (action, payload, params) => {
     const css = fs.readFileSync(path.join(root, 'public_html/assets/app.css'), 'utf8');
     for (const key of Object.keys(themed.themes)) assert.ok(css.includes('[data-theme=' + key + ']'), 'no colours for ' + key);
     assert.match(await page(), /data-theme="lavanda"/);
+    // Interface language: Romanian until chosen; the page then loads the translations and the assistant writes in it.
+    assert.equal(themed.language, 'ro');
+    assert.deepEqual(Object.keys(themed.languages), ['ro','en','es']);
+    assert.match(await page(), /<html lang="ro"/);
+    assert.match((await api('language', {language:'de'})).error, /limbă/);
+    await ok('language', {language:'en'});
+    assert.equal((await ok('data')).language, 'en');
+    const english = await page();
+    assert.match(english, /<html lang="en"/);
+    assert.match(english, /assets\/i18n\.js\?v=/);
+    assert.match(english, /<title>Contur · PFA bookkeeping<\/title>/);
+    await ok('language', {language:'ro'});
+    assert.match(await page(), /<html lang="ro"/);
     assert.match(await (await fetch(base)).text(), /data-theme="lavanda"[\s\S]*data-state="login"/);
     // Pathnames: every page address opens the app, with absolute asset links; old addresses are redirected.
     const open = (address, options = {}) => fetch(base + address, {headers:{cookie}, redirect:'manual', ...options});
@@ -209,6 +261,12 @@ const ok = async (action, payload, params) => {
     // CSRF is enforced.
     const forged = await fetch(base + '?api=save', {method:'POST', headers:{cookie, 'Content-Type':'application/json', 'X-CSRF-Token':'gresit'}, body:'{"kind":"clients","title":"X"}'});
     assert.equal(forged.status, 403);
+    // Storno issued (last: WEB-1 is cancelled from here on), it cancels the invoice; a second storno or a storno of the storno is refused.
+    const stornoIssued = (await ok('issue', {...header, ...stornoDraft, id:stornoDraft.id, revision:stornoDraft.revision})).record;
+    assert.ok(Number(stornoIssued.total) < 0 && Math.abs(Number(stornoIssued.ron) + Number(current.ron)) < .01, 'lei cancel: ' + stornoIssued.ron + ' vs ' + current.ron);
+    assert.match((await api('storno', {id:issued.id, revision:(await ok('data')).rows.find(row => row.id === issued.id).revision})).error, /deja stornată prin WEB-/);
+    assert.match((await api('storno', {id:stornoIssued.id, revision:stornoIssued.revision})).error, /storno nu se mai stornează/);
+
     console.log('HTTP end-to-end test passed.');
 })().catch(error => {
     console.error(error.message);

@@ -71,7 +71,7 @@ if (runAlerts($db, $today, $http) !== 1 || count($calls) !== 1) $fail('Factura n
 [$url, $headers, $payload] = $calls[0];
 if ($url !== MAILERSEND_API || !in_array('Authorization: Bearer mlsn.' . str_repeat('a', 40), $headers, true)) $fail('Cerere MailerSend greșită.');
 if ($payload['from']['email'] !== 'contur@exemplu.ro' || $payload['to'] !== [['email' => 'eu@exemplu.ro']] || $payload['subject'] !== 'Factură nouă în e-Factura: Furnizor SRL · F-2'
-    || !str_contains($payload['html'], 'https://pfa.exemplu.ro/efactura') || $payload['text'] === '') $fail('Conținut MailerSend: ' . json_encode($payload));
+    || !str_contains($payload['html'], 'https://pfa.exemplu.ro/purchases/new?efactura_message=2') || $payload['text'] === '') $fail('Conținut MailerSend: ' . json_encode($payload));
 if (runAlerts($db, $today, $http) !== 0 || count($calls) !== 1) $fail('O alertă se trimite o singură dată.');
 $insert('3', date(DATE_ATOM, time() + 10));
 $failing = static fn(): array => [422, json_encode(['message' => 'The given data was invalid.', 'errors' => ['from.email' => ['The from.email domain must be verified. #MS42207']]])];

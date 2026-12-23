@@ -111,7 +111,9 @@ function shellPage(string $state, ?array $config): never
 {
     // The theme is part of the page, so it does not flash green first. The page must load even if the database does not.
     $theme = array_key_first(THEMES);
+    $language = 'ro';
     try {
+        $language = uiLanguage($config === null ? null : db($config));
         $theme = $config === null ? $theme : theme(db($config));
     } catch (Throwable) {
     }
@@ -119,12 +121,14 @@ function shellPage(string $state, ?array $config): never
     $local = PHP_SAPI === 'cli-server' ? 'true' : 'false';
     $base = h(basePath());
     $icons = iconLinks();
-    $version = (string) max((int) @filemtime(PUBLIC_DIR . '/assets/app.js'), (int) @filemtime(PUBLIC_DIR . '/assets/documents.js'), (int) @filemtime(PUBLIC_DIR . '/assets/app.css'));
+    $version = (string) max((int) @filemtime(PUBLIC_DIR . '/assets/app.js'), (int) @filemtime(PUBLIC_DIR . '/assets/documents.js'), (int) @filemtime(PUBLIC_DIR . '/assets/app.css'), (int) @filemtime(PUBLIC_DIR . '/assets/i18n.js'), (int) @filemtime(PUBLIC_DIR . '/assets/i18n/en.json'), (int) @filemtime(PUBLIC_DIR . '/assets/i18n/es.json'));
+    $title = ['ro' => 'Contur · Evidență PFA', 'en' => 'Contur · PFA bookkeeping', 'es' => 'Contur · Contabilidad PFA'][$language];
+    $noscript = ['ro' => 'Activează JavaScript pentru a folosi Contur.', 'en' => 'Turn on JavaScript to use Contur.', 'es' => 'Activa JavaScript para usar Contur.'][$language];
     echo <<<HTML
-    <!doctype html><html lang="ro" data-theme="$theme"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta name="csrf" content="$csrf"><title>Contur · Evidență PFA</title>$icons
-    <link rel="stylesheet" href="{$base}assets/app.css?v=$version"><script defer src="{$base}assets/documents.js?v=$version"></script><script defer src="{$base}assets/app.js?v=$version"></script></head>
-    <body data-state="$state" data-local="$local" data-base="$base"><div id="app"></div><noscript>Activează JavaScript pentru a folosi Contur.</noscript></body></html>
+    <!doctype html><html lang="$language" data-theme="$theme" data-version="$version"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="csrf" content="$csrf"><title>$title</title>$icons
+    <link rel="stylesheet" href="{$base}assets/app.css?v=$version"><script defer src="{$base}assets/i18n.js?v=$version"></script><script defer src="{$base}assets/documents.js?v=$version"></script><script defer src="{$base}assets/app.js?v=$version"></script></head>
+    <body data-state="$state" data-local="$local" data-base="$base"><div id="app"></div><noscript>$noscript</noscript></body></html>
     HTML;
     exit;
 }
@@ -283,6 +287,11 @@ try {
         query($db, 'DELETE FROM settings WHERE name IN (?, ?)', ['admin', 'profile']);
         query($db, 'INSERT INTO settings VALUES (?, ?)', ['admin', password_hash($password, PASSWORD_DEFAULT)]);
         query($db, 'INSERT INTO settings VALUES (?, ?)', ['profile', json($profile)]);
+        $language = (string) ($input['language'] ?? '');
+        if ($language !== 'ro' && isset(LANGUAGES[$language])) {
+            query($db, 'DELETE FROM settings WHERE name = ?', ['ui_language']);
+            query($db, 'INSERT INTO settings VALUES (?, ?)', ['ui_language', $language]);
+        }
         $db->commit();
         $temp = tempnam(DATA, 'connection-');
         chmod($temp, 0600);
@@ -346,6 +355,7 @@ try {
         respond(['ok' => true]);
     }
     if ($action === 'data' && $method === 'GET') {
+        migrateVies($db);
         // Recurring drafts are created here too, so they appear even when the cron job is not set up.
         try { runRecurring($db); } catch (Throwable) {}
         rememberAppUrl($db);
@@ -353,10 +363,10 @@ try {
         respond(['rows' => $rows, 'modules' => MODULES, 'hiring' => HIRING, 'guides' => GUIDES,
             'profile' => json_decode(setting($db, 'profile') ?: '{}', true), 'summary' => summary($rows, date('Y')),
             'today' => date('Y-m-d'), 'now' => time(), 'calendar' => calendarItems($rows, null, featuresOff($db), json_decode(setting($db, 'todo_done') ?: '{}', true) ?: [], json_decode(setting($db, 'profile') ?: '{}', true) ?: []), 'twoFactor' => setting($db, 'totp') !== null, 'lastCron' => setting($db, 'last_cron'),
-            'todoDone' => (object) (json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []),
+            'todoDone' => (object) (json_decode(setting($db, 'todo_done') ?: '{}', true) ?: []), 'holder' => holder($db),
             'efactura' => efPublic($db), 'efacturaMessages' => efMessages($db), 'logo' => logoSettings($db), 'recurring' => (object) recurringSettings($db),
-            'notify' => notifyPublic($db) + ['error' => setting($db, 'alert_error') ?? ''],
-            'scout' => scoutPublic($db), 'theme' => theme($db), 'themes' => THEMES, 'features' => FEATURES, 'featuresOff' => featuresOff($db), 'odometer' => (object) odometers($db), 'backup' => autoBackupPublic($db), 'timeParallel' => setting($db, 'time_parallel') === '1', 'clientReports' => (object) clientReports($db), 'app' => ['version' => APP_VERSION, 'updated' => appUpdated()],
+            'notify' => notifyPublic($db) + ['error' => setting($db, 'alert_error') ?? ''], 'mentions' => invoiceMentions($db), 'taxMinimum' => minimumWage(date('Y'))['lei'], 'taxCaps' => TAX_CAPS, 'taxPrefill' => json_decode(setting($db, 'tax_prefill') ?: 'null', true), 'taxPrefillJob' => taxPrefillState($db)['job'],
+            'scout' => scoutPublic($db), 'theme' => theme($db), 'themes' => THEMES, 'language' => uiLanguage($db), 'languages' => LANGUAGES, 'features' => FEATURES, 'featuresOff' => featuresOff($db), 'odometer' => (object) odometers($db), 'backup' => autoBackupPublic($db), 'timeParallel' => setting($db, 'time_parallel') === '1', 'clientReports' => (object) clientReports($db), 'app' => ['version' => APP_VERSION, 'updated' => appUpdated()],
             'countries' => json_decode(file_get_contents(ROOT . '/src/countries.json'), true, 512, JSON_THROW_ON_ERROR)]);
     }
     if (str_starts_with((string) $action, 'time-') && $method === 'POST') {
@@ -405,6 +415,43 @@ try {
     if ($action === 'catalog-translate' && $method === 'POST') {
         session_write_close();
         respond(['translation' => catalogTranslate($db, $input)]);
+    }
+    if ($action === 'tax-prefill' && $method === 'POST') {
+        set_time_limit(AI_TIME_LIMIT);
+        ignore_user_abort(true);
+        session_write_close();
+        // Longer than a web server waits: answer now, continue in the background, the page asks for tax-prefill-state.
+        $finish = function_exists('litespeed_finish_request') ? 'litespeed_finish_request' : (function_exists('fastcgi_finish_request') ? 'fastcgi_finish_request' : null);
+        $answered = false;
+        try {
+            $prefill = taxPrefillRun($db, $input, new DateTimeImmutable(), $finish === null ? null : static function () use ($db, $finish, &$answered): void {
+                header('Content-Type: application/json; charset=utf-8');
+                echo json(taxPrefillState($db));
+                $answered = true;
+                $finish();
+            });
+        } catch (Throwable $failure) {
+            if (!$answered) {
+                throw $failure;
+            }
+            exit;    // the page reads the error from the saved state
+        }
+        if ($answered) {
+            exit;
+        }
+        respond(taxPrefillState(dbAlive($db)));
+    }
+    if ($action === 'd212' && $method === 'GET') {
+        respond(['d212' => d212Data($db, (string) ($_GET['year'] ?? ''))]);
+    }
+    if ($action === 'd212' && $method === 'POST') {
+        $db->beginTransaction();
+        $sheet = d212Save($db, (string) ($input['year'] ?? ''), is_array($input['values'] ?? null) ? $input['values'] : []);
+        $db->commit();
+        respond(['d212' => $sheet]);
+    }
+    if ($action === 'tax-prefill-state' && $method === 'GET') {
+        respond(taxPrefillState($db));
     }
     if ($action === 'receipt-read' && $method === 'POST') {
         set_time_limit(AI_TIME_LIMIT);
@@ -583,7 +630,7 @@ try {
     }
     if ($action === 'todo' && $method === 'POST') {
         $key = (string) ($input['key'] ?? '');
-        if (!preg_match('/^[a-z0-9]{1,20}(?::[A-Za-z0-9_-]{1,40}){0,3}$/D', $key)) {
+        if (!preg_match('/^[a-z0-9-]{1,20}(?::[A-Za-z0-9_-]{1,40}){0,3}$/D', $key)) {
             throw new DomainException('Sarcina este invalidă.');
         }
         $db->beginTransaction();
@@ -698,12 +745,33 @@ try {
         if (!in_array($country, EF_EU, true) || !preg_match('/^[A-Z0-9]{2,14}$/', $code)) {
             throw new DomainException('Verificarea automată funcționează pentru CUI-uri românești și coduri de TVA din UE.');
         }
-        [$status, $body] = efHttp('GET', 'https://ec.europa.eu/taxation_customs/vies/rest-api/ms/' . ($country === 'GR' ? 'EL' : $country) . '/vat/' . rawurlencode($code), [], null, 15);
-        $company = $status === 200 ? parseVies(json_decode($body, true) ?: [], $country) : null;
-        if (!$company) {
-            throw new DomainException('VIES nu răspunde acum (serviciul statului membru poate fi indisponibil). Încearcă mai târziu.');
+        $check = viesCheck(euVatCode($code, $country));
+        respond(['company' => ['valid' => $check['valid'], 'title' => $check['name'], 'address' => $check['address'], 'country' => $country, 'vat_code' => euVatCode($code, $country),
+            'type' => 'Firmă', 'source' => 'VIES']]);
+    }
+    if ($action === 'vies-check' && $method === 'POST') {
+        // The official check of a client's EU VAT code; the local tax code is never sent.
+        $client = record($db, (string) ($input['id'] ?? ''));
+        if (($client['kind'] ?? '') !== 'clients' || !euCountry((string) ($client['country'] ?? ''))) {
+            throw new DomainException('VIES se aplică doar clienților din alte state UE.');
         }
-        respond(['company' => $company]);
+        if (($client['vat_code'] ?? '') === '') {
+            throw new DomainException('Completează întâi codul TVA UE al clientului (de exemplu LT100014934011) și salvează.');
+        }
+        $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
+        $requester = ($profile['vat_payer'] ?? '') === 'Da' ? 'RO' . preg_replace('/\D/', '', (string) ($profile['taxid'] ?? '')) : (string) ($profile['vat'] ?? '');
+        $requester = $requester !== '' && !preg_match('/^[A-Z]{2}/i', $requester) ? 'RO' . $requester : $requester;
+        respond(['record' => recordViesCheck($db, $client, viesCheck($client['vat_code'], $requester))]);
+    }
+    if ($action === 'correct-regime' && $method === 'POST') {
+        $invoice = record($db, (string) ($input['id'] ?? ''));
+        if (($invoice['kind'] ?? '') !== 'invoices') {
+            throw new DomainException('Alege o factură emisă.');
+        }
+        respond(correctRegime($db, $invoice));
+    }
+    if ($action === 'mentions' && $method === 'POST') {
+        respond(['mentions' => saveInvoiceMentions($db, $input)]);
     }
     if ($action === 'invoice-email' && $method === 'POST') {
         $invoice = record($db, (string) ($input['id'] ?? ''));
@@ -777,7 +845,7 @@ try {
         $db->commit();
         respond(['featuresOff' => $off]);
     }
-    if ((str_starts_with((string) $action, 'scout-') || str_starts_with((string) $action, 'chat-') || in_array($action, ['receipt-read', 'catalog-translate'], true)) && $method === 'POST' && !featureOn($db, 'scout')) {
+    if ((str_starts_with((string) $action, 'scout-') || str_starts_with((string) $action, 'chat-') || in_array($action, ['receipt-read', 'catalog-translate', 'tax-prefill'], true)) && $method === 'POST' && !featureOn($db, 'scout')) {
         throw new DomainException('Asistentul AI este dezactivat. Îl poți porni din Setări → Funcții.');
     }
     if ($action === 'theme' && $method === 'POST') {
@@ -791,8 +859,22 @@ try {
         $db->commit();
         respond(['theme' => $theme]);
     }
+    if ($action === 'language' && $method === 'POST') {
+        $language = is_string($input['language'] ?? null) ? $input['language'] : '';
+        if (!isset(LANGUAGES[$language])) {
+            throw new DomainException('Alege o limbă din listă.');
+        }
+        $db->beginTransaction();
+        query($db, 'DELETE FROM settings WHERE name = ?', ['ui_language']);
+        query($db, 'INSERT INTO settings VALUES (?, ?)', ['ui_language', $language]);
+        $db->commit();
+        respond(['language' => $language]);
+    }
     if ($action === 'logo' && $method === 'POST') {
         respond(['logo' => saveLogo($db, $input)]);
+    }
+    if ($action === 'holder' && $method === 'POST') {
+        respond(['holder' => saveHolder($db, $input)]);
     }
     if ($action === 'profile' && $method === 'POST') {
         $profile = json_decode(setting($db, 'profile') ?: '{}', true, 512, JSON_THROW_ON_ERROR);
@@ -873,8 +955,16 @@ try {
                 throw new DomainException('Alege un document de maximum 10 MB.');
             }
             $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+            $name = mb_substr(basename($file['name']), 0, 240);
+            if (in_array($mime, ['image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence'], true)) {
+                // A phone photo the browser could not turn into JPEG (it does in Safari): the server tries.
+                if (!heicToJpeg($file['tmp_name'])) {
+                    throw new DomainException('Poza e în format HEIC și nu am putut-o converti. Deschide aplicația în Safari sau trimite poza ca JPEG.');
+                }
+                [$mime, $name] = ['image/jpeg', preg_replace('/\.hei[cf]$/i', '', $name) . '.jpg'];
+            }
             if (!in_array($mime, ['application/pdf', 'image/jpeg', 'image/png', 'application/zip', 'application/xml', 'text/xml'], true)) {
-                throw new DomainException('Alege un PDF, JPEG, PNG, XML sau ZIP.');
+                throw new DomainException('Alege un PDF, JPEG, PNG, HEIC, XML sau ZIP.');
             }
             $fileId = bin2hex(random_bytes(16));
             $dir = DATA . '/attachments';
@@ -886,24 +976,11 @@ try {
             }
             chmod($dir . '/' . $fileId, 0600);
             $values = array_diff_key($existing, array_flip(['id', 'kind', 'revision']));
-            $values['attachments'][] = ['id' => $fileId, 'name' => mb_substr(basename($file['name']), 0, 240), 'mime' => $mime]
+            $values['attachments'][] = ['id' => $fileId, 'name' => $name, 'mime' => $mime]
                 + ($kind === 'documents' && !empty($input['signed']) ? ['signed' => true, 'added' => date('Y-m-d')] : []);
             $saved = writeRecord($db, $kind, $values, $existing);
         } elseif ($action === 'storno') {
-            if (($existing['status'] ?? '') !== 'Emisă') {
-                throw new DomainException('Alege o factură emisă.');
-            }
-            $values = array_diff_key($existing, array_flip(['id','kind','revision','number','ron','issuer','client_snapshot','attachments','efactura','amended_at','amendments']));
-            $values['status'] = 'Ciornă';
-            $values['title'] = 'Storno ' . $existing['title'];
-            $values['correction'] = $existing['title'];
-            $values['date'] = $values['due'] = date('Y-m-d');
-            $values['rate'] = $values['rate_date'] = $values['rate_source'] = '';
-            foreach ($values['lines'] as &$line) {
-                $line['price'] = bcsub('0', $line['price'], 4);
-            }
-            unset($line);
-            $saved = writeRecord($db, $kind, $values);
+            $saved = stornoDraft($db, $existing);
         } else {
             if ($kind === 'transactions' && !$existing && isset($input['fingerprint'])) {
                 $fingerprint = (string) $input['fingerprint'];

@@ -2,13 +2,35 @@
 declare(strict_types=1);
 
 // Shown in the footer. Increase it with every release.
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 // Colour themes; the colours themselves are the [data-theme=…] blocks in app.css. The first one is the default.
+// Interface languages; the pages are written in Romanian and translated in the browser (assets/i18n.js).
+const LANGUAGES = ['ro' => 'Română', 'en' => 'English', 'es' => 'Español'];
+// The interface language chosen in Settings; before installing, the browser's language when it is one of them.
+function uiLanguage(?PDO $db): string
+{
+    if ($db !== null) {
+        $language = (string) setting($db, 'ui_language');
+        return isset(LANGUAGES[$language]) ? $language : 'ro';
+    }
+    $browser = strtolower(substr((string) ($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''), 0, 2));
+    return isset(LANGUAGES[$browser]) ? $browser : 'ro';
+}
+
+// Added to the assistant's instructions when the interface is not in Romanian, so what it writes for the owner is in that language.
+function aiLanguageNote(PDO $db): string
+{
+    $name = ['en' => 'English', 'es' => 'Spanish (español de España, tú)'][uiLanguage($db)] ?? '';
+    return $name === '' ? '' : "\n\nLANGUAGE: the owner uses the app in " . $name . '. Write every text meant for them (titles, summaries, explanations, advice, answers) in ' . $name
+        . ', even where the instructions above say Romanian. Keep Romanian official names as they are (ANAF, SPV, e-Factura, D212, CAS, CASS, form and institution names). '
+        . 'JSON keys and values that must be chosen from fixed lists stay exactly as specified.';
+}
+
 const THEMES = ['salvie' => 'Salvie', 'menta' => 'Mentă', 'cer' => 'Cer', 'lavanda' => 'Lavandă', 'roz' => 'Roz', 'piersica' => 'Piersică', 'vanilie' => 'Vanilie'];
 
 const MODULES = [
-    'clients' => ['Clienți', 'Client', ['title' => 'Nume / denumire', 'taxid' => 'CUI / cod TVA', 'country' => 'Țară', 'address' => 'Adresă', 'city' => 'Localitate', 'county' => 'Județ', 'email' => 'E-mail', 'type' => ['Tip','Firmă','Persoană fizică']]],
+    'clients' => ['Clienți', 'Client', ['title' => 'Nume / denumire', 'taxid' => 'CUI / cod TVA', 'vat_code' => 'Cod TVA UE', 'country' => 'Țară', 'address' => 'Adresă', 'city' => 'Localitate', 'county' => 'Județ', 'email' => 'E-mail', 'type' => ['Tip','Firmă','Persoană fizică']]],
     'suppliers' => ['Furnizori', 'Furnizor', ['title' => 'Denumire', 'taxid' => 'CUI / cod TVA', 'country' => 'Țară (cod ISO)', 'address' => 'Adresă', 'note' => 'Explicație implicită pentru achiziții', 'category' => 'Categorie implicită', 'deductible' => 'Procent deductibil implicit (0–100)']],
     'products' => ['Catalog', 'Produs sau serviciu', ['title' => 'Denumire (română)', 'title_en' => 'Denumire (engleză)', 'type' => ['Tip','Produs','Serviciu'], 'unit' => 'Unitate (română)', 'unit_en' => 'Unitate (engleză)', 'price' => 'Preț unitar', 'currency' => 'Monedă', 'description' => 'Descriere detaliată (română)', 'description_en' => 'Descriere detaliată (engleză)']],
     'reminders' => ['Mementouri', 'Memento', ['title' => 'Ce ai de făcut', 'date' => 'Data', 'repeat' => ['Repetare', 'O singură dată', 'Lunar', 'La 3 luni', 'La 6 luni', 'Anual'], 'lead' => 'Anunță-mă cu câte zile înainte', 'client' => 'Client', 'invoice' => 'Factura de copiat', 'lines' => 'Liniile de copiat', 'body' => 'Detalii']],
@@ -21,7 +43,7 @@ const MODULES = [
     'vehicles' => ['Vehicule', 'Vehicul', ['title' => 'Vehicul', 'registration' => 'Număr de înmatriculare', 'vin' => 'Serie șasiu', 'type' => ['Drept de folosință','Proprietate','Comodat'], 'owner' => 'Proprietar', 'reference' => 'Document de folosință', 'consumption' => 'Consum normat (l/100 km)']],
     'trips' => ['Foaie de parcurs', 'Deplasare', ['title' => 'Scop', 'vehicle' => 'Vehicul', 'date' => 'Data', 'route' => 'Traseu', 'quantity' => 'Kilometri', 'client' => 'Client', 'reference' => 'Norma de consum']],
     'employees' => ['Angajați', 'Angajat', ['title' => 'Nume și prenume', 'date' => 'Prima zi de lucru', 'role' => 'Funcție / cod COR', 'location' => 'Locul muncii','schedule' => ['Normă','Întreagă','Parțială'], 'amount' => 'Salariu brut lunar', 'address' => 'Adresă']],
-    'payroll' => ['Salarizare', 'Stat de plată', ['title' => 'Denumire', 'employee' => 'Angajat', 'period' => 'Luna', 'gross' => 'Brut confirmat', 'cas' => 'CAS confirmat', 'cass' => 'CASS confirmat', 'tax' => 'Impozit confirmat', 'cam' => 'CAM confirmată', 'extra' => 'Alte contribuții suportate de angajator']],
+    'payroll' => ['Salarizare', 'Stat de plată', ['title' => 'Denumire', 'employee' => 'Angajat', 'period' => 'Luna', 'gross' => 'Salariu brut (din contract)', 'cas' => 'CAS reținut din brut (25%)', 'cass' => 'CASS reținut din brut (10%)', 'tax' => 'Impozit reținut (10%)', 'cam' => 'CAM plătită de tine (2,25%)', 'extra' => 'Alte contribuții plătite de tine']],
     'documents' => ['Documente', 'Document', ['title' => 'Titlu', 'type' => ['Model','Contract de servicii','Anexă livrabile','Proces-verbal de recepție','Ofertă','Confirmare comandă','Comodat auto','Predare-primire auto','Declarație folosire auto','Contract individual de muncă','Fișa postului'], 'client' => 'Client', 'vehicle' => 'Vehicul', 'employee' => 'Angajat', 'date' => 'Data', 'expires' => 'Expiră la', 'language' => ['Limbă','Română','Engleză'], 'body' => 'Conținut editabil']],
     'filings' => ['Depuneri și recipise', 'Depunere', ['title' => 'Denumire', 'type' => ['Formular','F150','D112','D212','D301','D390','D700'], 'period' => 'Perioada', 'date' => 'Termen', 'amount' => 'Sumă de plată', 'paid' => 'Sumă plătită', 'status' => ['Stare','De pregătit','De verificat','Depusă','Acceptată','Respinsă'], 'reference' => 'Index de încărcare', 'body' => 'Observații']],
     'calendar' => ['Calendar', 'Sarcină', ['title' => 'Sarcină', 'date' => 'Termen', 'type' => ['Aplicabilitate','Obligatoriu','După caz','Opțional'], 'body' => 'Instrucțiuni / condiții', 'status' => ['Stare','Deschis','Finalizat']]],

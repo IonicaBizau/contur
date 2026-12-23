@@ -68,6 +68,23 @@ if (($file['name'] ?? '') !== 'efactura-NF-1.zip' || !str_starts_with((string) f
 $edited = saveStandard($db, 'purchases', ['title' => 'Găzduire web', 'supplier' => $created[0]['id'], 'date' => '2026-12-05', 'amount' => '238.00', 'currency' => 'RON'], record($db, $purchase['id']));
 if (count($edited['attachments']) !== 2 || ($edited['efactura_message'] ?? '') !== '557') $fail('Editarea păstrează atașamentele și legătura cu e-Factura.');
 
+// Paid on the spot (shop receipt invoice): PayableAmount is 0.00, the total is TaxInclusiveAmount.
+$xml3 = str_replace(['FS-77', '<cbc:PayableAmount currencyID="RON">238.00</cbc:PayableAmount>'], ['BHPNT/ 506676',
+    '<cbc:PrepaidAmount currencyID="RON">238.00</cbc:PrepaidAmount><cbc:PayableAmount currencyID="RON">0.00</cbc:PayableAmount>'], $xml);
+$summary = efSummary($xml3);
+if (($summary['total'] ?? '') !== '238.00' || ($summary['paid'] ?? '') !== '238.00' || ($summary['number'] ?? '') !== 'BHPNT/ 506676') $fail('Factură plătită: ' . json_encode($summary));
+// A summary saved by the old reader (total 0.00, no version) is read again from the ZIP: at prefill and when listing.
+$zip = new ZipArchive();
+$zip->open($storage . '/efactura/558.zip', ZipArchive::CREATE);
+$zip->addFromString('558.xml', $xml3);
+$zip->close();
+$old = json(['number' => 'BHPNT/ 506676', 'supplier' => 'Furnizor SRL', 'supplier_country' => 'RO', 'total' => '0.00', 'currency' => 'RON']);
+query($db, 'INSERT INTO efactura_messages VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ['558', '123456', 'FACTURA PRIMITA', '202612181000', '', '', $old, date(DATE_ATOM)]);
+if ((efPurchasePrefill($db, '558')['amount'] ?? '') !== '238.00') $fail('Precompletarea folosește totalul vechi.');
+query($db, 'UPDATE efactura_messages SET summary = ? WHERE id = ?', [$old, '558']);
+$listed = array_values(array_filter(efMessages($db), static fn(array $row): bool => $row['id'] === '558'));
+if (($listed[0]['summary']['total'] ?? '') !== '238.00') $fail('Lista păstrează totalul vechi: ' . json_encode($listed));
+
 // No XML at all (download impossible offline): still a usable form with the CIF and date of the message.
 query($db, 'INSERT INTO efactura_messages VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ['556', '999', 'FACTURA PRIMITA', '202612041200', '', '', '[]', date(DATE_ATOM)]);
 $query = efPurchasePrefill($db, '556');

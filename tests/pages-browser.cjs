@@ -26,9 +26,9 @@ const data = {...catalog, countries, scout, profile:{name:'Test PFA', taxid:'123
     logo:{mode:'initial'}, recurring:{i1:{day:5, client:'c1', last:'2026-11'}}, lastCron:'', twoFactor:false, theme:'salvie', themes:{salvie:'Salvie', roz:'Roz'}, app:{version:'1.2.3', updated:'2026-12-01'},
     summary:{income:'5100', expense:'100', net:'3499.97', deductible:'1600.03', depreciation:'1500.03', months:Array.from({length:12}, () => ({income:0, expense:0}))},
     rows:[
-        {id:'c1', kind:'clients', title:'Kunde GmbH', country:'DE', taxid:'DE123', type:'Firmă', email:'ap@kunde.de'},
+        {id:'c1', kind:'clients', title:'Kunde GmbH', country:'DE', taxid:'DE123', vat_code:'DE123', vies_status:'valid', vies_checked_at:'2026-12-01T10:00:00+02:00', vies_proof:{request_id:'WAPI1'}, type:'Firmă', email:'ap@kunde.de'},
         {id:'i1', kind:'invoices', status:'Emisă', title:'WEB-1', series:'WEB', number:1, client:'c1', client_name:'Kunde GmbH', client_snapshot:{country:'DE', taxid:'DE123', type:'Firmă'},
-            issuer:{name:'Test PFA', taxid:'123', address:'Str. A 1'}, date:'2026-11-15', due:'2026-11-29', currency:'EUR', total:'1000', rate:'5', rate_date:'2026-11-14', rate_source:'BNR', ron:'5000', lines:[{title:'Dev', quantity:'1', unit:'oră', price:'1000', vat:'0', total:'1000'}]},
+            issuer:{name:'Test PFA', taxid:'123', address:'Str. A 1', vat:'RO123'}, date:'2026-11-15', due:'2026-11-29', currency:'EUR', total:'1000', rate:'5', rate_date:'2026-11-14', rate_source:'BNR', ron:'5000', lines:[{title:'Dev', quantity:'1', unit:'oră', price:'1000', vat:'0', total:'1000'}]},
         {id:'t1', kind:'transactions', type:'Încasare', title:'Plata WEB-1', invoice:'i1', date:'2026-11-20', amount:'1000', currency:'EUR', rate:'5.1', ron:'5100', method:'Bancă'},
         {id:'pr1', kind:'products', title:'Mentenanță site', title_en:'Website maintenance', unit:'lună', unit_en:'month', price:'300', currency:'EUR'},
         {id:'a1', kind:'assets', title:'Laptop', date:'2026-03-15', amount:'6000.00', life:'36'},
@@ -38,11 +38,14 @@ const data = {...catalog, countries, scout, profile:{name:'Test PFA', taxid:'123
         {id:'p1', kind:'purchases', title:'Workspace', supplier:'s1', date:'2026-11-01', amount:'12', currency:'EUR', rate:'5', ron:'60'},
         {id:'p2', kind:'purchases', title:'Revizie', date:'2026-11-20', amount:'300.00', currency:'RON', rate:'1', ron:'300.00', category:'Întreținere auto', deductible:'50.00'},
     ]};
-const pages = ['home','card','partners','reminders','reminders&id=new','products&id=pr1','products&id=new','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026',
-    'tutorials','tutorials&id=km','documents','documents&id=new','documents&id=new&free=1','documents&id=new&type=Comodat auto','documents&id=new&type=Ofertă&client=c1','clients&id=c1','employees','payroll','guides','guides&id=f150','vat','vat&id=2026-11','efactura','filings','taxes','calendar','suppliers','products',
+const pages = ['home','settings','card','partners','reminders','reminders&id=new','products&id=pr1','products&id=new','time','time&id=pj1','scout','yearend','yearend&id=2025','invoices','invoices&id=i1','invoices&id=i1&edit=1','invoices&id=new','clients','clients&id=c1','transactions','transactions&id=import','purchases','growth','reports','reports&id=2026','reports&id=2026-04','reports&id=2026-T2',
+    'tutorials','tutorials&id=km','documents','documents&id=new','documents&id=new&free=1','documents&id=new&type=Comodat auto','documents&id=new&type=Ofertă&client=c1','clients&id=c1','employees','payroll','payroll&id=estimate','guides','guides&id=f150','vat','vat&id=2026-11','efactura','filings','taxes','calendar','suppliers','products',
     'series','inventory','assets','assets&id=a1','assets&id=new','vehicles','trips','settings','search&q=kunde','purchases&id=new&bon=1','purchases&id=p2','transactions&id=new'];
 
-const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="csrf" content="t"></head>
+// UI_LANG=en|es: opens every page in that language and lists the texts left in Romanian instead of running the steps.
+const uiLanguage = ['en','es'].includes(process.env.UI_LANG) ? process.env.UI_LANG : '';
+const dictionary = uiLanguage ? fs.readFileSync(path.join(root, 'public_html/assets/i18n/' + uiLanguage + '.json'), 'utf8') : '{}';
+const page = `<!doctype html><html${uiLanguage ? ' lang="' + uiLanguage + '"' : ''}><head><meta charset="utf-8"><meta name="csrf" content="t"></head>
 <body data-state="app"><div id="app"></div><pre id="out"></pre>
 <script>
 const errors = [];
@@ -52,8 +55,14 @@ const DATA = ${JSON.stringify(data)};
 const calls = [];
 let CHAT = null;
 const WORLD = ${JSON.stringify(fs.readFileSync(path.join(root, 'public_html/assets/world.svg'), 'utf8'))};
+const COR = ${fs.readFileSync(path.join(root, 'public_html/assets/cor.json'), 'utf8')};
+const ISCO = ${fs.readFileSync(path.join(root, 'public_html/assets/isco.json'), 'utf8')};
+const DICTIONARY = ${dictionary};
 window.fetch = async (url, options = {}) => {
+  if (String(url).includes('assets/i18n/')) return new Response(JSON.stringify(DICTIONARY));
   if (String(url).includes('assets/world.svg')) return new Response(WORLD);
+  if (String(url).includes('assets/cor.json')) return new Response(JSON.stringify(COR));
+  if (String(url).includes('assets/isco.json')) return new Response(JSON.stringify(ISCO));
   const api = new URL(url, location.href).searchParams.get('api');
   const sent = options.body ? JSON.parse(options.body) : null;
   calls.push({api, body:sent});
@@ -67,6 +76,10 @@ window.fetch = async (url, options = {}) => {
         access:sent.access, pending:false, error:'', messages:[{role:'user', text:sent.message, at:''}, {role:'assistant', at:'', text:'Uite **ce** propun:\\n- unu\\n- doi\\n\\n<script>x<\\/script> [Catalog](app:products) [rău](javascript:alert(1))',
         changes:[{n:0, action:'update', kind:'products', id:'pr1', title:'Mentenanță site', fields:{price:'350'}, before:{price:'300'}, reason:'Inflație', status:'proposed', error:''}]}]}, {chat:CHAT})
     : api === 'chat-apply' ? {chat:(CHAT = {...CHAT, messages:[CHAT.messages[0], {...CHAT.messages[1], changes:[{...CHAT.messages[1].changes[0], status:'applied'}]}]}), records:[{...DATA.rows.find(row => row.id === 'pr1'), price:'350', revision:2}]}
+    : api === 'd212' ? {d212:{year:'2026', summary:{income:'100000.00', deductible:'10000.00'}, minimum:4050, profile:{address:'Str. Exemplu 5, București', registration:'F40/1/2020'}, saved:sent ? sent.values : {}}}
+    : api === 'holder' ? {holder:{name:'', cnp:'', address:'', city:'', county:'', postal:'', id_doc:'', phone:'', email:'', ...sent}}
+    : api === 'tax-prefill' ? {job:{status:'running', error:''}, prefill:null}
+    : api === 'tax-prefill-state' ? {job:{status:'done', error:''}, prefill:{at:'2026-12-02T10:00:00+02:00', summary:'Gata.', fields:{income:{value:'1234.00', why:'Facturi neîncasate.'}}, optimizations:[]}}
     : api === 'features' ? {featuresOff:sent.off}
     : api === 'delete' ? {ok:true}
     : api === 'catalog-translate' ? {translation:{title_en:'Hosting', unit_en:'year', description_en:''}}
@@ -77,6 +90,7 @@ window.fetch = async (url, options = {}) => {
     : api === 'receipt-read' ? (sent.image.startsWith('data:image/jpeg;base64,') && sent.categories.includes('Combustibil') ? {receipt:{supplier:'Benzinăria Nouă SRL', supplier_taxid:'RO123456', date:'2026-11-30', amount:'250.40', currency:'RON',
         reference:'BF 42', title:'Carburant', category:'Combustibil', liters:'33.5', readable:'da', note:'', supplier_id:'', warnings:['Pe bon nu se vede CUI-ul PFA-ului tău.']}} : {error:'bad image'})
     : api === 'theme' ? (sent.theme === 'roz' ? {theme:'roz'} : {error:'Nu s-a salvat'})
+    : api === 'efactura-purchase' ? {query:{page:'purchases', id:'new', title:'Factură PANTANO SRL BHPNT/ 506676', date:'2026-12-18', reference:'BHPNT/ 506676', amount:'72.32', currency:'RON', efactura_message:sent.message}}
     : api === 'save' ? {record:{...sent, id:'new1', revision:1}}
     : api === 'time-parallel' ? {parallel:Boolean(sent.on)}
     : api === 'time-client-report' ? {clientReports:{c1:{share:sent.mode === 'off' ? '' : 'b'.repeat(40), shared_at:'2026-12-18', language:sent.language || 'Română', show_invoices:'1', show_budget:'1', show_requests:'1', budget:sent.budget || ''}}}
@@ -88,6 +102,7 @@ window.fetch = async (url, options = {}) => {
   return new Response(JSON.stringify(body), {status: body.error ? 400 : 200, headers: {'Content-Type': 'application/json'}});
 };
 </script>
+<script>${fs.readFileSync(path.join(root, 'public_html/assets/i18n.js'), 'utf8').replace(/<\/script/g, '<\\/script')}</script>
 <script>${fs.readFileSync(path.join(root, 'public_html/assets/documents.js'), 'utf8').replace(/<\/script/g, '<\\/script')}</script>
 <script>${fs.readFileSync(path.join(root, 'public_html/assets/app.js'), 'utf8').replace(/<\/script/g, '<\\/script')}</script>
 <script>
@@ -105,9 +120,20 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       await wait(30);
       const heading = document.querySelector('#app h1');
       const missing = /Pagina nu există/.test(document.getElementById('app').textContent);
+      if (${JSON.stringify(uiLanguage)}) {
+        const walker = document.createTreeWalker(document.getElementById('app'), NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.parentElement.closest('[translate="no"],script,style,textarea,code,pre,svg')) continue;
+          const text = node.data.replace(/\\s+/g, ' ').trim();
+          if (/[ăâîșțĂÂÎȘȚ]|\\b(și|pentru|sau|din|cu|nu|pe|ai|este|în|să)\\b/.test(text)) out.push('MISS ' + target + ' · ' + text);
+        }
+        for (const element of document.querySelectorAll('#app [placeholder], #app [title], #app [aria-label]'))
+          for (const name of ['placeholder','title','aria-label']) { const value = element.getAttribute(name) || ''; if (/[ăâîșțĂÂÎȘȚ]|\\b(și|pentru|sau|din|cu|nu|pe|este|în|să)\\b/.test(value)) out.push('MISS ' + target + ' · @' + name + ' ' + value); }
+      }
       out.push((heading && !missing && errors.length === before ? 'PASS ' : 'FAIL ') + target + ' · ' + (heading ? heading.textContent.trim().slice(0, 50) : 'no h1') + (errors.length > before ? ' · ' + errors.slice(before).join(' | ') : ''));
     } catch (error) { out.push('FAIL ' + target + ' · ' + error.message); }
   }
+  if (${JSON.stringify(uiLanguage)}) { document.getElementById('out').textContent = out.join('\\n') + '\\nDONE'; return; }
   // Interactions on the issued invoice: e-mail dialog, recurring, edit + preview + save.
   const step = async (name, work) => {
     const before = errors.length;
@@ -115,6 +141,53 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     catch (error) { out.push('FAIL ' + name + ' · ' + error.message); }
   };
   const click = selector => { const element = document.querySelector(selector); if (!element) throw new Error('missing ' + selector); element.click(); };
+  await step('invoice overview switches the period and filters the list', async () => {
+    history.replaceState(null, '', '/invoices'); render(); await wait(30);
+    const card = document.querySelector('#invoice-overview');
+    if (!card || !/Anul 2026/.test(card.textContent) || !card.querySelector('.line-invoiced')) return false;
+    document.querySelector('[data-invoice-period=month]').click(); await wait(10);    // December 2026: no invoice
+    if (!/Decembrie 2026|decembrie 2026/.test(card.textContent) || document.querySelector('#list').textContent.includes('WEB-1')) return false;
+    document.querySelector('[data-invoice-step="-1"]').click(); await wait(10);    // November: WEB-1
+    if (!/noiembrie 2026/.test(card.textContent) || !document.querySelector('#list').textContent.includes('WEB-1') || !/5\.000,00/.test(card.textContent)) return false;
+    document.querySelector('[data-invoice-period=all]').click(); await wait(10);
+    const ok = card.querySelector('.bar-invoiced') && !card.querySelector('[data-invoice-step]');
+    document.querySelector('[data-invoice-period=year]').click(); await wait(10);
+    const frame = card.querySelector('.invoice-chart svg').getBoundingClientRect();
+    card.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, clientX:frame.right - 2, clientY:frame.top + frame.height / 2}));    // December: WEB-1 (November) so far
+    const tip = card.querySelector('.chart-tip');
+    if (tip.hidden || !/decembrie 2026/i.test(tip.textContent) || !/5\.000,00 lei/.test(tip.textContent) || card.querySelector('.hover-mark').getAttribute('visibility') !== 'visible') return false;
+    card.dispatchEvent(new PointerEvent('pointerleave'));
+    if (!tip.hidden) return false;
+    invoicePeriod = null;
+    return Boolean(ok);
+  });
+  await step('employee: the occupation is picked from the COR list', async () => {
+    history.replaceState(null, '', '/employees/new'); render(); await wait(60);
+    const select = document.querySelector('#record-form select[name=role]');
+    if (!select || select.options.length < 4000) throw new Error('COR options: ' + (select && select.options.length));
+    const wrapper = select.closest('.sselect');
+    wrapper.querySelector('.sselect-trigger').click(); await wait(10);
+    if (!wrapper.querySelector('.sselect-more')) throw new Error('long list not capped');
+    const search = wrapper.querySelector('.sselect-search');
+    search.value = 'software engineer'; search.dispatchEvent(new Event('input', {bubbles:true})); await wait(10);
+    const english = [...wrapper.querySelectorAll('[role=option]')].map(item => item.textContent);
+    if (!english.some(text => /programator · 251202/.test(text))) throw new Error('search in English: ' + english.slice(0,5).join(' | '));
+    search.value = '251202'; search.dispatchEvent(new Event('input', {bubbles:true})); await wait(10);
+    const items = [...wrapper.querySelectorAll('[role=option]')];
+    if (items.length !== 1 || !/programator · 251202 · Software Developers/.test(items[0].textContent)) throw new Error('search by code: ' + items.map(item => item.textContent).join(' | '));
+    items[0].dispatchEvent(new MouseEvent('click', {bubbles:true})); await wait(10);
+    search.value = 'programator'; search.dispatchEvent(new Event('input', {bubbles:true}));
+    return select.value === 'programator · 251202';
+  });
+  await step('payroll: explained, and the amounts filled from the gross', async () => {
+    history.replaceState(null, '', '/payroll'); render(); await wait(20);
+    if (!/Cum funcționează, pe scurt/.test(document.querySelector('#content').textContent)) return false;
+    history.replaceState(null, '', '/payroll/new'); render(); await wait(20);
+    const form = document.querySelector('#record-form');
+    form.elements.gross.value = '4325';
+    document.querySelector('[data-action=payroll-fill]').click(); await wait(10);
+    return form.elements.cas.value === '1081.00' && form.elements.cass.value === '433.00' && form.elements.tax.value === '281.00' && form.elements.cam.value === '97.00';
+  });
   await step('email dialog opens prefilled', async () => {
     history.replaceState(null, '', '/invoices/i1'); render(); await wait(30);
     click('[data-action=email-invoice]'); await wait(30);
@@ -159,6 +232,13 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   });
   // Purchases: deductible recommendation, receipts, "paid", and choosing the purchase on a payment.
   const fill = (form, name, value, type = 'input') => { form.elements[name].value = value; form.elements[name].dispatchEvent(new Event(type, {bubbles:true})); };
+  await step('to-do link with only the e-Factura message opens the form filled from the XML', async () => {
+    history.replaceState(null, '', '/purchases/new?efactura_message=900'); render(); await wait(80);
+    const form = document.getElementById('record-form');
+    if (!form || !calls.some(call => call.api === 'efactura-purchase' && call.body.message === '900')) throw new Error('no prefill');
+    return form.elements.amount.value === '72.32' && form.elements.reference.value === 'BHPNT/ 506676' && form.elements.date.value === '2026-12-18'
+      && form.elements.efactura_message.value === '900';
+  });
   await step('receipt recommends 50% for fuel', async () => {
     history.replaceState(null, '', '/purchases/new?bon=1'); render(); await wait(30);
     const form = document.getElementById('record-form');
@@ -262,7 +342,19 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     return saved && saved.body.project === 'pj1' && saved.body.duration === '1:15' && saved.body.billable === '1' && !document.querySelector('dialog[open]');
   });
   await step('documents: live preview, own text is kept, save and print', async () => {
+    data.holder = {name:'Popescu Ion', cnp:'', address:'', city:'', county:'', postal:'', id_doc:'', phone:'', email:''};
     history.replaceState(null, '', '/documents/new?type=' + encodeURIComponent('Comodat auto')); render(); await wait(30);
+    // You are the owner (your name typed): your data are asked for, and once saved they fill the contract.
+    fill(document.getElementById('document-form'), 'd_owner', 'Ion Popescu', 'change'); await wait(20);
+    const ask = document.querySelector('dialog[open]');
+    if (!ask || !ask.querySelector('[name=id_doc]')) throw new Error('your data not asked for');
+    for (const [name, value] of Object.entries({cnp:'1800101221144', address:'Str. Lalelelor 5', city:'Cluj-Napoca', id_doc:'CI CJ 123456'})) ask.querySelector('[name=' + name + ']').value = value;
+    ask.querySelector('form').requestSubmit(); await wait(60);
+    if (document.querySelector('dialog[open]')) throw new Error('dialog stays open');
+    const filled = document.getElementById('document-form');
+    if (filled.elements.d_owner_cnp.value !== '1800101221144' || filled.elements.d_owner_id.value !== 'CI CJ 123456' || !/Str\. Lalelelor 5/.test(filled.elements.d_owner_address.value)) throw new Error('not filled: ' + filled.elements.d_owner_cnp.value);
+    if (!document.querySelector('.doc-paper').textContent.includes('1800101221144')) throw new Error('not in the preview');
+    delete data.holder;
     const form = document.getElementById('document-form'), paper = () => document.querySelector('.doc-paper').textContent;
     fill(form, 'd_owner', 'Popescu Maria');
     if (!paper().includes('Popescu Maria')) throw new Error('preview');
@@ -739,6 +831,38 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     data.rows = data.rows.filter(row => !added.includes(row));
     return shown.length === 1 && /Plata x1.*Fără categorie/.test(shown[0]);
   });
+  await step('D212 sheet: the rows of the form, recalculated and saved', async () => {
+    history.replaceState(null, '', '/taxes/d212?year=2026'); render(); await wait(30);
+    // Your CNP and address are missing: a dialog asks for them once, and „Mai târziu” leaves the sheet usable.
+    const ask = document.querySelector('dialog[open]');
+    if (!ask || !/Completează datele tale/.test(ask.textContent) || !ask.querySelector('[name=cnp]')) throw new Error('no dialog for your data');
+    ask.querySelector('.dialog-cancel').click(); await wait(20);
+    if (document.querySelector('dialog[open]')) throw new Error('dialog still open');
+    if (!/lipsește/.test(document.querySelector('#content').textContent)) throw new Error('missing data not marked');
+    render(); await wait(20);
+    if (document.querySelector('dialog[open]')) throw new Error('asked twice');
+    const form = document.querySelector('#d212-form');
+    if (!form) throw new Error('no sheet: ' + document.querySelector('#content').textContent.slice(0, 200));
+    const out = key => form.querySelector('[data-d212="' + key + '"]').textContent;
+    if (out('net') !== '90.000,00' || out('cas') !== '12.150,00' || out('cass') !== '9.000,00' || out('impozit') !== '6.885,00' || out('total') !== '28.035,00')
+      throw new Error('figures: ' + ['net','cas','cass','impozit','total'].map(out).join(' | '));
+    if (form.elements.doc_nr.value !== 'F40/1/2020') throw new Error('registration not prefilled');
+    form.elements.chelt_deduc.value = '50000'; form.dispatchEvent(new Event('input', {bubbles:true}));
+    if (out('net') !== '50.000,00' || !/între 12 salarii/.test(out('band-text'))) throw new Error('not recalculated: ' + out('net'));
+    form.elements.caen.value = '6201';
+    form.requestSubmit(); await wait(30);
+    const sent = calls.filter(call => call.api === 'd212' && call.body).pop();
+    if (!sent || JSON.stringify(sent.body.values) !== JSON.stringify({caen:'6201', chelt_deduc:'50000'})) throw new Error('saved: ' + JSON.stringify(sent && sent.body));
+    return /corectat de tine/.test(document.querySelector('#d212-form').textContent);
+  });
+  await step('taxes: the assistant runs in the background and fills the form', async () => {
+    history.replaceState(null, '', '/taxes'); render(); await wait(20);
+    click('[data-action=tax-prefill]'); await wait(20);
+    if (!/1-3 minute/.test(document.querySelector('[data-tax-ai-status]').textContent)) throw new Error('no waiting message');
+    await wait(4300);
+    if (!calls.some(call => call.api === 'tax-prefill-state')) throw new Error('state not asked');
+    return document.querySelector('#tax-form [name=income]').value === '1234.00' && /Facturi neîncasate/.test(document.querySelector('#content').textContent);
+  });
   await step('confirmation dialog resolves', async () => {
     let answer = 'pending';
     confirmAction('Test?', 'Mesaj', 'Da').then(value => { answer = value; });
@@ -772,5 +896,10 @@ const dom = await require('./support/browser.cjs')(chrome, page, 20000);
 const result = (dom.match(/<pre id="out">([\s\S]*?)<\/pre>/) || [])[1] || 'FAIL no output';
 const failures = result.split('\n').filter(line => line.startsWith('FAIL'));
 if (!result.includes('DONE') || failures.length) { console.error(result); process.exit(1); }
+if (uiLanguage) {
+    const misses = [...new Set(result.split('\n').filter(line => line.startsWith('MISS')).map(line => line.replace(/^MISS [^·]+· /, '')))];
+    if (process.env.UI_MISSES) fs.writeFileSync(process.env.UI_MISSES, JSON.stringify(misses, null, 1));
+    console.log(misses.length + ' texts left in Romanian (' + uiLanguage + ').');
+}
 console.log('Page smoke test passed (' + pages.length + ' pages).');
 })();

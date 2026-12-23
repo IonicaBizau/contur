@@ -1,5 +1,8 @@
 'use strict';
 
+// The interface language (assets/i18n.js); without it, Romanian.
+const i18n = globalThis.conturI18n || {lang:'ro', locale:'ro-RO', ready:Promise.resolve(), t:text => text, translate:() => null};
+const uiLang = i18n.lang, uiLocale = i18n.locale, t = i18n.t;
 const app = document.querySelector('#app');
 const csrf = document.querySelector('meta[name="csrf"]').content;
 const q = (selector, root = document) => root.querySelector(selector);
@@ -119,6 +122,59 @@ function confirmAction(title, message, action) {
         dialog.addEventListener('close',() => resolve(dialog.returnValue === 'accept'),{once:true});
     });
 }
+
+// ---------- Your own data (the person behind the PFA): CNP, home address, ID card ----------
+// Asked once, kept on the server apart from the PFA profile, never sent to the AI assistant; the D212 sheet and the
+// documents take them from here. Where a page needs them and they are missing, it asks with this dialog.
+const holderMissing = () => !data.holder?.cnp || !data.holder?.address;
+const holderName = () => data.holder?.name || (typeof docHolder === 'function' ? docHolder() : '');
+
+function askHolder(title = 'Datele tale', intro = '') {
+    const h = data.holder || {};
+    return new Promise(resolve => {
+        const dialog = openDialog(title,'<form>' + (intro ? '<p class="form-help">' + esc(intro) + '</p>' : '')
+            + '<div class="fields">' + field('name','Nume și prenume',h.name || holderName(),'text',true) + field('cnp','CNP',h.cnp)
+            + field('address','Domiciliu: stradă, număr, bloc, scară, apartament',h.address) + field('city','Localitate',h.city)
+            + countySelect('Județ',h.county || '') + field('postal','Cod poștal',h.postal)
+            + field('id_doc','Act de identitate (ex.: CI RX 123456)',h.id_doc) + field('phone','Telefon',h.phone,'tel') + field('email','E-mail',h.email,'email')
+            + '</div><p class="form-help">Rămân doar în aplicația ta: nu se trimit asistentului AI și nu apar pe facturi. Le poți schimba oricând din Setări.</p>'
+            + '<p role="alert"></p><p class="form-status" data-form-status role="status"></p><div class="actions"><button type="button" class="dialog-cancel">Mai târziu</button><button class="primary">Salvează</button></div></form>');
+        const form = q('form',dialog);
+        // Answered from the buttons themselves; 'close' (Esc) only covers the rest, as browsers fire it late.
+        q('.dialog-cancel',dialog).onclick = () => { if (!form.dataset.pending) { resolve(false); dialog.close(); } };
+        dialog.addEventListener('close',() => resolve(false),{once:true});
+        form.onsubmit = async event => {
+            event.preventDefault();
+            await submitForm(form,async () => { data.holder = (await api('holder',values(form))).holder; resolve(true); dialog.close(); toast('Datele tale au fost salvate.'); });
+        };
+        form.elements.cnp.focus();
+    });
+}
+
+// Once per visit of a page: after „Mai târziu” the dialog does not come back while you stay there (the page is drawn
+// again often), only when you open the page again.
+const holderAsked = new Set();
+let holderPage = '';
+// missing: the page already knows something it needs is missing (a document also needs the ID card); after: what the
+// page does once they are saved (by default it is drawn again).
+function askHolderOnce(place, intro, after = render, missing = holderMissing()) {
+    if (!missing || holderAsked.has(place) || document.querySelector('dialog[open]')) return;
+    holderAsked.add(place);
+    askHolder('Completează datele tale',intro).then(saved => { if (saved) after(); });
+}
+
+function holderCard() {
+    const h = data.holder || {}, county = counties[h.county] || h.county || '';
+    const rows = [['Nume și prenume',h.name || holderName()], ['CNP',h.cnp], ['Domiciliu',[h.address, h.city, county && county !== h.city ? 'jud. ' + county : '', h.postal].filter(Boolean).join(', ')],
+        ['Act de identitate',h.id_doc], ['Telefon',h.phone], ['E-mail',h.email]];
+    return '<section class="card" id="holder"><header class="card-head"><h2>Datele tale · titularul PFA</h2>' + button(holderMissing() ? 'Completează' : 'Modifică','holder-edit') + '</header>'
+        + '<p class="form-help">Pentru D212 și pentru documentele în care apari ca persoană fizică (declarații, comodat). Nu se trimit asistentului AI și nu apar pe facturi.</p>'
+        + '<dl class="holder-list">' + rows.map(([label,value]) => '<div><dt>' + label + '</dt><dd>' + (value ? esc(value) : '<span class="muted">—</span>') + '</dd></div>').join('') + '</dl></section>';
+}
+
+app.addEventListener('click',event => {
+    if (event.target.closest('[data-action=holder-edit]')) askHolder().then(saved => { if (saved) render(); });
+});
 
 function createCatalogEntry(line, currency) {
     const dialog = openDialog('Adaugă în nomenclator','<form><div class="fields">'
@@ -272,7 +328,7 @@ function setupWizard() {
                 const password = form.elements.password.value;
                 if (password !== form.elements.password_confirm.value) throw new Error('Parolele nu coincid.');
                 if (password.length < 12 || password.length > 72) throw new Error('Alege o parolă între 12 și 72 de caractere.');
-                st.result = await api('setup',{...payload,password});
+                st.result = await api('setup',{...payload,password,language:uiLang});
                 st.step = 4;
             } else {
                 document.body.dataset.state = 'app';
@@ -324,7 +380,7 @@ function auth(state) {
 }
 
 const groups = {
-    'Activitate': [['home','Acasă','◈'], ['invoices','Facturi','▤'], ['reminders','Mementouri','⏰'], ['partners','Parteneri','⧉'], ['clients','Clienți','◎'], ['time','Timp lucrat','◷'], ['transactions','Încasări și plăți','⇄'], ['purchases','Achiziții','⊞'], ['growth','Creștere','↗'], ['scout','Asistent AI','✧'], ['reports','Raport anual','▨'], ['yearend','Dosarul anului','▦'], ['tutorials','Tutoriale','✦']],
+    'Activitate': [['home','Acasă','◈'], ['invoices','Facturi','▤'], ['reminders','Mementouri','⏰'], ['partners','Parteneri','⧉'], ['clients','Clienți','◎'], ['time','Timp lucrat','◷'], ['transactions','Încasări și plăți','⇄'], ['purchases','Achiziții','⊞'], ['growth','Creștere','↗'], ['scout','Asistent AI','✧'], ['reports','Rapoarte','▨'], ['yearend','Dosarul anului','▦'], ['tutorials','Tutoriale','✦']],
     'Administrare': [['card','Datele firmei','🪪'], ['documents','Documente','▱'], ['employees','Angajați','◉'], ['payroll','Salarizare','▥'], ['guides','Declarații ANAF','◇'], ['vat','TVA UE · D390','€'], ['efactura','e-Factura','⇪'], ['filings','Depuneri și recipise','▢'], ['taxes','Taxe anuale','◐'], ['calendar','Calendar','▦']],
     'Evidență': [['suppliers','Furnizori','◌'], ['products','Catalog','⊡'], ['series','Serii facturi','№'], ['inventory','Stoc și inventar','▧'], ['assets','Mijloace fixe','▣'], ['vehicles','Vehicule','▰'], ['trips','Foaie de parcurs','⇢'], ['settings','Setări','⚙']],
 };
@@ -376,7 +432,7 @@ function dashboard() {
     const thisMonth = issuedInvoices().filter(row => monthOf(row.date) === monthOf(data.today) && Number(row.total) > 0).reduce((total,row) => total + ronOf(row),0);
     const hour = new Date().getHours();
     const greeting = hour < 12 ? 'Bună dimineața' : hour < 18 ? 'Bună ziua' : 'Bună seara';
-    return '<div class="hero"><div><p class="eyebrow">' + esc(new Intl.DateTimeFormat('ro-RO',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(data.today + 'T00:00:00Z'))) + '</p><h1>' + greeting + '</h1><p>' + esc(data.profile.name) + '</p></div>'
+    return '<div class="hero"><div><p class="eyebrow">' + esc(new Intl.DateTimeFormat(uiLocale,{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(data.today + 'T00:00:00Z'))) + '</p><h1>' + greeting + '</h1><p>' + esc(data.profile.name) + '</p></div>'
         + '<div class="hero-actions"><a class="primary" data-nav href="' + href('invoices','new') + '">＋ Factură nouă</a><a class="secondary" data-nav href="' + href('transactions','new') + '">＋ Tranzacție</a><a class="secondary" data-nav href="' + href('purchases','new') + '">＋ Cheltuială</a></div></div>'
         + gettingStarted() + todoCard() + firstStep() + assistantPreview()
         + '<div class="metrics">'
@@ -450,16 +506,15 @@ function list(page) {
         + (page === 'transactions' ? '<a class="secondary" data-nav href="' + href(page, 'import') + '">Import CSV</a><a class="secondary" href="' + endpoint('register') + '">Registru CSV</a>' : '')
         + (page === 'payroll' ? '<a class="secondary" data-nav href="' + href(page, 'estimate') + '">Simulează costul · Opțional</a>' : '')
         + (page === 'purchases' ? '<a class="secondary" data-nav href="' + href(page, 'new') + '?bon=1">＋ Bon fiscal</a>' : '')
-        + '<a data-nav class="primary" href="' + href(page, 'new') + '">＋ ' + singular + '</a></div></header>' + explainer(page) + '<section class="card">'
+        + '<a data-nav class="primary" href="' + href(page, 'new') + '">＋ ' + singular + '</a></div></header>' + (['employees','payroll'].includes(page) ? payrollGuide(true) : explainer(page)) + (page === 'invoices' && rows.length ? '<section class="card invoice-overview" id="invoice-overview">' + invoiceSummary() + '</section>' : '') + '<section class="card">'
         + (rows.length ? '<div class="list-tools"><input class="search" id="filter" type="search" placeholder="Caută în listă  ( / )" aria-label="Caută în listă">'
             + (page === 'invoices' ? '<div class="chips" role="group" aria-label="Filtrează facturile">' + [['all','Toate'],['Ciornă','Ciorne'],['open','De încasat'],['Restantă','Restante'],['Încasată','Încasate']]
                 .map(([value,label],index) => '<button type="button" class="chip" data-action="chip" data-filter="' + value + '" aria-pressed="' + (index === 0) + '">' + label
                     + ' <span>' + (value === 'all' ? rows.length : rows.filter(row => invoiceChip(row,value)).length) + '</span></button>').join('') + '</div>' : '')
             + (page === 'transactions' && rows.some(missingCategory) ? '<div class="chips" role="group" aria-label="Filtrează tranzacțiile">' + [['all','Toate',rows.length],['uncategorised','Plăți fără categorie',rows.filter(missingCategory).length]]
                 .map(([value,label,count],index) => '<button type="button" class="chip" data-action="chip" data-filter="' + value + '" aria-pressed="' + (index === 0) + '">' + label + ' <span>' + count + '</span></button>').join('') + '</div>' : '')
-            + (page === 'invoices' ? yearFilter(rows) : '')
-            + '</div><div id="list">' + table(page === 'invoices' ? rows.filter(row => inYearFilter(row)) : rows, page) + '</div>'
-            + (page === 'invoices' ? '<p id="list-totals" class="list-totals">' + invoiceTotals(rows.filter(row => inYearFilter(row))) + '</p>' : '')
+            + '</div><div id="list">' + table(page === 'invoices' ? rows.filter(inInvoicePeriod) : rows, page) + '</div>'
+            + (page === 'invoices' ? '<p id="list-totals" class="list-totals">' + invoiceTotals(rows.filter(inInvoicePeriod)) + '</p>' : '')
         : '<div class="empty"><h2>Nicio înregistrare</h2><p class="muted">Adaugă prima înregistrare pentru a începe.</p><a data-nav class="primary" href="' + href(page, 'new') + '">＋ ' + singular + '</a></div>') + '</section>';
 }
 
@@ -486,14 +541,45 @@ function purchasePaymentLink(purchase, amount) {
 
 const BON_TYPES = [['Carburant','Combustibil'], ['Service, piese, ITP, RCA','Întreținere auto'], ['Parcare, rovinietă','Parcare, rovinietă, taxe auto'], ['Altceva','']];
 
+// iPhone photos are often HEIC (and some Android ones HEIF). Safari can open them, other browsers cannot, and the server
+// keeps JPEG and PNG: they are turned into JPEG here. Where the browser cannot open them, the server tries (Imagick).
+const isHeic = file => file instanceof Blob && (/^image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name || ''));
+
+async function openImage(file) {
+    try { return await createImageBitmap(file); }
+    catch {
+        const url = URL.createObjectURL(file), image = new Image();
+        try { image.src = url; await image.decode(); return image; }
+        finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    }
+}
+
+async function uploadable(file) {
+    if (!isHeic(file)) return file;
+    // Never longer than 15 seconds: the original then goes to the server as it is.
+    return Promise.race([heicToJpeg(file), new Promise(resolve => setTimeout(() => resolve(file), 15000))]);
+}
+
+async function heicToJpeg(file) {
+    try {
+        const image = await openImage(file), width = image.naturalWidth || image.width, height = image.naturalHeight || image.height;
+        const scale = Math.min(1, 4000 / Math.max(width, height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',0.9));
+        return blob ? new File([blob], file.name.replace(/\.hei[cf]$/i,'') + '.jpg', {type:'image/jpeg'}) : file;
+    } catch { return file; }
+}
+
 // A photo of a receipt read by the AI assistant: the form is filled in and the photo attached; the owner checks and saves.
 async function shrinkPhoto(file, size = 1600) {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+    const image = await openImage(file), width = image.naturalWidth || image.width, height = image.naturalHeight || image.height;
+    const scale = Math.min(1, size / Math.max(width, height));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
     return canvas.toDataURL('image/jpeg',0.85);
 }
 
@@ -504,7 +590,7 @@ async function readReceipt(form, input) {
     button.classList.add('is-busy');
     status.textContent = 'Citesc bonul… durează câteva secunde.';
     try {
-        const image = await shrinkPhoto(file).catch(() => { throw new Error('Poza nu a putut fi deschisă. Încearcă JPEG sau PNG.'); });
+        const image = await shrinkPhoto(file).catch(() => { throw new Error(isHeic(file) ? 'Poza e în format HEIC, pe care acest browser nu îl poate deschide. Deschide aplicația în Safari sau trimite poza ca JPEG.' : 'Poza nu a putut fi deschisă. Încearcă JPEG sau PNG.'); });
         const {receipt} = await api('receipt-read',{image, categories:expenseCategories.map(([name]) => name)});
         const set = (name, value) => { if (value && form.elements[name]) { form.elements[name].value = value; form.elements[name].dispatchEvent(new Event('input',{bubbles:true})); } };
         set('date',receipt.date);
@@ -557,7 +643,7 @@ function purchasePaySection(row, bon) {
         + '<p class="form-help">Plata preia categoria și procentul deductibil de mai sus. Dacă importi extrasul bancar, plata nu se mai adaugă a doua oară.</p></div>';
 }
 
-const regionNames = new Intl.DisplayNames(['ro'], {type:'region'});
+const regionNames = new Intl.DisplayNames([uiLang], {type:'region'});
 let pickerSequence = 0;
 
 function countryPicker(value) {
@@ -569,8 +655,18 @@ function countryPicker(value) {
 function pickerOptions(kind) {
     const byTitle = (a,b) => String(a.label).localeCompare(String(b.label),'ro');
     if (kind === 'countries') {
-        const countries = (data.countries || []).map(({id,label}) => ({id,label}));
+        // The names come in Romanian; in another interface language the browser names them.
+        const name = id => { try { return uiLang === 'ro' ? '' : regionNames.of(id); } catch { return ''; } };
+        const countries = (data.countries || []).map(({id,label}) => ({id,label:name(id) || label})).sort(uiLang === 'ro' ? () => 0 : byTitle);
         return [...countries.filter(item => item.id === 'RO'), ...countries.filter(item => item.id !== 'RO')];
+    }
+    if (kind === 'cor') {
+        // Occupations (COR): the value is the text the documents use, „programator · 251202”.
+        // The English title of the ISCO-08 group (the first four digits) is shown, and its examples are searchable too.
+        return (corList || []).map(([code,name]) => {
+            const [english = '', examples = ''] = iscoGroups?.[code.slice(0,4)] || [];
+            return {id:name + ' · ' + code, label:name, detail:code + (english ? ' · ' + english : ''), search:examples};
+        }).sort(byTitle);
     }
     if (kind === 'series') {
         const codes = [...data.rows.filter(row => row.kind === 'series').map(row => row.title), 'PFA',
@@ -585,14 +681,37 @@ function pickerOptions(kind) {
     return rows.map(row => ({id:row.id, label:row.title, detail:kind === 'products' ? row.title_en || '' : row.taxid || row.registration || row.type || ''})).sort(byTitle);
 }
 
+// The Romanian classification of occupations (COR), from the official list of the Ministry of Labour; loaded only when a form needs it.
+// The English names come from ILO's ISCO-08, on which COR is built: {"2512":["Software Developers","Programmer analyst; …"]}.
+let corList = null, iscoGroups = null;
+const loadCor = () => {
+    if (corList) return Promise.resolve(corList);
+    const version = '?v=' + encodeURIComponent(data?.app?.version || '');
+    return Promise.all([fetch(appBase + 'assets/cor.json' + version).then(response => response.json()),
+        fetch(appBase + 'assets/isco.json' + version).then(response => response.json()).catch(() => ({}))])
+        .then(([list,groups]) => { iscoGroups = groups; return (corList = list); });
+};
+
+// Fills the COR selects already on the page once the list has arrived, keeping what was chosen.
+function fillCorSelects() {
+    document.querySelectorAll('select[data-kind=cor]').forEach(select => {
+        const value = select.value, label = select.selectedOptions[0]?.textContent || value;
+        const options = pickerOptions('cor');
+        if (value && !options.some(option => option.id === value)) options.unshift({id:value, label});
+        select.innerHTML = '<option value="">Alege</option>' + options.map(pickerOption(value)).join('');
+    });
+}
+
 const pickerText = option => option.label + (option.detail && option.detail !== option.label ? ' · ' + option.detail : '');
+// One <option>; extra words to search by (not shown) go in data-search.
+const pickerOption = value => option => '<option value="' + esc(option.id) + '"' + (option.id === value ? ' selected' : '') + (option.search ? ' data-search="' + esc(option.search) + '"' : '') + '>' + esc(pickerText(option)) + '</option>';
 
 function pickerSelect(name, kind, value = '', selected = '', attributes = '') {
     const options = pickerOptions(kind);
     // Keep a value that is no longer in the list (a deleted client, an old series) instead of losing it.
     if (value && !options.some(option => option.id === value)) options.unshift({id:value, label:selected || value});
     return '<select' + (name ? ' name="' + esc(name) + '"' : '') + ' data-kind="' + esc(kind) + '"' + attributes + '><option value="">' + (kind === 'products' ? '— Fără nomenclator —' : 'Alege') + '</option>'
-        + options.map(option => '<option value="' + esc(option.id) + '"' + (option.id === value ? ' selected' : '') + '>' + esc(pickerText(option)) + '</option>').join('') + '</select>';
+        + options.map(pickerOption(value)).join('') + '</select>';
 }
 
 function searchPicker(key, label, kind, value = '', selected = '') {
@@ -628,14 +747,29 @@ function clientFields(row) {
     return '<div class="client-fields"><fieldset><legend>Identificare</legend><div class="fields">'
         + select('type','Tip client',['Firmă','Persoană fizică'],type)
         + field('title',type === 'Firmă' ? 'Denumire firmă' : 'Nume / denumire',row.title,'text',true)
-        + field('taxid','CUI / cod TVA · Opțional',row.taxid)
+        + field('taxid','Cod fiscal (CUI, NIP, NIF, EIN, Company No) · Opțional',row.taxid)
+        + field('vat_code','Cod TVA UE, cu prefix (ex. LT100014934011) · doar clienți din alte state UE',row.vat_code)
         + '<div class="field company-lookup">' + button('🔎 Completează din ANAF / VIES','company-lookup') + '</div>'
-        + '</div><p class="company-status" role="status"></p></fieldset><fieldset><legend>Adresă și contact</legend>'
+        + '</div><p class="company-status" role="status"></p>' + viesBlock(row) + '</fieldset><fieldset><legend>Adresă și contact</legend>'
         + countryPicker(row.id ? row.country || '' : 'RO')
         + '<div class="fields">' + field('address','Stradă și număr · Opțional',row.address)
         + field('city','Localitate (pentru București: Sector 1–6) · Opțional',row.city)
         + countySelect('Județ (doar România) · Opțional',row.county || '')
         + field('email','E-mail · Opțional',row.email,'email') + '</div><p class="form-help">Pentru e-Factura sunt necesare adresa, localitatea și, la clienții din România, județul.</p></fieldset></div>';
+}
+
+// The VIES status of a saved client, with the proof of the last check.
+function viesBlock(row) {
+    if (!row.id || !row.vies_status) return '';
+    const proof = row.vies_proof || {};
+    const tone = {valid:'paid', invalid:'required', neverificat:'pending'}[row.vies_status] || '';
+    const when = value => value ? new Intl.DateTimeFormat(uiLocale,{dateStyle:'medium', timeStyle:'short'}).format(new Date(value)) : '';
+    return '<div class="vies-status"><p><span class="badge ' + tone + '">' + esc(viesNames[row.vies_status] || row.vies_status) + '</span>'
+        + (row.vat_code ? ' <strong>' + esc(row.vat_code) + '</strong>' : '')
+        + (row.vies_checked_at ? ' · verificat ' + esc(when(row.vies_checked_at)) : '') + (proof.request_id ? ' · nr. consultare <strong>' + esc(proof.request_id) + '</strong>' : '') + '</p>'
+        + (proof.name ? '<p class="muted small">VIES: ' + esc(proof.name) + (proof.address ? ' · ' + esc(proof.address) : '') + (proof.request_date ? ' · ' + esc(when(proof.request_date)) : '') + '</p>' : '')
+        + (proof.note ? '<p class="muted small">' + esc(proof.note) + '</p>' : '')
+        + (viesEu(String(row.country || '').toUpperCase()) && row.vat_code ? button('✓ Verifică în VIES','vies-check') : '') + '</div>';
 }
 
 function bindClientForm(form) {
@@ -648,9 +782,23 @@ function bindClientForm(form) {
     };
     setNameLabel();
     type.addEventListener('change',setNameLabel);
-    form.addEventListener('click',event => {
+    form.addEventListener('click',async event => {
         const trigger = event.target.closest('[data-action=company-lookup]');
         if (trigger) lookupCompany(form, trigger);
+        const check = event.target.closest('[data-action=vies-check]');
+        if (!check) return;
+        const saved = data.rows.find(row => row.id === route().id);
+        const typed = euVatCode(String(form.elements.country?.value || saved?.country || '').toUpperCase(), form.elements.vat_code.value);
+        if (!saved || typed !== String(saved.vat_code || '') || String(form.elements.country?.value || '').toUpperCase() !== String(saved.country || '').toUpperCase()) {
+            error('Salvează întâi clientul cu noul cod TVA UE, apoi verifică-l.',form); return;
+        }
+        check.disabled = true;
+        try {
+            const {record} = await api('vies-check',{id:saved.id});
+            data.rows = data.rows.map(row => row.id === record.id ? record : row);
+            render();
+            toast(record.vies_status === 'valid' ? 'Cod TVA valid în VIES' : 'Codul nu este valid în VIES', record.vies_status === 'valid' ? undefined : 'error');
+        } catch (failure) { check.disabled = false; error(failure.message,form); }
     });
 
 }
@@ -669,6 +817,10 @@ const expenseCategories = [
     ['Rechizite și consumabile',100,'Consumabile pentru activitate: deductibile integral.',['papetarie','rechizite','toner','hartie','cartus']],
     ['Echipamente sub 2.500 lei',100,'Obiect de inventar sub 2.500 lei: se deduce integral, direct.',['laptop','monitor','tastatura','mouse','telefon mobil','imprimanta','casti','tableta','computer','calculator']],
     ['Transport și deplasări',100,'Deplasări în interes de serviciu: deductibile integral.',['uber','bolt','taxi','cfr','tarom','wizz','ryanair','bilet','metrorex','stb','flixbus']],
+    ['Protocol',100,'Mese, tratații și cadouri pentru clienți și parteneri de afaceri: deductibile până la un plafon anual (vezi Taxe anuale). Notează cu cine și în ce scop.',['protocol']],
+    ['Abonament sport',100,'Sală, piscină, fitness, cu factura pe PFA: deductibil până la un plafon anual (vezi Taxe anuale).',['abonament sala','fitness','gym','world class','18gym','piscina','abonament sport','7card']],
+    ['Abonament medical',100,'Abonament la clinică sau asigurare voluntară de sănătate: deductibil până la un plafon anual (vezi Taxe anuale).',['regina maria','medlife','sanador','medicover','abonament medical','asigurare de sanatate','asigurare medicala']],
+    ['Pensie facultativă',100,'Contribuții la pilonul III: deductibile până la un plafon anual (vezi Taxe anuale).',['pensie facultativa','pilon iii','pilonul iii','pensii facultative']],
     ['Cazare',100,'Cazare în deplasări de serviciu: deductibilă integral.',['booking','airbnb','hotel','cazare','pensiune']],
     ['Combustibil',50,'Mașina folosită și în scop personal: deducerea e limitată la 50%. 100% doar dacă o folosești exclusiv pentru activitate (cu foi de parcurs).',['omv','petrom','mol ','rompetrol','lukoil','socar','gazprom','benzina','motorina','carburant','combustibil','fuel','diesel','gpl']],
     ['Întreținere auto',50,'Mașina folosită și în scop personal: deducerea e limitată la 50%.',['service','anvelope','vulcanizare','itp','rca','casco','spalatorie','piese auto','revizie','ulei motor','autonom','dacia service']],
@@ -690,7 +842,10 @@ function recommendDeductible({title = '', supplier = null, category = '', ron = 
         // Words match at the start of a word: "fee" finds "fees", not "coffee"; "mol " only the whole word.
         const words = value => ' ' + lookupNormalize(value).replace(/[^a-z0-9]+/g,' ').trim() + ' ';
         const text = words(title + ' ' + (supplier?.title || ''));
-        found = expenseCategories.find(([, , , list]) => list.some(word => text.includes(word.endsWith(' ') ? words(word) : words(word).trimEnd())));
+        // The longest word found wins: „abonament sala” (sport) before „abonament” (software).
+        const match = word => text.includes(word.endsWith(' ') ? words(word) : words(word).trimEnd());
+        const length = ([, , , list]) => Math.max(0, ...list.filter(match).map(word => word.trim().length));
+        found = expenseCategories.reduce((best,item) => length(item) > (best ? length(best) : 0) ? item : best, undefined);
     }
     if (!found) return null;
     // Equipment over the limit is a fixed asset: depreciated, not deducted at once.
@@ -805,8 +960,8 @@ const formGuides = {
     inventory: 'Introdu articolul și completează data, tipul mișcării și cantitatea. Adaugă documentul și valoarea, dacă sunt relevante.',
     vehicles: 'Introdu numele vehiculului și completează datele de identificare și dreptul de folosință.',
     trips: 'Introdu scopul deplasării, apoi alege vehiculul și completează data, traseul și kilometrii.',
-    employees: 'Introdu numele și completează datele contractului. După salvare poți urmări pașii pentru angajare.',
-    payroll: 'Introdu denumirea și luna. Completează sumele salariale confirmate; câmpurile de sume lăsate goale sunt considerate zero.',
+    employees: 'Datele din contractul de muncă. După salvare apar pașii de angajare, cu termene (REGES cel târziu cu o zi înainte de prima zi), și cât te costă salariul lunar.',
+    payroll: 'Un stat de plată = salariul unui angajat pentru o lună. Alege angajatul și luna, scrie brutul și apasă „Calculează din brut”: CAS, CASS, impozitul și CAM se completează după cotele obișnuite. Dacă ai statul de la contabil, trece sumele lui. Câmpurile goale sunt zero.',
     filings: 'Introdu denumirea declarației și completează formularul, perioada, termenul și starea cunoscută. Înregistrează separat suma plătită.',
     calendar: 'Introdu sarcina, apoi completează termenul, aplicabilitatea și starea, dacă sunt cunoscute.',
 };
@@ -922,6 +1077,7 @@ function standardForm(page, row) {
         const required = key === 'title' || (requiredFields[page] || []).includes(key);
         if (Array.isArray(label)) return select(key,label[0],label.slice(1),val,required);
         if (relation[key]) return related(key,label,relation[key],val);
+        if (page === 'employees' && key === 'role') return searchPicker('role','Funcție (ocupație din COR)','cor',val,val);
         if (key === 'body') return '<label class="field wide"><span>' + label + '</span><textarea name="body" rows="' + (page === 'reminders' ? 3 : 10) + '">' + esc(val) + '</textarea></label>';
         if (key === 'lines') return reminderLinesField(row);
         if (['description','description_en'].includes(key)) return '<label class="field wide"><span>' + label + '</span><textarea name="' + key + '" rows="3">' + esc(val) + '</textarea></label>';
@@ -947,14 +1103,15 @@ function standardForm(page, row) {
         + (['transactions','purchases','payroll'].includes(page) ? ' Pentru zecimale folosește punctul, de exemplu 125.50.' : '') + '</p><form id="record-form">'
         + (page === 'purchases' && !row.id && data.scout?.hasKey && !featureOff('scout') ? '<div class="receipt-read"><label class="secondary receipt-button">📷 ' + (bon ? 'Fotografiază bonul' : 'Citește din poză')
             + '<input type="file" accept="image/*" capture="environment" data-receipt-photo hidden></label><span class="muted small" data-receipt-status>Asistentul AI citește furnizorul, data și suma și completează formularul. Tu verifici și salvezi.</span></div>' : '')
-        + bonTypes + controls + remember + '<div class="actions">'
+        + bonTypes + controls + remember + (page === 'payroll' ? '<p class="payroll-fill">' + button('🧮 Calculează din brut','payroll-fill') + ' <span class="muted small">CAS 25%, CASS 10%, impozit 10% și CAM 2,25%, fără deducere personală. Verifică-le cu statul de la contabil.</span></p>' : '') + '<div class="actions">'
         + '<button class="primary">' + (page === 'clients' ? 'Salvează clientul' : 'Salvează') + '</button>'
         + (page === 'purchases' && row.id ? button('Șterge achiziția','delete-purchase','class="danger-text"') : '')
         + (page === 'products' && row.id ? button('Șterge din catalog','delete-product','class="danger-text"') : '')
         + (page === 'clients' ? '<a class="secondary" data-nav href="' + href(page) + '">Anulează</a>' : '')
         + '</div><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>'
-        + (page === 'employees' && row.id ? hiring(row) : '')
-        + (page === 'payroll' && row.id ? '<section class="card"><h2>Repartizarea plăților</h2><p>Net de virat <strong>' + format(row.net) + ' lei</strong></p><p>Obligații către buget <strong>' + format(row.budget) + ' lei</strong></p><p>Cost total <strong>' + format(row.total) + ' lei</strong></p></section>' : '')
+        + (page === 'employees' && row.id ? employeeCostCard(row) + hiring(row) : '')
+        + (page === 'payroll' && row.id ? payrollBreakdown(row) : '')
+        + (['employees','payroll'].includes(page) && !row.id ? payrollGuide(false) : '')
         + (page === 'assets' && row.id ? depreciationCard(row) : '')
         + (page === 'purchases' && row.id ? efAttachCard(row) : '')
         + (row.id && ['vehicles','clients','employees'].includes(page) ? relatedDocuments(row) : '')
@@ -992,7 +1149,7 @@ function attachments(row) {
     return '<section class="card" id="attachments"><h2>Documente atașate</h2>' + (row.attachments || []).map(file => '<p><a href="'
         + endpoint('file', {record: row.id, id: file.id}) + '">' + esc(file.name) + '</a> '
         + button('Șterge','detach','class="text-button danger-text" data-file="' + esc(file.id) + '" data-name="' + esc(file.name) + '" aria-label="Șterge ' + esc(file.name) + '"') + '</p>').join('')
-        + '<form id="attach"><p class="form-help">Alege un fișier PDF, JPEG, PNG, XML sau ZIP de maximum 10 MB, apoi apasă „Încarcă”.</p><label class="field"><span>Adaugă document</span><input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.xml,.zip" required></label><button>Încarcă</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>';
+        + '<form id="attach"><p class="form-help">Alege un fișier PDF, JPEG, PNG, HEIC (poze de pe iPhone), XML sau ZIP de maximum 10 MB, apoi apasă „Încarcă”.</p><label class="field"><span>Adaugă document</span><input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,.xml,.zip" required></label><button>Încarcă</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>';
 }
 
 function hiring(row) {
@@ -1023,7 +1180,7 @@ function checkButton(key,status,label) {
 }
 
 const commonCurrencies = ['RON','EUR','USD','GBP','CHF'];
-const currencyNames = new Intl.DisplayNames(['ro'], {type:'currency'});
+const currencyNames = new Intl.DisplayNames([uiLang], {type:'currency'});
 const currencyCodes = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('currency') : commonCurrencies;
 
 function currencySelect(current) {
@@ -1187,9 +1344,17 @@ function invoiceForm(row) {
         + (row.efactura?.status ? ' Răspunsul ANAF anterior (' + esc(row.efactura.status) + ') se șterge, iar factura corectată se transmite din nou în e-Factura.' : '') + '</p>'
         + invoiceEditor(row,{amend:true, series:row.series, date:row.date, due:row.due, showVat:invoiceUsesVat(row),
             priorAccounts:data.rows.filter(item => item.kind === 'invoices' && item.status === 'Emisă').map(item => item.iban)});
+    const original = row.correction ? issuedInvoices().find(item => item.title === row.correction) : null;
     return '<a data-nav class="back" href="' + href('invoices') + '">← Facturi</a><header class="page-head invoice-heading"><div><h1>'
-        + esc(row.id ? 'Ciornă' + (row.client ? ' · ' + clientName(row) : '') : 'Factură nouă') + '</h1></div><div class="actions">' + badge('Ciornă')
-        + button('Duplică factura','duplicate',row.id ? '' : 'hidden') + button('Șterge ciorna','delete-draft','class="danger-text"' + (row.id ? '' : ' hidden')) + '</div></header>'
+        + esc(row.id ? (row.correction ? 'Ciornă storno · ' + row.correction : 'Ciornă' + (row.client ? ' · ' + clientName(row) : '')) : 'Factură nouă') + '</h1></div><div class="actions">' + badge('Ciornă')
+        + button('Duplică factura','duplicate',row.id && !row.correction ? '' : 'hidden') + button('Șterge ciorna','delete-draft','class="danger-text"' + (row.id ? '' : ' hidden')) + '</div></header>'
+        + (row.replaces ? '<p class="notice">Înlocuiește factura <strong>' + esc(row.replaces) + '</strong>, cu aceleași linii. La emitere primește mențiunea TVA după clientul de acum'
+            + (invoiceRegimeOf(row)?.vat_mention ? ': „' + esc(invoiceRegimeOf(row).vat_mention) + '”' : '') + '. Emite întâi storno-ul facturii ' + esc(row.replaces) + ', apoi factura aceasta.</p>' : '')
+        + (row.correction && data.rows.some(item => item.kind === 'invoices' && item.replaces === row.correction && item.status !== 'Emisă')
+            ? '<p class="notice">Pasul 2, după emiterea storno-ului: <a data-nav href="' + href('invoices',data.rows.find(item => item.kind === 'invoices' && item.replaces === row.correction && item.status !== 'Emisă').id) + '">ciorna facturii noi</a>.</p>' : '')
+        + (row.correction ? '<p class="notice">Anulează factura ' + (original ? '<a data-nav href="' + href('invoices',original.id) + '">' + esc(row.correction) + '</a>' : esc(row.correction))
+            + ': aceleași rânduri, cu minus' + (row.currency && row.currency !== 'RON' ? ', la cursul facturii originale (' + esc(String(Number(row.rate)).replace('.',',')) + ' lei), ca suma în lei să se anuleze exact' : '') + '. '
+            + 'Verifică data și apasă „Emite factura”. După emitere, ' + esc(row.correction) + ' apare ca stornată.</p>' : '')
         + invoiceEditor(row,{amend:false, series, date, due, showVat, priorAccounts});
 }
 
@@ -1223,8 +1388,7 @@ function invoiceEditor(row, {amend, series, date, due, showVat, priorAccounts}) 
         + '</div><div class="actions">' + button('Preia cursul BNR','rate') + '<output id="invoice-ron"></output></div></div>'
         + '<div class="fields">' + bankControl(row.iban ?? data.profile.iban,priorAccounts)
         + '<label class="field"><span>Mențiuni · Opțional</span><textarea name="notes" rows="2">' + esc(row.notes) + '</textarea></label></div>'
-        + '<label class="check"><input type="checkbox" name="no_reverse" value="Da"' + (row.no_reverse === 'Da' ? ' checked' : '') + '> Nu afișa mențiunea „Taxare inversă” pe această factură</label>'
-        + '<p class="form-help">Implicit, mențiunea apare automat la clienții firme din UE cu cod de TVA, pe facturile fără TVA. Ascunde-o doar dacă operațiunea nu este cu taxare inversă; se aplică și în XML-ul e-Factura.</p>'
+        + '<p class="form-help">Mențiunea de TVA (taxare inversă, scutire art. 310 sau neimpozabil în România) se stabilește automat la emitere, după țara clientului și statusul lui VIES, și rămâne pe factură. Textele se editează în <a data-nav href="' + href('settings') + '#mentions">Setări</a>.</p>'
         + '</section><footer class="card invoice-actions"><p role="alert"></p><div class="actions">'
         + '<span id="save-state" aria-live="polite"></span>' + button('👁 Previzualizează PDF','preview')
         + (amend ? '<a class="secondary" data-nav href="' + href('invoices',row.id) + '">Anulează</a>' + button('Salvează modificările','amend','class="primary"')
@@ -1354,7 +1518,7 @@ function invoicePaper(row, id = 'print-area') {
         return (english ? '<span class="inv-line-title" lang="en">' + esc(text('title_en')) + '</span><span class="inv-line-title inv-ro" lang="ro">' + esc(line.title) + '</span>'
             : '<span class="inv-line-title">' + esc(line.title) + '</span>') + descriptions;
     };
-    return '<article class="card invoice-paper inv' + (bilingual ? '' : ' inv-ro-only') + '" id="' + id + '">'
+    return '<article class="card invoice-paper inv' + (bilingual ? '' : ' inv-ro-only') + '" id="' + id + '" translate="no">'
         + '<header class="inv-head"><div class="inv-brand">' + logoMark(issuer.name) + '<div><p class="inv-issuer">' + esc(issuer.name) + '</p>'
         + '<p class="inv-sub">' + esc([issuer.taxid ? 'CUI ' + issuer.taxid : '', issuer.registration].filter(Boolean).join(' · ')) + '</p></div></div>'
         + '<div class="inv-title"><h2>' + label(row.correction ? 'Factură storno' : 'Factură', row.correction ? 'Credit invoice' : 'Invoice') + '</h2><p class="inv-number">' + esc(row.title) + '</p></div></header>'
@@ -1363,7 +1527,9 @@ function invoicePaper(row, id = 'print-area') {
         + '<div class="inv-parties">'
         + party(label('Furnizor','From'),issuer.name,issuer,fact(label('Cod fiscal','Tax ID'),issuer.taxid) + fact(label('Nr. Reg. Com.','Registration no.'),issuer.registration)
             + fact(label('Cod TVA','VAT ID'),vatIds.issuer),payment)
-        + party(label('Client','Bill to'),row.client_name,client,(vatIds.client ? fact(label('Cod TVA','VAT ID'),vatIds.client) : fact(label('Cod fiscal','Tax ID'),client.taxid)) + fact('E-mail',client.email))
+        + party(label('Client','Bill to'),row.client_name,client,(vatIds.regime
+            ? fact(label('Cod TVA','VAT ID'),vatIds.client) + (client.taxid && client.taxid !== vatIds.client ? fact(label('Cod fiscal','Tax ID'),client.taxid) : '')
+            : vatIds.client ? fact(label('Cod TVA','VAT ID'),vatIds.client) : fact(label('Cod fiscal','Tax ID'),client.taxid)) + fact('E-mail',client.email))
         + '</div>'
         + '<div class="table-wrap inv-items"><table><thead><tr><th scope="col" class="inv-idx">#</th><th scope="col">' + label('Descriere','Description') + '</th><th scope="col">'
         + label('Cantitate','Qty') + '</th><th scope="col">' + label('Preț unitar','Unit price') + '</th>'
@@ -1373,7 +1539,9 @@ function invoicePaper(row, id = 'print-area') {
             + '<td>' + number(showVat ? line.base : line.total) + '</td></tr>').join('')
         + '</tbody></table></div>'
         + '<div class="inv-bottom"><div class="inv-info">'
-        + (vatIds.reverse ? '<section class="inv-reverse"><h3>' + label('Taxare inversă','Reverse charge') + '</h3><p>' + label('TVA datorată de beneficiar · art. 278 alin. (2) Cod fiscal · art. 196 Directiva 2006/112/CE','VAT to be accounted for by the customer · Art. 196 Directive 2006/112/EC') + '</p></section>' : '')
+        + (vatIds.regime ? (vatIds.regime.vat_regime !== 'ro' && vatIds.regime.vat_mention ? '<section class="inv-reverse"><h3>' + (vatIds.reverse ? label('Taxare inversă','Reverse charge') : label('TVA','VAT')) + '</h3><p>'
+            + label(esc(vatIds.regime.vat_mention), esc(vatIds.regime.vat_mention_en || vatIds.regime.vat_mention)) + '</p></section>' : '')
+        : vatIds.reverse ? '<section class="inv-reverse"><h3>' + label('Taxare inversă','Reverse charge') + '</h3><p>' + label('TVA datorată de beneficiar · art. 278 alin. (2) Cod fiscal · art. 196 Directiva 2006/112/CE','VAT to be accounted for by the customer · Art. 196 Directive 2006/112/EC') + '</p></section>' : '')
         + (row.notes ? '<section><h3>' + label('Mențiuni','Notes') + '</h3><p class="preserve">' + esc(row.notes) + '</p></section>' : '')
         + '</div><dl class="inv-totals">'
         + (showVat ? fact(label('Subtotal','Subtotal'),number(subtotal) + ' ' + row.currency) + fact(label('TVA','VAT'),number(vatTotal) + ' ' + row.currency) : '')
@@ -1395,9 +1563,9 @@ function invoiceView(row) {
     return '<a data-nav class="back" href="' + href('invoices') + '">← Facturi</a><header class="page-head"><div class="title-row"><h1>' + esc(row.title) + '</h1>' + badge(state) + '</div><div class="actions">'
         + (canPay ? button('✓ Înregistrează încasarea','pay','class="primary"') : '')
         + (invoiceLock(row) ? '' : '<a class="secondary" data-nav href="' + href('invoices',row.id) + '?edit=1">✎ Modifică factura</a>')
-        + button('✉ Trimite pe e-mail','email-invoice') + button('Tipărește / salvează PDF','print') + button('Duplică factura','duplicate') + button('Creează ciornă storno','storno')
+        + button('✉ Trimite pe e-mail','email-invoice') + button('Tipărește / salvează PDF','print') + button('Duplică factura','duplicate') + stornoAction(row)
         + (reminderCardShown(row) ? button('⏰ Amintește-mi','scroll-reminders') : '')
-        + '</div></header><p role="alert"></p>'
+        + '</div></header><p role="alert"></p>' + stornoNotice(row)
         + emailHistory(row)
         + (row.amended_at ? '<p class="muted small">Modificată ' + (row.amendments > 1 ? 'de ' + row.amendments + ' ori, ultima dată ' : '') + esc(String(row.amended_at).slice(0,16).replace('T',' ')) + '.</p>' : '')
         + (vatIds.warning ? '<p class="notice warn">' + vatIds.warning + '</p>' : '')
@@ -1406,6 +1574,34 @@ function invoiceView(row) {
         + '<section class="card"><header class="card-head"><h2>Încasări asociate</h2>' + (canPay ? button('＋ Înregistrează încasarea','pay','class="text-button"') : '') + '</header>'
         + (payments.length ? '<ul class="plain-list">' + payments.map(item => '<li><a data-nav href="' + href('transactions',item.id) + '">' + esc(item.date) + '</a> · ' + format(item.amount) + ' ' + esc(item.currency) + ' · ' + esc(item.method) + '</li>').join('') + '</ul>' : '')
         + '<p><strong>' + format(paid) + ' / ' + format(row.total) + ' ' + esc(row.currency) + '</strong> încasat</p><p role="alert"></p></section>' + attachments(row);
+}
+
+// Storno: an issued invoice is cancelled by a second one with the same lines in minus. One per invoice.
+const stornoOf = invoice => data.rows.find(item => item.kind === 'invoices' && item.correction === invoice.title && item.id !== invoice.id);
+const isStorno = invoice => Boolean(invoice.correction) || Number(invoice.total) < 0;
+
+function stornoAction(row) {
+    if (isStorno(row)) return '';
+    if (regimeMismatch(row)) return button('⚖ Corectează mențiunea','correct-regime');
+    const storno = stornoOf(row);
+    if (!storno) return button('↩ Stornează factura','storno');
+    return storno.status === 'Emisă' ? '' : '<a class="secondary" data-nav href="' + href('invoices',storno.id) + '">↩ Continuă ciorna storno</a>';
+}
+
+function stornoNotice(row) {
+    const mismatch = regimeMismatch(row);
+    if (mismatch) return '<p class="notice warn">Factura are <strong>' + esc(regimeNames[mismatch.printed]) + '</strong>, dar pentru clientul ' + esc(mismatch.client.title) + ' (' + esc(viesPhrase(mismatch.client.vies_status))
+        + ') regimul de acum este <strong>' + esc(regimeNames[mismatch.now]) + '</strong>. „Corectează mențiunea” face un storno al ei și o factură nouă cu aceleași linii; factura aceasta rămâne neschimbată.</p>';
+    if (isStorno(row)) {
+        const original = issuedInvoices().find(item => item.title === row.correction);
+        return row.correction ? '<p class="notice">Storno pentru factura ' + (original ? '<a data-nav href="' + href('invoices',original.id) + '">' + esc(row.correction) + '</a>' : esc(row.correction)) + '. '
+            + 'Dacă trebuie o factură corectă în locul ei, deschide ' + esc(row.correction) + ' și apasă „Duplică factura”.</p>' : '';
+    }
+    const storno = stornoOf(row);
+    if (!storno) return '';
+    return storno.status === 'Emisă'
+        ? '<p class="notice">Factura a fost stornată prin <a data-nav href="' + href('invoices',storno.id) + '">' + esc(storno.title) + '</a> și nu mai trebuie încasată.</p>'
+        : '<p class="notice warn">Ai început o <a data-nav href="' + href('invoices',storno.id) + '">ciornă storno</a> pentru această factură. Factura rămâne valabilă până emiți storno-ul.</p>';
 }
 
 // Builds an unsaved invoice from the editor, exactly as it would look once issued.
@@ -1449,10 +1645,70 @@ function previewInvoice(form) {
     return dialog;
 }
 
+// ---------- EU VAT regime: decided at issue from the client's VIES status (same rules as invoiceRegime() on the server) ----------
+const viesEu = country => EU.includes(country) && country !== 'RO';    // GB is not in EU: outside the EU
+const regimeNames = {reverse:'Taxare inversă', exempt_310:'Scutire art. 310 (fără VIES valid)', outside_eu:'Neimpozabil în România (în afara UE)', ro:'Regim obișnuit', none:'Fără mențiune TVA'};
+const viesNames = {valid:'Valid în VIES', invalid:'Fără cod valid în VIES', neverificat:'Neverificat în VIES', 'nu se aplică':'Nu se aplică (în afara UE)'};
+const viesPhrase = status => ({valid:'valid în VIES', invalid:'fără cod valid în VIES', neverificat:'neverificat în VIES', 'nu se aplică':'în afara UE'})[status] || 'fără status VIES';
+
+function regimeFor(client, issuer = data.profile) {
+    const mentions = data.mentions || {};
+    const country = String(client?.country || 'RO').toUpperCase();
+    const make = key => ({vat_regime:key, vat_mention:mentions[key] || '', vat_mention_en:mentions[key + '_en'] || ''});
+    const plain = {vat_regime:'ro', vat_mention:'', vat_mention_en:''};
+    if (country === 'RO') return plain;
+    if (!viesEu(country)) return make('outside_eu');
+    if (client.vies_status === 'valid' && client.vat_code && client.type !== 'Persoană fizică') return make('reverse');
+    return (issuer || {}).vat_payer === 'Da' ? plain : make('exempt_310');
+}
+
+// The regime on an invoice: saved at issue; for a draft, what it will get (a storno repeats its original's); null before it was saved.
+function invoiceRegimeOf(row) {
+    const saved = item => ({vat_regime:item.vat_regime, vat_mention:item.vat_mention || '', vat_mention_en:item.vat_mention_en || ''});
+    if (row.vat_regime) return saved(row);
+    if (row.status === 'Emisă') return null;
+    const original = row.correction && issuedInvoices().find(item => item.title === row.correction);
+    if (original) return original.vat_regime ? saved(original) : null;
+    return regimeFor(clientOf(row) || {});
+}
+
+// Before issuing to an EU client: a VIES check that is missing or older than the limit in Settings.
+function viesWarning(client) {
+    if (!client || !viesEu(String(client.country || '').toUpperCase()) || client.type === 'Persoană fizică') return '';
+    const days = Number(data.mentions?.vies_days || 30);
+    const at = client.vies_checked_at ? Date.parse(client.vies_checked_at) : NaN;
+    const stale = !Number.isNaN(at) && (Date.parse(data.today + 'T23:59:59') - at) / 864e5 > days;
+    if (client.vies_status === 'neverificat' || stale || (client.vies_status === 'valid' && Number.isNaN(at)))
+        return 'Codul TVA UE al clientului ' + esc(client.title || '') + (stale ? ' a fost verificat în VIES acum mai mult de ' + (days === 1 ? 'o zi' : days + (days % 100 >= 20 || days % 100 === 0 ? ' de zile' : ' zile')) : ' nu are o verificare VIES')
+            + '. Regimul facturii (taxare inversă sau nu) depinde de rezultat: <a data-nav href="' + href('clients',client.id) + '">verifică-l în VIES</a> înainte de emitere.';
+    return '';
+}
+
+// An issued invoice whose VAT mention no longer matches its client (e.g. reverse charge without a valid VIES code).
+function regimeMismatch(row) {
+    if (row.status !== 'Emisă' || isStorno(row) || stornoOf(row)?.status === 'Emisă') return null;
+    const client = clientOf(row);
+    const country = String(row.client_snapshot?.country || client?.country || 'RO').toUpperCase();
+    if (!client || country === 'RO' || !client.vies_status) return null;    // no VIES status yet: nothing to compare with
+    const printed = row.vat_regime || (invoiceVatIds(row).reverse ? 'reverse' : 'none');
+    const now = regimeFor(client).vat_regime;
+    return printed === now ? null : {printed, now, client};
+}
+
 // Intra-community VAT IDs: issuer (RO + CUI or special art. 317 code) and EU business client.
 function invoiceVatIds(row) {
     const issuer = row.issuer || data.profile || {};
-    const client = row.client_snapshot || clientOf(row);
+    const client = row.client_snapshot || clientOf(row) || {};
+    const regime = invoiceRegimeOf(row);
+    if (regime) {
+        const issuerCode = issuer.vat_payer === 'Da' ? 'RO' + String(issuer.taxid || '').replace(/\D/g,'') : String(issuer.vat || '').replace(/\s/g,'').toUpperCase();
+        const reverse = regime.vat_regime === 'reverse';
+        const current = row.status === 'Emisă' ? null : clientOf(row);
+        const warning = !current ? '' : reverse && !issuerCode
+            ? 'Client din UE cu cod valid în VIES, dar profilul PFA nu are cod de TVA. Pentru taxare inversă ai nevoie de codul special de TVA (D700): completează-l în <a data-nav href="' + href('settings') + '">Setări</a>.'
+            : viesWarning(current);
+        return {issuer:issuerCode, client:row.vies_at_issue?.vat_code || (current || client).vat_code || '', reverse, regime, warning};
+    }
     const country = String(client.country || 'RO').toUpperCase();
     const eu = country !== 'RO' && EU.includes(country);
     const issuerVat = issuer.vat_payer === 'Da' ? 'RO' + String(issuer.taxid || '').replace(/\D/g,'') : String(issuer.vat || '').replace(/\s/g,'').toUpperCase();
@@ -1556,7 +1812,7 @@ function efacturaPage() {
 // ---------- Exemple, explicații și tutoriale scurte ----------
 
 const formExamples = {
-    clients: {title:'Ex.: Pixel Pirați SRL', taxid:'Ex.: RO12345678 sau DE123456789', address:'Ex.: Str. Florilor nr. 7, ap. 3', city:'Ex.: Cluj-Napoca', email:'Ex.: facturi@pixelpirati.ro'},
+    clients: {title:'Ex.: Pixel Pirați SRL', taxid:'Ex.: RO12345678, 5260250274 (NIP) sau 12-3456789 (EIN)', vat_code:'Ex.: LT100014934011', address:'Ex.: Str. Florilor nr. 7, ap. 3', city:'Ex.: Cluj-Napoca', email:'Ex.: facturi@pixelpirati.ro'},
     suppliers: {title:'Ex.: Papetăria Veselă SRL', taxid:'Ex.: RO12345678', country:'Ex.: RO', address:'Ex.: Bd. Muncii nr. 18, Cluj-Napoca'},
     products: {title:'Ex.: Mentenanță site · lunar', title_en:'Ex.: Website maintenance · monthly', unit:'Ex.: buc, oră, lună', unit_en:'Ex.: pcs, hour, month (completat automat pentru unitățile uzuale)', price:'Ex.: 300.00', currency:'Ex.: RON',
         description:'Ex.: Actualizări de securitate, backup zilnic, monitorizare și până la 2 ore de modificări.', description_en:'Ex.: Security updates, daily backups, monitoring and up to 2 hours of changes.'},
@@ -1636,8 +1892,8 @@ const tutorials = {
     storno: {icon:'↩️', time:'1 min', title:'Am greșit o factură deja emisă',
         intro:'O factură emisă nu se mai modifică și nu se șterge. Se anulează cu o <strong>factură storno</strong> (cu minus), apoi se emite una corectă.',
         steps:[
-            ['Deschide factura greșită și apasă <strong>Creează ciornă storno</strong>.', 'Deschide facturile', href('invoices')],
-            ['Verifică ciorna (aceleași rânduri, cu cantitate negativă) și emite-o.'],
+            ['Deschide factura greșită și apasă <strong>Stornează factura</strong>.', 'Deschide facturile', href('invoices')],
+            ['Verifică ciorna (aceleași rânduri, cu minus; în valută, la cursul facturii originale) și emite-o.'],
             ['Apasă <strong>Duplică factura</strong> pe originală, corectează greșeala și emite factura bună.'],
             ['Client din România? Trimite în e-Factura atât storno-ul, cât și factura nouă.', 'Deschide e-Factura', href('efactura')],
         ],
@@ -1780,30 +2036,465 @@ function guides(id) {
         + Object.entries(data.guides).map(([key,guide]) => guideCard(guide,key)).join('') + '</div>';
 }
 
+// ---------- Employees and payroll, explained ----------
+// Same rules as estimatePayroll() on the server: CAS 25%, CASS 10% and income tax 10% are withheld from the gross salary;
+// CAM 2.25% is paid on top by the employer. A personal deduction lowers only the base of the income tax.
+function payrollMath(gross, deduction = 0, exempt = 0) {
+    const base = Number(gross || 0) - Number(exempt || 0);
+    const cas = Math.round(base * .25), cass = Math.round(base * .10);
+    const tax = Math.round(Math.max(0, base - cas - cass - Number(deduction || 0)) * .10), cam = Math.round(base * .0225);
+    const net = Math.round((Number(gross || 0) - cas - cass - tax) * 100) / 100;
+    return {gross:Number(gross || 0), cas, cass, tax, cam, net, budget:cas + cass + tax + cam, total:net + cas + cass + tax + cam};
+}
+
+// The whole cycle, from hiring to the monthly D112, in a few steps; shown on both pages.
+function payrollGuide(open = true) {
+    const example = payrollMath(4325);
+    return '<details class="card payroll-guide"' + (open ? ' open' : '') + '><summary><h2>Cum funcționează, pe scurt</h2></summary>'
+        + '<ol class="payroll-steps">'
+        + '<li><strong>Angajarea, o singură dată.</strong> Înainte de prima zi: fișa de aptitudine de la medicina muncii, contractul semnat, apoi contractul transmis în REGES-ONLINE cel târziu cu o zi înainte. '
+            + 'Pașii, cu termene și instrucțiuni oficiale, apar pe pagina fiecărui <a data-nav href="' + href('employees') + '">angajat</a> după salvare.</li>'
+        + '<li><strong>În fiecare lună: statul de plată.</strong> Pornești de la <em>salariul brut</em> din contract (cel negociat) și de la zilele lucrate.</li>'
+        + '<li><strong>Din brut se rețin trei sume</strong>, pe care tu le plătești statului în numele salariatului: '
+            + '<abbr title="Contribuția de asigurări sociale">CAS</abbr> 25% (pensia), <abbr title="Contribuția de asigurări sociale de sănătate">CASS</abbr> 10% (sănătatea) '
+            + 'și impozitul 10%, calculat din ce rămâne după CAS, CASS și deducerea personală. Ce rămâne este <em>netul</em>, banii pe care îi primește omul.</li>'
+        + '<li><strong>Tu plătești în plus</strong> <abbr title="Contribuția asiguratorie pentru muncă">CAM</abbr> 2,25% din brut. Asta nu se scade din salariu: e costul tău de angajator.</li>'
+        + '<li><strong>Plățile.</strong> Netul îl plătești salariatului (de obicei prin bancă, la data din contract). CAS, CASS, impozitul și CAM le declari în <strong>D112</strong> '
+            + 'și le plătești la ANAF până pe <strong>25 ale lunii următoare</strong>. Aplicația îți amintește de stat și de D112 la Acasă.</li>'
+        + '</ol>'
+        + '<div class="payroll-example"><p><strong>Exemplu:</strong> brut ' + format(example.gross) + ' lei → salariatul primește <strong>' + format(example.net) + ' lei</strong> net; '
+            + 'la stat merg ' + format(example.cas + example.cass + example.tax) + ' lei reținuți din salariu + ' + format(example.cam) + ' lei CAM; costul tău total: <strong>' + format(example.total) + ' lei</strong> pe lună.</p>'
+            + payrollBar(example) + '<p class="muted small">Fără deducere personală și fără sumă neimpozabilă; pentru cifrele exacte folosește <a data-nav href="' + href('payroll','estimate') + '">simularea</a> sau contabilul.</p></div>'
+        + '</details>';
+}
+
+// One bar: where each leu of the total cost goes (SVG, so the widths need no inline style).
+function payrollBar(m) {
+    const total = Number(m.total) || 1;
+    const parts = [['net','Net pentru salariat',m.net],['cas','CAS',m.cas],['cass','CASS',m.cass],['tax','Impozit',m.tax],['cam','CAM',Number(m.cam || 0) + Number(m.extra || 0)]];
+    let x = 0;
+    const rects = parts.filter(([, , value]) => Number(value) > 0).map(([key,label,value]) => {
+        const width = Number(value) / total * 100, rect = '<rect class="pay-' + key + '" x="' + x.toFixed(3) + '" y="0" width="' + width.toFixed(3) + '" height="10"><title>' + esc(label + ': ' + format(value) + ' lei') + '</title></rect>';
+        x += width;
+        return rect;
+    }).join('');
+    return '<svg class="payroll-bar" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="' + esc('Din costul total de ' + format(m.total) + ' lei: net ' + format(m.net) + ', CAS ' + format(m.cas) + ', CASS ' + format(m.cass) + ', impozit ' + format(m.tax) + ', CAM ' + format(m.cam)) + '">' + rects + '</svg>'
+        + '<div class="legend payroll-legend"><span class="pay-net">Net salariat</span><span class="pay-cas">CAS 25%</span><span class="pay-cass">CASS 10%</span><span class="pay-tax">Impozit 10%</span><span class="pay-cam">CAM 2,25%</span></div>';
+}
+
+// A saved payroll: what each amount is, who gets it and by when, and whether the amounts match the usual rates.
+function payrollBreakdown(row) {
+    const m = {gross:Number(row.gross), cas:Number(row.cas), cass:Number(row.cass), tax:Number(row.tax), cam:Number(row.cam), extra:Number(row.extra || 0), net:Number(row.net), total:Number(row.total)};
+    const expected = payrollMath(row.gross);
+    const differs = ['cas','cass','cam'].filter(key => Math.abs(m[key] - expected[key]) > 1);
+    const due = row.period ? shiftMonth(row.period,1) + '-25' : '';
+    const employee = data.rows.find(item => item.id === row.employee);
+    const filed = data.rows.some(item => item.kind === 'filings' && item.type === 'D112' && item.period === row.period && ['Depusă','Acceptată'].includes(item.status));
+    const line = (label, value, note, sign = '') => '<tr><td>' + label + '<br><small class="muted">' + note + '</small></td><td class="num">' + sign + format(value) + ' lei</td></tr>';
+    return '<section class="card payroll-breakdown"><h2>Ce înseamnă statul ' + (row.period ? 'pe ' + esc(monthLabel(row.period)) : '') + '</h2>'
+        + '<div class="table-wrap"><table><tbody>'
+        + line('Salariu brut', m.gross, 'Suma din contract pentru luna lucrată.')
+        + line('CAS reținut', m.cas, 'Pensia salariatului, 25% din brut.', '− ') + line('CASS reținut', m.cass, 'Sănătatea salariatului, 10% din brut.', '− ')
+        + line('Impozit reținut', m.tax, '10% din brut minus CAS, CASS și deducerea personală.', '− ')
+        + '<tr class="subtotal"><td><strong>Net de plătit salariatului</strong></td><td class="num"><strong>' + format(m.net) + ' lei</strong></td></tr>'
+        + line('CAM', m.cam, 'Plătită de tine, peste salariu: 2,25% din brut.', '+ ') + (m.extra ? line('Alte contribuții', m.extra, 'Suportate de tine.', '+ ') : '')
+        + '<tr class="subtotal"><td><strong>Costul tău total</strong></td><td class="num"><strong>' + format(m.total) + ' lei</strong></td></tr>'
+        + '</tbody></table></div>' + payrollBar(m)
+        + '<h3>Cui plătești și până când</h3><ul class="payroll-pay">'
+        + '<li><strong>' + format(m.net) + ' lei</strong> către ' + esc(employee?.title || 'salariat') + ', la data de plată din contract (de obicei prin transfer bancar).</li>'
+        + '<li><strong>' + format(Number(row.budget)) + ' lei</strong> către ANAF (CAS + CASS + impozit + CAM' + (m.extra ? ' + alte contribuții' : '') + ')' + (due ? ', până pe <strong>' + esc(shortDate(due)) + ' ' + due.slice(0,4) + '</strong>' : '') + ', '
+            + 'după ce depui D112 pentru ' + (row.period ? esc(monthLabel(row.period)) : 'lună') + '. ' + (filed ? badge('D112 depusă') : '<a data-nav href="' + href('guides','d112') + '">Ghid D112 →</a> · <a data-nav href="' + href('filings','new') + '?type=D112&title=' + encodeURIComponent('D112 ' + (row.period ? monthLabel(row.period) : '')) + '&period=' + esc(row.period || '') + '">Înregistrează depunerea</a>') + '</li></ul>'
+        + (differs.length ? '<p class="notice">' + differs.map(key => key.toUpperCase() + ' introdus ' + format(m[key]) + ' lei; după cota obișnuită ar fi ' + format(expected[key]) + ' lei').join('; ')
+            + '. Diferența poate fi corectă (sumă neimpozabilă, scutiri, zile lucrate); verifică cu statul de la contabil.</p>' : '')
+        + '</section>';
+}
+
+// On an employee: what the salary means every month, and the next step.
+function employeeCostCard(row) {
+    if (!Number(row.amount)) return '';
+    const m = payrollMath(row.amount), period = data.today.slice(0,7);
+    const query = new URLSearchParams({employee:row.id, period, title:'Salariu ' + monthLabel(period) + ' · ' + row.title, gross:String(m.gross), cas:String(m.cas), cass:String(m.cass), tax:String(m.tax), cam:String(m.cam)});
+    return '<section class="card"><h2>Cât te costă lunar</h2><p>Din brutul de <strong>' + format(m.gross) + ' lei</strong>, ' + esc(row.title) + ' primește aproximativ <strong>' + format(m.net) + ' lei</strong> net. '
+        + 'Costul tău total e <strong>' + format(m.total) + ' lei</strong> pe lună (cu CAM), iar ' + format(m.budget) + ' lei din el merg la stat, prin D112.</p>' + payrollBar(m)
+        + '<p class="muted small">Estimare fără deducere personală. Cifrele exacte le dă statul de plată.</p>'
+        + '<div class="actions"><a class="primary" data-nav href="' + href('payroll','new') + '?' + query + '">＋ Stat de plată pentru ' + esc(monthLabel(period)) + '</a>'
+        + '<a class="secondary" data-nav href="' + href('payroll','estimate') + '?gross=' + encodeURIComponent(m.gross) + '">Simulează cu deduceri</a></div></section>';
+}
+
 function payrollEstimate() {
     return '<header class="page-head"><h1>Simulare cost salarial</h1>' + badge('Opțional') + '</header>'
         + '<section class="card"><p>Estimare orientativă pentru condiții normale de muncă în 2026. Introdu deducerea personală, suma neimpozabilă și diferențele suportate de PFA după ce confirmi că se aplică.</p>'
         + '<p><a href="https://static.anaf.ro/static/10/Anaf/legislatie/OUG_89_2025.pdf" target="_blank" rel="noopener">Condiții pentru suma neimpozabilă ↗</a></p>'
         + '<form id="pay-estimate"><div class="fields">' + field('period','Luna',data.today.slice(0,7),'month',true)
-        + field('gross','Brut (lei)','','text',true) + field('deduction','Deduceri confirmate (lei)')
+        + field('gross','Brut (lei)',new URLSearchParams(location.search).get('gross') || '','text',true) + field('deduction','Deduceri confirmate (lei)')
         + field('exempt','Sumă neimpozabilă confirmată (lei)') + field('extra','Diferențe suportate de PFA (lei)')
         + '</div><p class="form-help">Alege o lună din 2026 și introdu salariul brut. Lasă celelalte sume goale dacă sunt zero. Pentru zecimale folosește punctul, de exemplu 125.50.</p><button class="primary">Calculează</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p><div id="pay-result" aria-live="polite"></div></form></section>';
 }
 
+// ---------- Annual taxes: estimate, prefilled by the assistant, and ways to pay less ----------
+const taxFieldNames = {cas_exempt:'Scutit de CAS', cass_exception:'Excepție de la CASS minim', income_exempt:'Scutit de impozit', loss:'Pierderi fiscale de recuperat',
+    elected:'Bază CAS aleasă', paid:'Plăți deja făcute pentru D212', income:'Încasări până la 31 decembrie', costs:'Cheltuieli deductibile până la 31 decembrie'};
+
+// General, always true for a PFA in the real system; the figures and the current limits come from the assistant, with sources.
+const taxMethods = [
+    ['Înregistrează toate cheltuielile activității','Orice cheltuială făcută pentru activitate, cu document pe numele PFA (factură, bon cu CUI), scade venitul net, deci și CASS-ul și impozitul. Verifică la Încasări și plăți că nu lipsește nimic.','transactions'],
+    ['Contează anul în care plătești','În sistem real cheltuiala se deduce în anul plății. Ce oricum ai plăti la început de an (abonamente anuale, echipamente sub plafonul de mijloc fix) poți plăti până pe 31 decembrie.','purchases'],
+    ['Atenție la pragurile CAS și CASS','CAS se calculează pe o bază fixă după praguri de salarii minime: puțin peste un prag, CAS crește cu mii de lei. Calculul de mai sus îți arată cât de aproape ești.',''],
+    ['Echipamentele scumpe se amortizează','Peste plafonul de mijloc fix, echipamentul nu se deduce dintr-odată, ci lunar. Înregistrează-l la Mijloace fixe ca amortizarea să intre automat în calcul.','assets'],
+    ['Pierderile din anii trecuți','O pierdere fiscală se recuperează din profitul anilor următori, în limitele legii. Completeaz-o mai sus dacă ai avut.',''],
+    ['Redirecționează o parte din impozit','Prin D212 poți direcționa o parte din impozit către o organizație non-profit. Nu te costă nimic în plus; procentul actual îl găsești în instrucțiunile D212.',''],
+];
+
+// Benefits with a yearly cap: not counted automatically (the estimate would deduct them in full), only explained,
+// with how much of the cap is used this year. The caps themselves are in one place, TAX_CAPS on the server (data.taxCaps).
+const taxCapped = [
+    {key:'sport', title:'🏋️ Abonament sport', text:cap => 'Abonamentul la sală, piscină sau fitness, la un furnizor cu cod CAEN 9311, 9312 sau 9313 și cu factura pe PFA: ghidurile fiscale actuale îl dau deductibil până la ' + cap + ' pe an de persoană. Pentru angajați îl poți oferi ca beneficiu, în aceeași limită și cel mult 33% din salariul de bază lunar.'},
+    {key:'medical', title:'🩺 Abonament medical și asigurare voluntară de sănătate', text:cap => 'Abonamentele la clinici private și asigurările voluntare de sănătate sunt deductibile până la ' + cap + ' pe an de persoană.'},
+    {key:'pension', title:'🏦 Pensie facultativă (pilonul III)', text:cap => 'Contribuțiile la un fond de pensii facultative sunt deductibile până la ' + cap + ' pe an. Banii rămân ai tăi, pentru pensie.'},
+    {key:'home', title:'🏠 Biroul de acasă', text:() => 'Dacă sediul PFA e acasă, partea din chirie și utilități corespunzătoare suprafeței folosite pentru activitate e deductibilă. Păstrează un calcul simplu: metri pătrați de birou din total.'},
+    {key:'car', title:'🚗 Mașina', text:() => 'Cu mașina folosită și personal se deduce 50% din combustibil, întreținere și taxe; 100% doar cu foaie de parcurs, dacă o folosești exclusiv pentru activitate.'},
+    {key:'protocol', title:'🤝 Protocol', text:cap => 'Mesele, tratațiile și cadourile pentru clienți și parteneri de afaceri, cu factura pe PFA, sunt deductibile până la ' + cap + '. Notează pe document cu cine și în ce scop a fost întâlnirea.'},
+];
+
+// The latest euro rate in the records (invoices and payments in EUR), to show the caps given in euro in lei.
+function eurRate() {
+    const rows = data.rows.filter(row => row.currency === 'EUR' && Number(row.rate) > 0 && (row.rate_date || row.date));
+    const last = rows.sort((a,b) => String(b.rate_date || b.date).localeCompare(String(a.rate_date || a.date)))[0];
+    return last ? {rate:Number(last.rate), date:String(last.rate_date || last.date)} : null;
+}
+
+// How much of a cap is used this year: payments in its category or with its words; the cap in lei, what is left, what is over.
+function taxCapUsage(key) {
+    const cap = data.taxCaps?.[key];
+    if (!cap) return null;
+    const year = data.today.slice(0,4), words = cap.words || [];
+    const paid = data.rows.filter(row => row.kind === 'transactions' && row.type === 'Plată' && String(row.date || '').startsWith(year)
+        && (paymentCategory(row) === cap.category || words.some(word => selectNormalize([row.title, row.reference].join(' ')).includes(word))));
+    const used = paid.reduce((sum,row) => sum + (Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1)),0);
+    const rate = cap.eur ? eurRate() : null;
+    // The percent cap applies to gross income minus the other deductible costs: the net income with this spending added back.
+    const limit = cap.eur ? (rate ? Math.round(cap.eur * rate.rate * 100) / 100 : null) : Math.max(0, Number(data.summary?.net || 0) + used) * cap.percent / 100;
+    return {cap, used, payments:paid.length, rate, limit, remaining:limit === null ? null : Math.max(0, limit - used), over:limit !== null && used > limit ? used - limit : 0};
+}
+
+// The cap as words: „echivalentul a 100 EUR (≈ 497,50 lei)” or „2% din baza de calcul (…)”.
+function taxCapText(key) {
+    const usage = taxCapUsage(key);
+    if (!usage) return 'un plafon anual';
+    if (usage.cap.percent) return usage.cap.percent + '% din baza de calcul (venitul brut minus celelalte cheltuieli deductibile)';
+    return 'echivalentul a ' + usage.cap.eur + ' EUR' + (usage.limit !== null ? ' (≈ ' + format(usage.limit) + ' lei)' : '');
+}
+
+// One line: how much is used and how much is left this year.
+function taxCapLine(key) {
+    const usage = taxCapUsage(key);
+    if (!usage) return '';
+    const year = data.today.slice(0,4);
+    if (usage.limit === null) return 'Folosit în ' + year + ': ' + format(usage.used) + ' lei. Plafonul e în euro: adaugă o factură sau o plată în EUR, cu cursul, ca să-l calculez în lei.';
+    if (usage.over > 0) return 'Plafon depășit în ' + year + ': ai plătit ' + format(usage.used) + ' lei, plafonul e ≈ ' + format(usage.limit) + ' lei. Partea de ' + format(usage.over) + ' lei peste plafon nu se deduce: corectează procentul deductibil la plăți, ca estimarea să fie corectă.';
+    return (usage.used > 0 ? 'Folosit în ' + year + ': ' + format(usage.used) + ' lei din ≈ ' + format(usage.limit) + ' lei. ' : 'Nimic folosit în ' + year + '. ') + 'Mai poți deduce ≈ ' + format(usage.remaining) + ' lei.'
+        + (usage.rate ? ' Curs EUR ' + usage.rate.rate.toLocaleString('ro-RO',{maximumFractionDigits:4}) + ' din ' + shortDate(usage.rate.date) + ', ultimul din evidență.' : usage.cap.percent ? ' Calculat din venitul net de până acum.' : '');
+}
+
+// The usual deductible costs of a freelancer: what the records show this year, and what is missing.
+function taxCostCheck() {
+    const year = data.today.slice(0,4);
+    const spent = {};
+    data.rows.filter(row => row.kind === 'transactions' && row.type === 'Plată' && String(row.date || '').startsWith(year)).forEach(row => {
+        const category = paymentCategory(row);
+        spent[category] = (spent[category] || 0) + (Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1));
+    });
+    const usual = ['Software și abonamente','Telefon și internet','Utilități','Contabilitate și consultanță','Formare profesională','Echipamente sub 2.500 lei','Comisioane bancare','Transport și deplasări','Marketing și reclamă','Combustibil'];
+    const found = usual.filter(name => spent[name] > 0), missing = usual.filter(name => !(spent[name] > 0));
+    const hint = name => expenseCategories.find(([category]) => category === name)?.[2] || '';
+    return '<h3>Cheltuielile tale din ' + year + '</h3>'
+        + (found.length ? '<ul class="tax-costs">' + found.map(name => '<li><span class="badge paid">✓</span> ' + esc(name) + ' · <strong>' + format(spent[name]) + ' lei</strong></li>').join('') + '</ul>' : '')
+        + (missing.length ? '<p class="form-help">Nicio plată înregistrată în ' + year + ' pentru categoriile de mai jos. Dacă ai avut astfel de costuri pentru activitate, cere factura pe PFA și înregistrează-le: fiecare leu deductibil scade CASS-ul și impozitul.</p>'
+            + '<ul class="tax-costs missing">' + missing.map(name => '<li><strong>' + esc(name) + '</strong> · <span class="muted">' + esc(hint(name)) + '</span></li>').join('') + '</ul>'
+            + '<p><a data-nav href="' + href('purchases','new') + '">＋ Adaugă o cheltuială</a></p>' : '');
+}
+
+function taxPrefillCard(p) {
+    if (!p) return '';
+    const when = new Intl.DateTimeFormat(uiLocale,{dateStyle:'medium', timeStyle:'short'}).format(new Date(p.at));
+    const shown = value => value === '' ? '—' : /^\d/.test(value) ? format(value) + ' lei' : esc(value);
+    return '<div class="tax-ai"><p class="muted small">Completat de asistent la ' + esc(when) + '. Verifică fiecare valoare: poți modifica orice câmp înainte de calcul.</p>'
+        + (p.summary ? '<p>' + esc(p.summary) + '</p>' : '')
+        + '<dl class="tax-why">' + Object.entries(p.fields || {}).map(([key,item]) => '<div><dt>' + esc(taxFieldNames[key] || key) + ' · <strong>' + shown(item.value) + '</strong></dt><dd>' + esc(item.why || '') + '</dd></div>').join('') + '</dl></div>';
+}
+
+function taxMethodsCard(p) {
+    const personal = p?.optimizations || [];
+    return '<section class="card" id="tax-methods"><h2>Cum plătești mai puțin, legal</h2>'
+        + (personal.length ? '<h3>Pentru tine · de la asistent</h3><ol class="tax-methods personal">' + personal.map(item => '<li><p><strong>' + esc(item.title) + '</strong>'
+                + (Number(item.saving) > 0 ? ' <span class="badge paid">≈ ' + format(item.saving) + ' lei economie</span>' : '') + (item.deadline ? ' <span class="badge pending">până pe ' + esc(shortDate(item.deadline)) + '</span>' : '') + '</p>'
+                + '<p>' + esc(item.text) + '</p>' + (item.action ? '<p><strong>Ce faci acum:</strong> ' + esc(item.action) + '</p>' : '')
+                + (item.source ? '<p class="muted small"><a href="' + esc(item.source) + '" target="_blank" rel="noopener noreferrer">Sursa ↗</a></p>' : '<p class="muted small">Fără sursă verificată: confirmă cu contabilul.</p>') + '</li>').join('') + '</ol>'
+            : data.scout?.hasKey && !featureOff('scout') ? '<p class="form-help">Apasă „Precompletează cu asistentul” pentru metode calculate pe cifrele tale, cu economia estimată și sursa.</p>' : '')
+        + taxCostCheck()
+        + '<h3>Beneficii deductibile cu plafon</h3><ul class="tax-methods capped">' + taxCapped.map(({key,title,text}) => '<li><strong>' + esc(title) + '.</strong> ' + esc(text(taxCapText(key)))
+            + (data.taxCaps?.[key] ? '<p class="tax-cap ' + (taxCapUsage(key).over > 0 ? 'over' : '') + '">' + esc(taxCapLine(key)) + '</p>' : '') + '</li>').join('')
+        + '</ul><p class="notice">Plafoanele de mai sus sunt cele din ghidurile fiscale actuale, nu din textul legii verificat aici: confirmă-le cu contabilul pentru anul tău. Nu se scad automat în estimare.</p>'
+        + '<h3>' + (personal.length ? 'Principii generale' : 'Principii') + '</h3><ul class="tax-methods">' + taxMethods.map(([title,text,page]) => '<li><strong>' + esc(title) + '.</strong> ' + esc(text)
+            + (page ? ' <a data-nav href="' + href(page) + '">Deschide →</a>' : '') + '</li>').join('') + '</ul>'
+        + '<p class="form-help">Optimizare înseamnă să folosești ce permite legea, nu să ascunzi venituri. Confirmă cu contabilul înainte de a acționa.</p></section>';
+}
+
+// Romanian numerals: „12 salarii”, „24 de salarii”.
+const ofCount = (count, noun) => count + (count % 100 >= 20 || (count && count % 100 === 0) ? ' de ' : ' ') + noun;
+
+// Near a CAS threshold: how much less income (or how much more paid deductible cost) keeps you under it, and what that saves.
+function taxThresholdNote(item) {
+    const minimum = Number(item.minimum || 0), net = Number(item.net || 0);
+    if (!minimum || Number(item.casBase) === 0 && net < 12 * minimum * .9) return '';
+    for (const [months, below] of [[24,12],[12,0]]) {
+        const limit = months * minimum, over = net - limit;
+        if (over >= 0 && over <= limit * .1) {
+            const jump = (months - below) * minimum * .25;
+            return '<p class="notice warn">Venitul net estimat (' + format(net) + ' lei) e cu doar <strong>' + format(over) + ' lei</strong> peste pragul de ' + ofCount(months,'salarii minime') + ' (' + format(limit) + ' lei). '
+                + 'Sub prag, baza CAS ar fi ' + (below ? ofCount(below,'salarii minime') : 'zero (CAS opțional)') + ': cu aproximativ <strong>' + format(jump) + ' lei</strong> mai puțin CAS. '
+                + 'Cheltuielile deductibile plătite până pe 31 decembrie te pot aduce sub prag; verifică cu contabilul.</p>';
+        }
+        if (over < 0 && -over <= limit * .1) return '<p class="notice">Ești cu ' + format(-over) + ' lei sub pragul CAS de ' + ofCount(months,'salarii minime') + ' (' + format(limit) + ' lei). O încasare în plus până pe 31 decembrie te poate trece peste el.</p>';
+    }
+    return '';
+}
+
 function taxScreen() {
-    return '<header class="page-head"><h1>Taxe anuale</h1></header><section class="card"><h2>Estimare · venituri din 2026</h2>'
+    const p = data.taxPrefill, value = key => p?.fields?.[key]?.value ?? '';
+    // The CAS base the law asks for at the net income expected at the end of the year (the records, plus what the assistant
+    // expects still to come in and go out); a base the assistant or the owner chose stays.
+    const minimum = Number(data.taxMinimum || 0), net = Number(data.summary?.net || 0) + Number(value('income') || 0) - Number(value('costs') || 0);
+    const required = !minimum ? '' : net >= 24 * minimum ? String(24 * minimum) : net >= 12 * minimum ? String(12 * minimum) : '';
+    const assistant = data.scout?.hasKey && !featureOff('scout');
+    return '<header class="page-head"><h1>Taxe anuale</h1><div class="actions"><a class="secondary" data-nav href="' + href('taxes','d212') + '">📄 Fișa de completare D212</a>'
+        + (assistant ? button(p ? '✨ Precompletează din nou' : '✨ Precompletează cu asistentul','tax-prefill','class="primary"') : '') + '</div></header>'
+        + '<section class="card"><h2>Estimare · venituri din ' + data.today.slice(0,4) + '</h2>'
         + '<p>Calcul pentru o singură sursă PFA în sistem real. Alte surse de venit pot schimba contribuțiile. Verifică și corectează înregistrările înainte de calcul.</p>'
         + '<p><a href="https://static.anaf.ro/static/10/Iasi/material_informativ_23-11-2026.pdf" target="_blank" rel="noopener">Reguli și exemple ANAF pentru anul 2026 ↗</a></p>'
+        + (assistant ? '<p class="form-help" data-tax-ai-status>Asistentul citește evidența (încasări, cheltuieli, plăți către ANAF, facturi neîncasate) și completează formularul, cu motivul fiecărei valori.</p>'
+            : '<p class="form-help">Cu o cheie API în <a data-nav href="' + href('scout') + '">Asistent AI</a>, formularul se poate completa automat din evidență.</p>')
+        + taxPrefillCard(p)
         + '<form id="tax-form"><div class="fields">'
-        + select('cas_exempt','Ești scutit de CAS (de exemplu pensionar)?',['Da','Nu','Nu știu'],'Nu știu')
-        + select('cass_exception','Se aplică o excepție de la completarea CASS până la pragul minim?',['Da','Nu','Nu știu'],'Nu știu')
-        + select('income_exempt','Ești scutit de impozit pentru această activitate?',['Da','Nu','Nu știu'],'Nu știu')
-        + field('loss','Pierderi fiscale eligibile · Opțional')
-        + field('elected','Bază CAS aleasă în lei · Opțional')
-        + field('paid','Plăți deja efectuate pentru D212 · Opțional')
-        + field('income','Încasări viitoare în lei · Opțional')
-        + field('costs','Cheltuieli deductibile viitoare în lei · Opțional')
-        + '</div><p class="form-help">Răspunde la cele trei întrebări. Completează sumele suplimentare doar dacă se aplică; câmpurile goale sunt considerate zero. Pentru zecimale folosește punctul, de exemplu 125.50.</p><button class="primary">Calculează</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p><div id="tax-result" aria-live="polite"></div></form></section>';
+        + select('cas_exempt','Ești scutit de CAS (de exemplu pensionar)?',['Da','Nu','Nu știu'],value('cas_exempt') || 'Nu știu')
+        + select('cass_exception','Se aplică o excepție de la completarea CASS până la pragul minim?',['Da','Nu','Nu știu'],value('cass_exception') || 'Nu știu')
+        + select('income_exempt','Ești scutit de impozit pentru această activitate?',['Da','Nu','Nu știu'],value('income_exempt') || 'Nu știu')
+        + field('loss','Pierderi fiscale eligibile · Opțional',value('loss'))
+        + field('elected','Bază CAS aleasă în lei · Opțional',value('elected') || required)
+        + field('paid','Plăți deja efectuate pentru D212 · Opțional',value('paid'))
+        + field('income','Încasări viitoare în lei · Opțional',value('income'))
+        + field('costs','Cheltuieli deductibile viitoare în lei · Opțional',value('costs'))
+        + '</div><p class="form-help">Răspunde la cele trei întrebări. Completează sumele suplimentare doar dacă se aplică; câmpurile goale sunt considerate zero.' + (minimum ? ' Baza CAS e precompletată cu minimul legal (12 sau 24 de salarii minime de ' + format(minimum).replace(/,00$/,'') + ' lei); o poți mări voluntar.' : '') + ' Pentru zecimale folosește punctul, de exemplu 125.50.</p><button class="primary">Calculează</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p><div id="tax-result" aria-live="polite"></div></form></section>'
+        + taxMethodsCard(p);
+}
+
+// ---------- D212 fill-in sheet: the rows of the official form, with the figures of a year; editable, kept, printable ----------
+// Row numbers and labels from the official ANAF structure (structura_D212_2025_v1.0.3_01082025.pdf). The form for a later year
+// may number them differently: the sheet says so. Calculations as in estimate2026() on the server.
+const D212_SOURCE = 'https://static.anaf.ro/static/10/Anaf/Declaratii_R/declaratie_unica.html';
+const d212Cache = {};
+
+function d212DefaultYear() {
+    const year = Number(data.today.slice(0,4));
+    return String(data.today.slice(5,7) <= '05' ? year - 1 : year);
+}
+
+// The Annual taxes answers (yours or the assistant's) as the sheet's starting point: only a clear Da counts.
+const d212Answer = key => data.taxPrefill?.fields?.[key]?.value === 'Da' ? 'Da' : 'Nu';
+
+// What the records give, before the owner's corrections.
+function d212Defaults(sheet) {
+    return {venit_brut:String(Number(sheet.summary?.income || 0)), chelt_deduc:String(Number(sheet.summary?.deductible || 0)), pierdere_precedenta:'0', cas_ales:'', anticipat:'0',
+        minimum:String(sheet.minimum || data.taxMinimum || ''), cas_exempt:d212Answer('cas_exempt'), cass_exceptie:d212Answer('cass_exception'), cass_max:String(sheet.cassMaximum || 72), caen:'', sediu:sheet.profile?.address || '', doc_nr:sheet.profile?.registration || '',
+        doc_data:'', data_incep:'', data_sf:''};
+}
+
+function d212Compute(values) {
+    const n = key => Math.max(0, Number(String(values[key] ?? '').replace(',','.')) || 0);
+    const brut = n('venit_brut'), chelt = n('chelt_deduc'), m = n('minimum');
+    const net = Math.max(0, brut - chelt), pierdere = Math.max(0, chelt - brut);
+    const compensata = Math.min(n('pierdere_precedenta'), Math.round(net * 70) / 100);    // at most 70% of the net income (TODO: de confirmat cu contabilul)
+    const recalculat = net - compensata;
+    const band = net >= 24 * m ? 2 : net >= 12 * m ? 1 : 0;
+    const chosen = n('cas_ales');
+    const casBase = values.cas_exempt === 'Da' ? 0 : Math.max(band === 2 ? 24 * m : band === 1 ? 12 * m : 0, chosen > 0 ? Math.max(chosen, 12 * m) : 0);
+    const cas = Math.round(casBase * .25);
+    const top = Number(values.cass_max) || 72;
+    const cassFromNet = Math.round(Math.min(net, top * m) * .10);
+    const cassBase = net > 0 ? Math.min(values.cass_exceptie === 'Da' ? net : Math.max(net, 6 * m), top * m) : 0;
+    const cass = Math.round(cassBase * .10);
+    const impozabil = Math.max(0, recalculat - cas - cassFromNet);
+    const impozit = Math.round(impozabil * .10), anticipat = n('anticipat');
+    const plus = Math.max(0, impozit - anticipat), minus = Math.max(0, anticipat - impozit);
+    return {brut, chelt, net, pierdere, prec:n('pierdere_precedenta'), compensata, recalculat, impozit11:Math.round(recalculat * .10), band, casBase, cas,
+        cassBase, cass, cassFromNet, impozabil, impozit, anticipat, plus, minus, total:plus + cas + cass, minimum:m};
+}
+
+function d212Page() {
+    const year = new URLSearchParams(location.search).get('year') || d212DefaultYear();
+    const current = Number(data.today.slice(0,4));
+    const years = [current, current - 1, current - 2].map(String);
+    const head = '<header class="page-head"><div><a class="back" data-nav href="' + href('taxes') + '">← Taxe anuale</a><h1>D212 · fișă de completare</h1></div>'
+        + '<div class="actions"><label class="field compact"><span>Veniturile din</span><select id="d212-year">' + years.map(item => '<option' + (item === year ? ' selected' : '') + '>' + item + '</option>').join('') + '</select></label>'
+        + button('🖨 Tipărește / PDF','print') + '</div></header>';
+    const sheet = d212Cache[year];
+    if (!sheet) {
+        api('d212',undefined,{year}).then(result => { d212Cache[year] = result.d212; }, failure => { d212Cache[year] = {error:failure.message}; }).then(() => { if (location.pathname.endsWith('/d212')) render(); });
+        return head + '<section class="card"><p class="muted">Se încarcă cifrele din ' + esc(year) + '…</p></section>';
+    }
+    if (sheet.error) return head + '<section class="card"><p class="form-error">' + esc(sheet.error) + '</p></section>';
+    const values = {...d212Defaults(sheet), ...sheet.saved};
+    const r = d212Compute(values);
+    const lei = key => '<output data-d212="' + key + '">' + format(r[key]) + '</output> lei';
+    const input = (key, type = 'text', extra = '') => '<input name="' + key + '" value="' + esc(values[key] ?? '') + '"' + (type === 'date' ? ' type="date"' : ' inputmode="decimal"') + extra + '>';
+    const choice = (key, options) => '<select name="' + key + '">' + options.map(option => '<option' + (option === values[key] ? ' selected' : '') + '>' + option + '</option>').join('') + '</select>';
+    const changed = key => sheet.saved[key] !== undefined ? ' <span class="badge pending">corectat de tine</span>' : '';
+    const row = (nr, label, value, note = '') => '<tr><td class="d212-nr">' + nr + '</td><td><span class="d212-label">' + label + '</span>' + (note ? '<small class="muted">' + note + '</small>' : '') + '</td><td class="d212-value">' + value + '</td></tr>';
+    const section = (title, subtitle, rows) => '<section class="card d212-section"><h2>' + title + '</h2>' + (subtitle ? '<p class="d212-subtitle">' + subtitle + '</p>' : '')
+        + '<div class="table-wrap"><table class="d212-table"><thead><tr><th>Rd.</th><th>Denumire în formular · de unde vine</th><th>Valoare</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div></section>';
+    const due = (Number(year) + 1) + '-05-25', dueText = new Intl.DateTimeFormat(uiLocale,{dateStyle:'long'}).format(new Date(due + 'T12:00:00'));
+    return head
+        + '<section class="card"><p>Rândurile urmează formularul oficial D212, capitol cu capitol, pentru un PFA în <strong>sistem real</strong>, cu venituri doar din România. '
+        + 'Valorile vin din evidența ta din ' + esc(year) + '; poți corecta orice câmp alb, iar rezultatele se recalculează pe loc. Salvează ca să le regăsești data viitoare, apoi copiază-le în formularul ANAF.</p>'
+        + '<p class="form-help">Numerotarea e cea din structura oficială ANAF a D212 (versiunea din august 2025). Formularul pentru veniturile din ' + esc(year) + ' poate avea mici diferențe: urmează denumirea rândului. '
+        + 'Termen de depunere: <strong>' + esc(dueText) + '</strong>. Cifrele sunt o estimare: verifică-le cu contabilul. <a href="' + D212_SOURCE + '" target="_blank" rel="noopener">Formularul și structura la ANAF ↗</a></p>'
+        + (year === String(current) ? '<p class="form-help"><strong>Anul ' + esc(year) + ' nu s-a încheiat:</strong> cifrele mai cresc până pe 31 decembrie.</p>' : '')
+        + (Number(year) < 2023 ? '<p class="notice warn">Până în 2022, CAS și CASS pentru PFA se calculau după alte reguli (baze alese la estimare, CASS la 12 salarii minime). Calculul de aici urmează regulile din 2023 încoace: pentru ' + esc(year) + ' verifică cu contabilul.</p>' : '')
+        + '</section>' + d212Identity() + d212WageCard(sheet) + '<form id="d212-form" data-year="' + esc(year) + '">'
+        + section('Capitolul I · Secțiunea 1 · Subsecțiunea 1','Date privind impozitul pe veniturile realizate din România, impuse în sistem real',[
+            '<tr class="d212-part"><td colspan="3"><strong>A. Date privind activitatea desfășurată</strong></td></tr>',
+            row('1','Categoria de venit','Activități independente', 'cod 1016'),
+            row('2','Determinarea venitului net','Sistem real'),
+            row('3','Forma de organizare','Individual'),
+            row('','Obiectul principal de activitate (cod CAEN)' + changed('caen'),input('caen','text',' maxlength="4" placeholder="Ex.: 6201"'),'Codul din certificatul de înregistrare'),
+            row('','Sediul' + changed('sediu'),input('sediu'),'Din Setări → Profil PFA'),
+            row('','Nr. document autorizare' + changed('doc_nr'),input('doc_nr'),'Numărul de înregistrare la Registrul Comerțului'),
+            row('','Data document autorizare' + changed('doc_data'),input('doc_data','date')),
+            row('','Data începerii activității' + changed('data_incep'),input('data_incep','date'),'Doar dacă ai început în ' + esc(year)),
+            row('','Data încetării activității' + changed('data_sf'),input('data_sf','date'),'Doar dacă ai închis în ' + esc(year)),
+            '<tr class="d212-part"><td colspan="3"><strong>B. Date privind impozitul anual datorat</strong></td></tr>',
+            row('1','Venitul brut' + changed('venit_brut'),input('venit_brut'),'Încasările din ' + esc(year) + ', din Încasări și plăți'),
+            row('2','Cheltuieli deductibile, potrivit legii' + changed('chelt_deduc'),input('chelt_deduc'),'Partea deductibilă a plăților, plus amortizarea mijloacelor fixe'),
+            row('3','Venit net anual (rd.1 − rd.2)',lei('net')),
+            row('4','Pierdere fiscală anuală (rd.2 − rd.1)',lei('pierdere')),
+            row('5','Pierderi fiscale reportate din anii precedenți' + changed('pierdere_precedenta'),input('pierdere_precedenta'),'Din declarațiile anilor trecuți'),
+            row('6','Pierdere fiscală compensată în anul de raportare',lei('compensata'),'Cel mult 70% din venitul net'),
+            row('7','Venit net anual impozabil (rd.3 − rd.6)',lei('recalculat')),
+            row('9','Impozit pe venitul net anual impozabil datorat (rd.7 × 10%)',lei('impozit11'),'Impozitul final se stabilește în Secțiunea 4, după deducerea CAS și CASS'),
+        ])
+        + section('Capitolul I · Secțiunea 3 · Subsecțiunea 1','Date privind contribuția de asigurări sociale (CAS) datorată',[
+            row('','Ești scutit de CAS (de exemplu pensionar)?' + changed('cas_exempt'),choice('cas_exempt',['Nu','Da'])),
+            row('','Salariul minim brut pentru praguri' + changed('minimum'),input('minimum'),d212WageNote(sheet)),
+            row('','Bifa „Venituri realizate”','<output data-d212="band-text">' + d212Band(r) + '</output>'),
+            row('1','Total venituri anuale realizate din activități independente',lei('net'),'Venitul net de la rd.3'),
+            row('2','Bază anuală de calcul a CAS (venit ales pentru plata CAS)',lei('casBase')),
+            row('','Venit ales voluntar, peste prag · opțional' + changed('cas_ales'),input('cas_ales','text',' placeholder="Gol: minimul legal"'),'Gol înseamnă minimul legal de la rd.2. Scrie o sumă mai mare doar dacă vrei o pensie mai mare.'),
+            row('3','CAS datorată (rd.2 × 25%)',lei('cas')),
+        ])
+        + section('Capitolul I · Secțiunea 3 · Subsecțiunea 2.1','CASS datorată pentru veniturile din activități independente',[
+            row('','Excepție de la baza minimă de 6 salarii (ai și salariu, ești pensionar)?' + changed('cass_exceptie'),choice('cass_exceptie',['Nu','Da'])),
+            row('1','Total venituri anuale realizate din activități independente',lei('net')),
+            row('2','Bază anuală de calcul al CASS',lei('cassBase'),'Venitul net, cel puțin 6 și cel mult ' + ofCount(Number(values.cass_max) || 72,'salarii minime')),
+            row('3','CASS datorată (rd.2 × 10%)',lei('cass')),
+        ])
+        + section('Capitolul I · Secțiunea 4','Stabilirea impozitului anual datorat pe venitul net anual impozabil realizat din activități independente, impuse în sistem real',[
+            row('1','Suma veniturilor nete recalculate (rd.7 de la 1.1.B)',lei('recalculat')),
+            row('2','CAS deductibilă (rd.5, subsecțiunea 4.1)',lei('cas')),
+            row('3','CASS deductibilă (rd.6, subsecțiunea 4.2)',lei('cassFromNet'),'CASS calculată pe venitul net'),
+            row('4','Venit net anual impozabil (rd.1 − rd.2 − rd.3)',lei('impozabil')),
+            row('6','Total impozit anual datorat (rd.4 × 10%)',lei('impozit')),
+        ])
+        + section('Capitolul I · Secțiunea 7','Sumarul obligațiilor privind impozitul pe venitul realizat și contribuțiile sociale datorate',[
+            '<tr class="d212-part"><td colspan="3"><strong>Subsecțiunea 1 · Impozitul pe venitul realizat</strong></td></tr>',
+            row('1','Impozit pe venitul anual',lei('impozit')),
+            row('2','Plăți anticipate' + changed('anticipat'),input('anticipat'),'Doar dacă ANAF ți-a stabilit plăți anticipate și le-ai plătit'),
+            row('3','Diferențe de impozit în plus (rd.1 − rd.2)',lei('plus')),
+            row('4','Diferențe de impozit în minus (rd.2 − rd.1)',lei('minus')),
+            '<tr class="d212-part"><td colspan="3"><strong>Subsecțiunea 2 · CAS</strong></td></tr>',
+            row('1','Diferența stabilită în plus',lei('cas')),
+            '<tr class="d212-part"><td colspan="3"><strong>Subsecțiunea 3 · CASS</strong></td></tr>',
+            row('1','Diferența stabilită în plus pentru veniturile din activități independente',lei('cass')),
+        ])
+        + '<section class="card d212-total"><p>Total de plată până pe <strong>' + esc(dueText) + '</strong>: <strong class="d212-sum">' + lei('total') + '</strong> (impozit, CAS și CASS).</p>'
+        + '<p class="form-help">Redirecționarea a până la 3,5% din impozit nu se face din D212, ci cu formularul 230.</p>'
+        + '<p role="alert" class="form-error"></p><div class="actions no-print"><button class="primary">Salvează fișa</button>' + button('Revino la cifrele din evidență','d212-reset') + '</div><p data-form-status class="form-help"></p></section></form>';
+}
+
+// Chapter „Date de identificare”: your own data, from Settings (asked for in a dialog when missing).
+function d212Identity() {
+    const h = data.holder || {}, county = counties[h.county] || h.county || '';
+    const parts = String(h.name || holderName()).trim().split(/\s+/).filter(Boolean), last = parts[0] || '', first = parts.slice(1);    // „Popescu Ion”: family name first
+    const row = (label, value, note = '') => '<tr><td><span class="d212-label">' + label + '</span>' + (note ? '<small class="muted">' + note + '</small>' : '') + '</td><td class="d212-value">' + (value ? esc(value) : note ? '<span class="muted">—</span>' : '<span class="badge required">lipsește</span>') + '</td></tr>';
+    return '<section class="card d212-section"><header class="card-head"><h2>Date de identificare a persoanei fizice</h2>' + button(holderMissing() ? 'Completează' : 'Modifică','holder-edit','class="no-print"') + '</header>'
+        + '<p class="d212-subtitle">Din Setări → Datele tale. Numele e împărțit presupunând că numele de familie e primul: verifică în formular.</p>'
+        + '<div class="table-wrap"><table class="d212-table"><tbody>'
+        + row('Nume',last) + row('Prenume',first.join(' ')) + row('Cod de identificare fiscală (CNP)',h.cnp)
+        + row('Domiciliul fiscal · stradă, număr, bloc, apartament',h.address) + row('Localitate',h.city) + row('Județ / sector',county) + row('Cod poștal',h.postal,'Opțional')
+        + row('Telefon',h.phone,'Opțional') + row('E-mail',h.email,'Opțional')
+        + '</tbody></table></div></section>';
+}
+
+// The minimum wage of the year, where it comes from, and the thresholds it gives, in lei.
+function d212WageNote(sheet) {
+    const wage = sheet.wage;
+    if (!wage) return 'Pragurile: 12 și 24 de salarii minime';
+    return 'Salariul în vigoare la 1 ianuarie ' + esc(wage.year) + ', stabilit prin ' + esc(wage.act) + (wage.confirmed ? '' : ' (ultimul cunoscut: verifică dacă s-a schimbat)');
+}
+
+function d212WageCard(sheet) {
+    const wage = sheet.wage;
+    if (!wage) return '';
+    const m = Number(wage.lei), top = Number(sheet.cassMaximum || 72), lei = value => format(value).replace(/,00$/,'') + ' lei';
+    const line = (label, count, rate, note) => '<tr><td>' + label + '</td><td>' + count + ' × ' + lei(m) + ' = <strong>' + lei(count * m) + '</strong></td><td>' + (rate ? lei(Math.round(count * m * rate)) : '') + '</td><td><small class="muted">' + note + '</small></td></tr>';
+    return '<section class="card"><h2>Salariul minim pentru veniturile din ' + esc(wage.year) + ': ' + lei(m) + '</h2>'
+        + '<p class="form-help">Pragurile CAS și CASS din D212 se calculează cu salariul minim brut în vigoare la 1 ianuarie al anului în care ai avut veniturile (' + esc(wage.act) + '). '
+        + 'O creștere din timpul anului contează abia de la anul următor.</p>'
+        + (wage.confirmed ? '' : '<p class="notice warn">Pentru ' + esc(wage.year) + ' nu am încă hotărârea de Guvern: e folosit ultimul salariu cunoscut.</p>')
+        + '<div class="table-wrap"><table><thead><tr><th>Prag</th><th>Venit net</th><th>Contribuție</th><th>Ce înseamnă</th></tr></thead><tbody>'
+        + line('CAS · 12 salarii',12,.25,'De aici CAS e obligatorie, la baza de 12 salarii')
+        + line('CAS · 24 de salarii',24,.25,'De aici baza CAS e 24 de salarii')
+        + line('CASS · minim',6,.10,'Sub acest venit plătești totuși CASS la 6 salarii, dacă nu ai o excepție')
+        + line('CASS · maxim',top,.10,'Peste acest venit CASS nu mai crește')
+        + '</tbody></table></div></section>';
+}
+
+function d212Band(r) {
+    return r.band === 2 ? 'Am realizat venituri cel puțin egale cu 24 salarii minime brute' : r.band === 1 ? 'Am realizat venituri între 12 salarii minime brute, inclusiv, și 24 salarii minime brute'
+        : 'Sub 12 salarii minime: CAS nu e obligatorie' + (r.casBase > 0 ? ' (ai ales o bază)' : '');
+}
+
+// Only what differs from the records is kept, so the fields left alone still follow later payments.
+const D212_NUMBERS = ['venit_brut','chelt_deduc','pierdere_precedenta','cas_ales','anticipat','minimum'];
+function d212Changes(form, sheet) {
+    const defaults = d212Defaults(sheet), changes = {};
+    Object.entries(values(form)).forEach(([key,raw]) => {
+        const value = String(raw).trim(), base = String(defaults[key] ?? '').trim();
+        if (value === '' && base === '') return;
+        const same = D212_NUMBERS.includes(key) ? value !== '' && Number(value.replace(',','.')) === Number(base || 0) : value === base;
+        if (!same) changes[key] = value;
+    });
+    return changes;
+}
+
+function bindD212() {
+    const form = q('#d212-form');
+    if (q('#d212-year')) q('#d212-year').onchange = event => { history.pushState(null,'',href('taxes','d212') + '?year=' + event.target.value); render(); };
+    if (!form) return;
+    const year = form.dataset.year, sheet = d212Cache[year];
+    askHolderOnce('d212','D212 cere CNP-ul și domiciliul tău. Le completezi o singură dată, apoi apar pe fișă și în documente.');
+    form.oninput = () => {
+        const r = d212Compute({...d212Defaults(sheet), ...values(form)});
+        form.querySelectorAll('[data-d212]').forEach(output => { output.textContent = output.dataset.d212 === 'band-text' ? d212Band(r) : format(r[output.dataset.d212]); });
+    };
+    const save = async changes => {
+        d212Cache[year] = (await api('d212',{year, values:changes})).d212;
+        render();
+        toast('Fișa D212 pentru ' + year + ' a fost salvată.');
+    };
+    form.onsubmit = event => { event.preventDefault(); submitForm(form,() => save(d212Changes(form,sheet))); };
+    if (q('[data-action=d212-reset]')) q('[data-action=d212-reset]').onclick = async () => {
+        if (await confirmAction('Revii la cifrele din evidență?','Corecturile tale din fișa pentru ' + year + ' se șterg.','Da, revino')) save({}).catch(failure => error(failure.message,form));
+    };
 }
 
 function settings() {
@@ -1827,7 +2518,8 @@ function settings() {
         + field('notification_email','E-mail pentru notificări · Opțional',profile.notification_email,'email')
         + field('mail_from','Expeditor e-mail (facturi și notificări) · Opțional',profile.mail_from,'email')
         + '</div></div><button class="primary">Salvează profilul</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>'
-        + themeCard() + featuresCard() + backupCard()
+        + holderCard()
+        + mentionsCard() + themeCard() + featuresCard() + backupCard()
         + notifyCard()
         + logoCard()
         + '<section class="card"><h2>Sarcini programate</h2><p>Ultima rulare: ' + esc(data.lastCron || 'Nicio rulare confirmată') + '</p></section>'
@@ -1836,13 +2528,31 @@ function settings() {
         + button('Configurează','totp') + '<div id="totp-form"></div><p role="alert"></p>') + '</section>';
 }
 
+// The VAT mentions printed on invoices; saved on each invoice when it is issued, so a change applies only to new invoices.
+function mentionsCard() {
+    const m = data.mentions || {};
+    const area = (key, label) => '<label class="field wide"><span>' + esc(label) + '</span><textarea name="' + key + '" rows="2" maxlength="500">' + esc(m[key] || '') + '</textarea></label>';
+    return '<section class="card" id="mentions"><h2>Mențiuni TVA pe factură</h2>'
+        + '<p class="form-help">Se aleg automat la emitere: <strong>taxare inversă</strong> pentru clienți din UE cu cod valid în VIES (factura intră în D390, cu codul tău special de TVA), '
+        + '<strong>scutire art. 310</strong> pentru clienți din UE fără cod valid în VIES (locul prestării e România, fără D390) și <strong>neimpozabil în România</strong> pentru clienți din afara UE (fără D390). '
+        + 'Facturile emise își păstrează textul de la emitere.</p><p class="notice warn">Textele implicite sunt de confirmat cu contabilul (TODO), apoi ajustează-le aici.</p>'
+        + '<form id="mentions-form"><div class="fields">'
+        + area('reverse','Taxare inversă · română') + area('reverse_en','Taxare inversă · engleză')
+        + area('exempt_310','Client UE fără VIES valid (art. 310) · română') + area('exempt_310_en','Client UE fără VIES valid (art. 310) · engleză')
+        + area('outside_eu','Client din afara UE · română') + area('outside_eu_en','Client din afara UE · engleză')
+        + '<label class="field"><span>Reverifică VIES după (zile)</span><input name="vies_days" type="number" min="1" max="9999" step="1" required value="' + esc(m.vies_days || '30') + '"></label>'
+        + '</div><button class="primary">Salvează mențiunile</button><p role="alert"></p><p class="form-status" data-form-status role="status"></p></form></section>';
+}
+
 // Every sample carries its own data-theme, so it shows the real colours of that theme.
 function themeCard() {
     return '<section class="card" id="theme-card"><h2>Aspect</h2><p class="form-help">Tema se aplică imediat, pe toate dispozitivele tale. Facturile, documentele și rapoartele pentru clienți își păstrează culorile.</p>'
         + '<fieldset class="theme-options"><legend>Tema de culori</legend>' + Object.entries(data.themes || {}).map(([key,label]) =>
             '<label class="theme-option" data-theme="' + esc(key) + '"><span class="theme-sample" aria-hidden="true"><i></i><b></b></span><span class="theme-name"><input type="radio" name="theme" value="' + esc(key) + '"'
             + (key === data.theme ? ' checked' : '') + '>' + esc(label) + '</span></label>').join('')
-        + '</fieldset><p role="alert"></p></section>';
+        + '</fieldset><label class="field language-field"><span>Limba interfeței · Language · Idioma</span><select name="language" translate="no">'
+        + Object.entries(data.languages || {ro:'Română'}).map(([code,label]) => '<option value="' + esc(code) + '" lang="' + esc(code) + '"' + (code === (data.language || 'ro') ? ' selected' : '') + '>' + esc(label) + '</option>').join('')
+        + '</select></label><p class="form-help">Facturile își păstrează limba aleasă pentru fiecare client. Asistentul AI răspunde în limba interfeței.</p><p role="alert"></p></section>';
 }
 
 // Automatic encrypted backups: the passphrase makes a key pair; the server keeps only the public half, so it cannot read its own copies.
@@ -1930,7 +2640,15 @@ function bindThemeCard() {
     const card = q('#theme-card');
     let saving = Promise.resolve();
     const show = theme => { document.documentElement.dataset.theme = theme; };
-    card.addEventListener('change',event => {
+    card.addEventListener('change',async event => {
+        if (event.target.name === 'language') {
+            try {
+                await api('language',{language:event.target.value});
+                location.reload();
+            } catch (failure) { q('[role=alert]',card).textContent = failure.message; }
+            return;
+        }
+        if (event.target.name !== 'theme') return;
         const theme = event.target.value;
         show(theme);
         q('[role=alert]',card).textContent = '';
@@ -2013,14 +2731,30 @@ function vatReport(month) {
         partners[id].base += base;
         partners[id].documents.push(document);
     };
+    const excluded = [];
     for (const invoice of issuedInvoices().filter(row => monthOf(row.date) === month)) {
-        const client = invoice.client_snapshot || clientOf(invoice);
+        const client = invoice.client_snapshot || clientOf(invoice) || {};
         const country = String(client.country || 'RO').toUpperCase();
-        if (country === 'RO' || !EU.includes(country) || client.type === 'Persoană fizică') continue;
-        const code = euVatCode(country, client.taxid);
-        if (!code) issues.push('Clientul ' + clientName(invoice) + ' (' + invoice.title + ') nu are cod de TVA: verifică-l în VIES și completează-l.');
-        add('P', code || invoice.client, {name:clientName(invoice), country, code}, Number(invoice.ron || 0) || Number(invoice.total) * Number(invoice.rate || 1),
-            {title:invoice.title, url:href('invoices',invoice.id)});
+        if (!viesEu(country)) continue;
+        const base = Number(invoice.ron || 0) || Number(invoice.total) * Number(invoice.rate || 1);
+        const document = {title:invoice.title, url:href('invoices',invoice.id)};
+        const leave = reason => excluded.push({title:invoice.title, url:document.url, name:clientName(invoice), country, base:Math.round(base), reason});
+        if (invoice.vat_regime === 'reverse') {
+            const code = invoice.vies_at_issue?.vat_code || client.vat_code;
+            add('P', code, {name:clientName(invoice), country, code}, base, document);
+        } else if (invoice.vat_regime) {
+            const status = invoice.vies_at_issue?.status;
+            leave(invoice.vat_regime === 'exempt_310' ? (client.type === 'Persoană fizică' ? 'Persoană fizică: locul prestării e România (art. 310).'
+                : 'La emitere clientul nu avea cod TVA valid în VIES (' + viesPhrase(status) + '): locul prestării e România, cu mențiunea de scutire art. 310.')
+                : 'Regim obișnuit de TVA: clientul nu avea cod valid în VIES.');
+        } else {
+            // Issued before the regime was saved on invoices: counted only if it carried "Taxare inversă" and the client is valid in VIES now.
+            const now = clientOf(invoice);
+            const printed = invoiceVatIds(invoice).reverse;
+            if (printed && now?.vies_status === 'valid' && now.vat_code) add('P', now.vat_code, {name:clientName(invoice), country, code:now.vat_code}, base, {...document, inferred:true});
+            else leave(printed ? 'Emisă înainte de salvarea regimului, cu „Taxare inversă”, dar clientul nu are acum cod valid în VIES. Corectează mențiunea din pagina facturii.'
+                : 'Emisă înainte de salvarea regimului, fără „Taxare inversă”.');
+        }
     }
     for (const purchase of data.rows.filter(row => row.kind === 'purchases' && monthOf(row.date) === month)) {
         const supplier = data.rows.find(row => row.id === purchase.supplier) || {};
@@ -2039,7 +2773,7 @@ function vatReport(month) {
     });
     const outsideBase = Math.round(outside.reduce((sum,row) => sum + (Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1)),0));
     const d301Base = total('S') + outsideBase;
-    return {month, rows, issues, services:total('P'), purchases:total('S'), outsideBase, d301Base, d301Vat:Math.round(d301Base * VAT_RATE / 100)};
+    return {month, rows, issues, excluded, services:total('P'), purchases:total('S'), outsideBase, d301Base, d301Vat:Math.round(d301Base * VAT_RATE / 100)};
 }
 
 function vatCsv(report) {
@@ -2096,7 +2830,8 @@ function vatPage(month) {
         const rows = report.rows.filter(row => row.type === type);
         return rows.length ? '<div class="table-wrap"><table><thead><tr><th>Țară</th><th>Cod TVA</th><th>Partener</th><th class="num">Bază (lei)</th><th>Documente</th></tr></thead><tbody>'
             + rows.map(row => '<tr><td>' + esc(row.country) + '</td><td>' + (row.code ? esc(row.code) : '<span class="badge required">Lipsește</span>') + '</td><td>' + esc(row.name)
-                + '</td><td class="num">' + row.base.toLocaleString('ro-RO') + '</td><td>' + row.documents.map(item => '<a data-nav href="' + item.url + '">' + esc(item.title) + '</a>').join(', ') + '</td></tr>').join('')
+                + '</td><td class="num">' + row.base.toLocaleString('ro-RO') + '</td><td>' + row.documents.map(item => '<a data-nav href="' + item.url + '">' + esc(item.title) + '</a>'
+                    + (item.inferred ? ' <small class="muted" title="Emisă înainte de salvarea regimului: inclusă pentru că avea „Taxare inversă” și clientul e valid acum în VIES">(dedusă)</small>' : '')).join(', ') + '</td></tr>').join('')
             + '</tbody></table></div>' : '<p class="muted">Nicio operațiune.</p>';
     };
     const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent('﻿' + vatCsv(report));
@@ -2112,7 +2847,11 @@ function vatPage(month) {
         + '<section class="card"><h2>D390 · Declarație recapitulativă</h2>'
         + (report.rows.length ? '<p class="form-help">Copiază rândurile în formularul D390 (soft J/PDF ANAF) sau folosește CSV-ul. Bazele sunt în lei, rotunjite, la cursul folosit pe documente. Termen: 25 ' + esc(monthLabel(shiftMonth(current,1))) + '.</p>'
             : '<p class="form-help">Nicio operațiune intracomunitară în această lună, deci <strong>nu depui D390</strong>.</p>')
-        + '<h3>P · Prestări de servicii către clienți din UE</h3>' + table('P') + '<h3>S · Achiziții de servicii de la furnizori din UE</h3>' + table('S')
+        + '<h3>P · Prestări de servicii către clienți din UE</h3><p class="form-help">Doar facturile emise cu „Taxare inversă”, către clienți cu cod TVA valid în VIES la emitere.</p>' + table('P')
+        + '<h3>S · Achiziții de servicii de la furnizori din UE</h3>' + table('S')
+        + (report.excluded.length ? '<h3>Facturi către UE care nu intră în D390</h3><div class="table-wrap"><table><thead><tr><th>Factură</th><th>Client</th><th>Țară</th><th class="num">Bază (lei)</th><th>De ce nu intră</th></tr></thead><tbody>'
+            + report.excluded.map(item => '<tr><td><a data-nav href="' + item.url + '">' + esc(item.title) + '</a></td><td>' + esc(item.name) + '</td><td>' + esc(item.country) + '</td><td class="num">'
+                + item.base.toLocaleString('ro-RO') + '</td><td>' + esc(item.reason) + '</td></tr>').join('') + '</tbody></table></div>' : '')
         + '<div class="actions">' + (report.rows.length ? '<a class="secondary" download="D390-' + current + '.csv" href="' + csv + '">⬇ Descarcă CSV</a>' : '')
         + '<a class="secondary" target="_blank" rel="noopener" href="https://static.anaf.ro/static/10/Anaf/Declaratii_R/390.html">Formular D390 oficial ↗</a>'
         + '<a class="secondary" href="' + endpoint('export',{period:current}) + '">⬇ Pachet pentru contabil · ' + esc(monthLabel(current)) + '</a>' + button('🖨 Tipărește','print')
@@ -2165,19 +2904,22 @@ function bindRecurring() {
 
 // ---------- Fixed assets ----------
 // Mirrors depreciationSchedule() on the server: linear, from the month after the asset is put into use.
-function depreciationSchedule(asset) {
+// Monthly depreciation in bani, from the month after the asset was put in use; the last month takes the rounding.
+function depreciationMonths(asset) {
     const months = Number(asset.life), value = Math.round(Number(asset.amount) * 100);
     if (!months || !value || !/^\d{4}-\d{2}/.test(asset.date || '')) return [];
     const monthly = Math.round(value / months);
+    return Array.from({length:months}, (_, index) => ({month:shiftMonth(asset.date.slice(0,7), index + 1), amount:index === months - 1 ? value - monthly * (months - 1) : monthly}));
+}
+
+function depreciationSchedule(asset) {
+    const value = Math.round(Number(asset.amount) * 100);
     const rows = {};
-    let left = value;
-    for (let index = 0; index < months; index++) {
-        const amount = index === months - 1 ? left : monthly;
-        const year = shiftMonth(asset.date.slice(0,7), index + 1).slice(0,4);
+    for (const {month, amount} of depreciationMonths(asset)) {
+        const year = month.slice(0,4);
         rows[year] ??= {year, months:0, amount:0};
         rows[year].months++;
         rows[year].amount += amount;
-        left -= amount;
     }
     let remaining = value;
     return Object.values(rows).map(row => { remaining -= row.amount; return {...row, amount:row.amount / 100, remaining:remaining / 100}; });
@@ -2195,10 +2937,32 @@ function depreciationCard(row) {
         + '</tbody></table></div><p class="form-help">Plata facturii se înregistrează cu 0% deductibil, ca să nu deduci valoarea de două ori. Durate uzuale (HG 2139/2004): calculatoare 2–4 ani, mobilier 9–15 ani, autoturisme 4–6 ani.</p></section>';
 }
 
-// ---------- Annual report: income by client and currency, exchange differences ----------
-function annualReport(year) {
-    const inYear = row => String(row.date || '').startsWith(year);
-    const transactions = data.rows.filter(row => row.kind === 'transactions' && inYear(row));
+// ---------- Reports: a month, a quarter or a year · income by client and currency, expenses, exchange differences ----------
+const quarterNames = ['I','II','III','IV'];
+const quarterOf = month => Math.ceil(Number(month.slice(5,7)) / 3);
+
+// "2026" (year), "2026-T2" (quarter, T for trimestru) or "2026-05" (month). Anything else: the current year.
+function reportPeriod(id) {
+    const text = String(id || '');
+    let match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(text);
+    if (match) return {kind:'month', key:text, year:match[1], from:text, to:text, label:monthLabel(text), title:'Raport lunar · ' + monthLabel(text), prev:shiftMonth(text,-1), next:shiftMonth(text,1)};
+    match = /^(\d{4})-[TQ]([1-4])$/i.exec(text);
+    if (match) {
+        const year = match[1], quarter = Number(match[2]), from = year + '-' + String(quarter * 3 - 2).padStart(2,'0');
+        const label = 'trimestrul ' + quarterNames[quarter - 1] + ' ' + year;
+        return {kind:'quarter', key:year + '-T' + quarter, year, from, to:shiftMonth(from,2), label, title:'Raport trimestrial · ' + quarterNames[quarter - 1] + ' ' + year,
+            prev:quarter === 1 ? (Number(year) - 1) + '-T4' : year + '-T' + (quarter - 1), next:quarter === 4 ? (Number(year) + 1) + '-T1' : year + '-T' + (quarter + 1)};
+    }
+    const year = /^\d{4}$/.test(text) ? text : data.today.slice(0,4);
+    return {kind:'year', key:year, year, from:year + '-01', to:year + '-12', label:'anul ' + year, title:'Raport anual · ' + year, prev:String(Number(year) - 1), next:String(Number(year) + 1)};
+}
+
+const periodMonths = period => { const months = []; for (let month = period.from; month <= period.to; month = shiftMonth(month,1)) months.push(month); return months; };
+
+function periodReport(period) {
+    const inPeriod = row => { const month = String(row.date || '').slice(0,7); return month >= period.from && month <= period.to; };
+    const transactions = data.rows.filter(row => row.kind === 'transactions' && inPeriod(row))
+        .sort((a,b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
     const ron = row => Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1);
     const income = transactions.filter(row => row.type === 'Încasare');
     const payments = transactions.filter(row => row.type === 'Plată');
@@ -2222,10 +2986,12 @@ function annualReport(year) {
         const expected = amount * Number(invoice.rate || 0);
         return {invoice, amount, received, expected, difference:received - expected};
     }).filter(Boolean);
-    const issued = issuedInvoices().filter(inYear);
+    const issued = issuedInvoices().filter(inPeriod);
+    const assets = data.rows.filter(row => row.kind === 'assets');
+    const depreciationIn = (from, to) => assets.reduce((sum,asset) => sum + depreciationMonths(asset).filter(item => item.month >= from && item.month <= to).reduce((total,item) => total + item.amount,0),0) / 100;
     const totals = {income:income.reduce((sum,row) => sum + ron(row),0), payments:payments.reduce((sum,row) => sum + ron(row),0),
         deductible:payments.reduce((sum,row) => sum + ron(row) * Number(row.deductible || 0) / 100,0),
-        depreciation:data.rows.filter(row => row.kind === 'assets').reduce((sum,asset) => sum + (depreciationSchedule(asset).find(item => item.year === year)?.amount || 0),0),
+        depreciation:depreciationIn(period.from, period.to),
         invoiced:issued.reduce((sum,invoice) => sum + (Number(invoice.ron || 0) || Number(invoice.total) * Number(invoice.rate || 1)),0)};
     totals.net = totals.income - totals.deductible - totals.depreciation;
     const byCategory = {};
@@ -2236,33 +3002,53 @@ function annualReport(year) {
         byCategory[name].deductible += ron(row) * Number(row.deductible || 0) / 100;
         byCategory[name].count++;
     }
-    return {year, totals, categories:Object.values(byCategory).sort((a,b) => b.ron - a.ron), clients:Object.values(byClient).sort((a,b) => b.ron - a.ron), currencies:Object.values(byCurrency).sort((a,b) => b.ron - a.ron),
+    const months = periodMonths(period).map(month => {
+        const rows = transactions.filter(row => row.date.startsWith(month));
+        const sum = (type, share = () => 1) => rows.filter(row => row.type === type).reduce((total,row) => total + ron(row) * share(row),0);
+        const line = {month, income:sum('Încasare'), payments:sum('Plată'), deductible:sum('Plată',row => Number(row.deductible || 0) / 100), depreciation:depreciationIn(month,month)};
+        return {...line, net:line.income - line.deductible - line.depreciation};
+    });
+    return {year:period.year, period, totals, months, transactions, ron, categories:Object.values(byCategory).sort((a,b) => b.ron - a.ron), clients:Object.values(byClient).sort((a,b) => b.ron - a.ron), currencies:Object.values(byCurrency).sort((a,b) => b.ron - a.ron),
         fx, fxTotal:fx.reduce((sum,item) => sum + item.difference,0), uncategorised:payments.filter(missingCategory).length};
 }
 
+const annualReport = year => periodReport(reportPeriod(year));
+
 const topClient = report => report.clients.find(item => item.name !== 'Fără factură asociată');
 
-function reportsPage(year) {
-    const current = /^\d{4}$/.test(year) ? year : data.today.slice(0,4);
-    const report = annualReport(current);
+function reportsPage(id) {
+    const period = reportPeriod(id), current = period.key, report = periodReport(period);
+    const thisMonth = data.today.slice(0,7), anchor = period.to < thisMonth ? period.to : period.from > thisMonth ? period.from : thisMonth;
     const money = value => format(value) + ' lei';
     const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent('﻿' + [['Client','Încasări (lei)','Plăți primite']]
         .concat(report.clients.map(item => [item.name, item.ron.toFixed(2), item.count]))
         .map(cells => cells.map(cell => '"' + String(cell).replace(/"/g,'""') + '"').join(';')).join('\r\n'));
     const share = value => report.totals.income ? Math.round(value / report.totals.income * 100) : 0;
-    return '<header class="page-head"><h1>Raport anual · ' + current + '</h1><div class="actions">'
-        + '<a class="primary" data-nav href="' + href('yearend',current) + '">🗂 Dosarul anului · ce tipărești</a>'
-        + '<a class="secondary" href="' + endpoint('export',{period:current}) + '">⬇ Pachet pentru contabil · ' + current + '</a>' + button('🖨 Tipărește','print')
-        + '<a class="secondary" data-nav href="' + href('reports',String(Number(current) - 1)) + '">← ' + (Number(current) - 1) + '</a>'
-        + (current < data.today.slice(0,4) ? '<a class="secondary" data-nav href="' + href('reports',String(Number(current) + 1)) + '">' + (Number(current) + 1) + ' →</a>' : '') + '</div></header>'
+    const shortName = key => { const other = reportPeriod(key); return other.kind === 'year' ? key : other.kind === 'month' ? monthLabel(key) : 'T' + key.slice(-1) + ' ' + other.year; };
+    const kinds = [['month','Lunar',anchor],['quarter','Trimestrial',anchor.slice(0,4) + '-T' + quarterOf(anchor)],['year','Anual',anchor.slice(0,4)]];
+    const lastDay = new Date(Date.UTC(Number(period.to.slice(0,4)), Number(period.to.slice(5,7)), 0)).toISOString().slice(0,10);
+    const longDate = date => new Intl.DateTimeFormat(uiLocale,{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z'));
+    const exportable = period.kind !== 'quarter';    // the accountant package is by month or by year
+    const blank = text => '<p class="muted">' + text + ' în ' + esc(period.label) + '.</p>';
+    return '<header class="page-head"><h1>' + esc(period.title) + '</h1><div class="actions">'
+        + (period.kind === 'year' ? '<a class="secondary" data-nav href="' + href('yearend',current) + '">🗂 Dosarul anului</a>' : '')
+        + (exportable ? '<a class="secondary" href="' + endpoint('export',{period:current}) + '">⬇ Pachet pentru contabil</a>' : '') + button('🖨 Tipărește / PDF','print') + '</div></header>'
+        + '<div class="report-switch"><div class="chips" role="group" aria-label="Perioada raportului">' + kinds.map(([kind,label,key]) => '<a class="chip" data-nav href="' + href('reports',key) + '" aria-pressed="' + (period.kind === kind) + '">' + label + '</a>').join('') + '</div>'
+        + '<div class="chips"><a class="chip" data-nav href="' + href('reports',period.prev) + '">← ' + esc(shortName(period.prev)) + '</a>'
+        + (period.to < thisMonth ? '<a class="chip" data-nav href="' + href('reports',period.next) + '">' + esc(shortName(period.next)) + ' →</a>' : '') + '</div></div>'
+        + '<div class="report-print-head"><div><strong>' + esc(data.profile.name || '') + '</strong>' + (data.profile.taxid ? '<br>CUI ' + esc(data.profile.taxid) + (data.profile.registration ? ' · ' + esc(data.profile.registration) : '') : '')
+        + (data.profile.address ? '<br>' + esc(data.profile.address) : '') + '</div><div>Perioada: ' + esc(longDate(period.from + '-01')) + ' – ' + esc(longDate(lastDay)) + '<br>Generat la ' + esc(longDate(data.today)) + '</div></div>'
         + '<div class="metrics">'
         + [['Încasat (venit brut)',report.totals.income],['Facturat',report.totals.invoiced],['Cheltuieli deductibile',report.totals.deductible],['Amortizare',report.totals.depreciation],['Venit net estimat',report.totals.net]]
             .map(([label,value]) => '<article class="card metric"><p>' + label + '</p><strong>' + format(value) + ' <small>lei</small></strong></article>').join('') + '</div>'
+        + (period.kind !== 'month' ? '<section class="card"><h2>Pe luni</h2><div class="table-wrap"><table class="report-months"><thead><tr><th>Luna</th><th class="num">Încasat</th><th class="num">Plătit</th><th class="num">Deductibil</th><th class="num">Amortizare</th><th class="num">Net</th></tr></thead><tbody>'
+            + report.months.map(item => '<tr><td><a data-nav href="' + href('reports',item.month) + '">' + esc(monthLabel(item.month)) + '</a></td><td class="num">' + money(item.income) + '</td><td class="num">' + money(item.payments) + '</td><td class="num">' + money(item.deductible) + '</td><td class="num">' + money(item.depreciation) + '</td><td class="num">' + money(item.net) + '</td></tr>').join('')
+            + '</tbody><tfoot><tr><th>Total</th><th class="num">' + money(report.totals.income) + '</th><th class="num">' + money(report.totals.payments) + '</th><th class="num">' + money(report.totals.deductible) + '</th><th class="num">' + money(report.totals.depreciation) + '</th><th class="num">' + money(report.totals.net) + '</th></tr></tfoot></table></div></section>' : '')
         + '<section class="card"><header class="card-head"><h2>Încasări pe client</h2>' + (report.clients.length ? '<a class="secondary" download="incasari-clienti-' + current + '.csv" href="' + csv + '">⬇ CSV</a>' : '') + '</header>'
         + (report.clients.length ? '<div class="table-wrap"><table><thead><tr><th>Client</th><th class="num">Încasat</th><th class="num">Pondere</th><th class="num">Plăți</th></tr></thead><tbody>'
             + report.clients.map(item => '<tr><td>' + esc(item.name) + '</td><td class="num">' + money(item.ron) + '</td><td><progress class="share-bar" max="100" value="' + share(item.ron) + '"></progress> ' + share(item.ron) + '%</td><td class="num">' + item.count + '</td></tr>').join('')
-            + '</tbody></table></div>' + (topClient(report) && share(topClient(report).ron) >= 80 ? '<p class="notice warn">Peste 80% din venit vine de la ' + esc(topClient(report).name) + '. Verifică criteriile de independență a activității (art. 7 Cod fiscal), mai ales dacă lucrezi după programul și la sediul clientului.</p>' : '')
-            : '<p class="muted">Nicio încasare înregistrată în ' + current + '.</p>') + '</section>'
+            + '</tbody></table></div>' + (period.kind === 'year' && topClient(report) && share(topClient(report).ron) >= 80 ? '<p class="notice warn">Peste 80% din venit vine de la ' + esc(topClient(report).name) + '. Verifică criteriile de independență a activității (art. 7 Cod fiscal), mai ales dacă lucrezi după programul și la sediul clientului.</p>' : '')
+            : blank('Nicio încasare înregistrată')) + '</section>'
         + '<section class="card"><h2>Încasări pe monedă</h2>' + (report.currencies.length ? '<div class="table-wrap"><table><thead><tr><th>Monedă</th><th class="num">Suma în monedă</th><th class="num">Echivalent la cursul zilei încasării</th></tr></thead><tbody>'
             + report.currencies.map(item => '<tr><td>' + esc(item.currency) + '</td><td class="num">' + format(item.amount) + ' ' + esc(item.currency) + '</td><td class="num">' + money(item.ron) + '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">—</p>')
         + '</section><section class="card"><h2>Diferențe de curs pe facturile în valută</h2>'
@@ -2271,12 +3057,19 @@ function reportsPage(year) {
             + report.fx.map(item => '<tr><td><a data-nav href="' + href('invoices',item.invoice.id) + '">' + esc(item.invoice.title) + '</a> · ' + esc(clientName(item.invoice)) + '</td><td class="num">' + format(item.amount) + ' ' + esc(item.invoice.currency)
                 + '</td><td class="num">' + money(item.expected) + '</td><td class="num">' + money(item.received) + '</td><td class="num ' + (item.difference >= 0 ? 'positive' : 'negative') + '">' + (item.difference >= 0 ? '+' : '') + money(item.difference) + '</td></tr>').join('')
             + '</tbody><tfoot><tr><th colspan="4">Total</th><th class="num">' + (report.fxTotal >= 0 ? '+' : '') + money(report.fxTotal) + '</th></tr></tfoot></table></div>'
-            : '<p class="muted">Nicio factură în valută încasată în ' + current + '.</p>') + '</section>'
+            : blank('Nicio factură în valută încasată')) + '</section>'
         + '<section class="card"><h2>Cheltuieli pe categorii</h2>' + (report.categories.length ? '<div class="table-wrap"><table><thead><tr><th>Categorie</th><th class="num">Plătit</th><th class="num">Deductibil</th><th class="num">Plăți</th></tr></thead><tbody>'
             + report.categories.map(item => '<tr><td>' + esc(item.name) + '</td><td class="num">' + money(item.ron) + '</td><td class="num">' + money(item.deductible) + '</td><td class="num">' + item.count + '</td></tr>').join('')
-            + '</tbody></table></div>' : '<p class="muted">Nicio plată înregistrată în ' + current + '.</p>') + '</section>'
-        + (report.uncategorised ? '<p class="notice">' + report.uncategorised + ' plăți din ' + current + ' nu au categorie. <a data-nav href="' + href('transactions') + '">Completează-le</a> pentru un raport mai clar.</p>' : '')
-        + '<p class="form-help">Pentru declarația unică (D212) vezi și <a data-nav href="' + href('taxes') + '">Taxe anuale</a>.</p>';
+            + '</tbody></table></div>' : blank('Nicio plată înregistrată')) + '</section>'
+        // A month or a quarter is short enough to list every movement; for a year that is the register in the year-end file.
+        + (period.kind !== 'year' && report.transactions.length ? '<section class="card report-movements"><h2>Încasări și plăți</h2><div class="table-wrap"><table class="print-table"><thead><tr><th>Data</th><th>Document</th><th>Explicații</th><th class="num">Încasare</th><th class="num">Plată</th></tr></thead><tbody>'
+            + report.transactions.map(row => {
+                const document = row.reference || data.rows.find(item => item.id === row.invoice)?.title || data.rows.find(item => item.id === row.purchase)?.reference || '';
+                const amount = money(report.ron(row)) + (row.currency && row.currency !== 'RON' ? '<br><small class="muted">' + format(row.amount) + ' ' + esc(row.currency) + '</small>' : '');
+                return '<tr><td class="date">' + esc(row.date) + '</td><td>' + esc(document) + '</td><td>' + esc(row.title || '') + '</td><td class="num">' + (row.type === 'Încasare' ? amount : '') + '</td><td class="num">' + (row.type === 'Plată' ? amount : '') + '</td></tr>';
+            }).join('') + '</tbody><tfoot><tr><th colspan="3">Total</th><th class="num">' + money(report.totals.income) + '</th><th class="num">' + money(report.totals.payments) + '</th></tr></tfoot></table></div></section>' : '')
+        + (report.uncategorised ? '<p class="notice">' + report.uncategorised + ' plăți din ' + esc(period.label) + ' nu au categorie. <a data-nav href="' + href('transactions') + '">Completează-le</a> pentru un raport mai clar.</p>' : '')
+        + '<p class="form-help">' + (period.kind === 'year' ? 'Pentru declarația unică (D212) vezi și <a data-nav href="' + href('taxes') + '">Taxe anuale</a>.' : 'Venitul net al unei luni sau al unui trimestru este informativ: impozitul și contribuțiile se calculează pe tot anul, în declarația unică (D212).') + '</p>';
 }
 
 // ---------- Year-end file: what to print, what to keep ----------
@@ -2367,13 +3160,13 @@ function yearEndPage(year) {
             totals[column] += value; running[column] += value;
             const invoice = row.invoice && data.rows.find(item => item.id === row.invoice);
             const purchase = row.purchase && data.rows.find(item => item.id === row.purchase);
-            return '<tr><td>' + ++index + '</td><td>' + esc(row.date) + '</td><td>' + esc(row.reference || invoice?.title || purchase?.reference || '') + '</td><td>' + esc(row.title) + '</td>'
+            return '<tr><td>' + ++index + '</td><td class="date">' + esc(row.date) + '</td><td>' + esc(row.reference || invoice?.title || purchase?.reference || '') + '</td><td>' + esc(row.title) + '</td>'
                 + [0,1,2,3].map(position => cell(position === column ? value : 0)).join('') + '</tr>';
         }).join('');
         return lines + '<tr class="subtotal"><td colspan="4">Total ' + esc(monthLabel(month)) + '</td>' + totals.map(cell).join('') + '</tr>'
             + '<tr class="subtotal muted-row"><td colspan="4">Cumulat de la 1 ianuarie</td>' + running.map(cell).join('') + '</tr>';
     }).join('');
-    const register = y.transactions.length ? '<div class="table-wrap"><table class="print-table"><thead><tr><th>Nr.</th><th>Data</th><th>Document</th><th>Explicații</th><th class="num">Încasări numerar</th><th class="num">Încasări bancă</th><th class="num">Plăți numerar</th><th class="num">Plăți bancă</th></tr></thead><tbody>'
+    const register = y.transactions.length ? '<p class="register-unit">Toate sumele sunt în lei (RON). Încasările și plățile în valută sunt trecute în lei, la cursul înregistrat la fiecare tranzacție.</p><div class="table-wrap"><table class="print-table"><thead><tr><th>Nr.</th><th>Data</th><th>Document</th><th>Explicații</th><th class="num">Încasări numerar (lei)</th><th class="num">Încasări bancă (lei)</th><th class="num">Plăți numerar (lei)</th><th class="num">Plăți bancă (lei)</th></tr></thead><tbody>'
         + registerRows + '</tbody><tfoot><tr><th colspan="4">Total ' + current + '</th>' + running.map(value => '<th class="num">' + money(value) + '</th>').join('') + '</tr></tfoot></table></div>' + sign
         : '<p class="muted">Nicio încasare sau plată în ' + current + '.</p>';
 
@@ -2391,10 +3184,10 @@ function yearEndPage(year) {
         + '<h3>2. Stocuri</h3>' + (y.stock.length ? table([['Articol'],['Cantitate',1],['Valoare (lei)',1],['Inventariat']],
             y.stock.map(item => '<tr><td>' + esc(item.title) + '</td><td class="num">' + item.quantity + '</td>' + cell(item.value) + '<td>' + (item.counted ? esc(item.date) : '<strong>de numărat</strong>') + '</td></tr>').join('')) : none('Nu există stocuri.'))
         + '<h3>3. Creanțe · facturi emise neîncasate</h3>' + (y.receivables.length ? table([['Factură'],['Data'],['Client'],['Rest de încasat',1],['Lei',1]],
-            y.receivables.map(item => '<tr><td>' + esc(item.row.title) + '</td><td>' + esc(item.row.date) + '</td><td>' + esc(clientName(item.row)) + '</td><td class="num">' + money(item.left) + ' ' + esc(item.row.currency) + '</td>' + cell(item.ron) + '</tr>').join(''),
+            y.receivables.map(item => '<tr><td>' + esc(item.row.title) + '</td><td class="date">' + esc(item.row.date) + '</td><td>' + esc(clientName(item.row)) + '</td><td class="num">' + money(item.left) + ' ' + esc(item.row.currency) + '</td>' + cell(item.ron) + '</tr>').join(''),
             '<tfoot><tr><th colspan="4">Total creanțe</th><th class="num">' + money(receivableTotal) + '</th></tr></tfoot>') : none('Toate facturile emise până la 31 decembrie sunt încasate.'))
         + '<h3>4. Datorii · achiziții neplătite</h3>' + (y.payables.length ? table([['Document'],['Data'],['Furnizor'],['Rest de plată',1],['Lei',1]],
-            y.payables.map(item => '<tr><td>' + esc(item.row.reference || item.row.title) + '</td><td>' + esc(item.row.date) + '</td><td>' + esc(data.rows.find(row => row.id === item.row.supplier)?.title || item.row.title || '') + '</td><td class="num">' + money(item.left) + ' ' + esc(item.row.currency) + '</td>' + cell(item.ron) + '</tr>').join(''),
+            y.payables.map(item => '<tr><td>' + esc(item.row.reference || item.row.title) + '</td><td class="date">' + esc(item.row.date) + '</td><td>' + esc(data.rows.find(row => row.id === item.row.supplier)?.title || item.row.title || '') + '</td><td class="num">' + money(item.left) + ' ' + esc(item.row.currency) + '</td>' + cell(item.ron) + '</tr>').join(''),
             '<tfoot><tr><th colspan="4">Total datorii</th><th class="num">' + money(payableTotal) + '</th></tr></tfoot>') : none('Nicio achiziție neplătită la 31 decembrie.'))
         + '<h3>5. Disponibilități</h3>' + table([['Cont'],['Încasări în an',1],['Plăți în an',1],['Sold la 31.12 conform extrasului / numărării',1]],
             '<tr><td>Bancă (toate conturile)</td>' + cell(y.bank.in) + cell(y.bank.out) + '<td class="num fill-in">______________</td></tr><tr><td>Casierie (numerar)</td>' + cell(y.cash.in) + cell(y.cash.out) + '<td class="num fill-in">______________</td></tr>')
@@ -2411,8 +3204,8 @@ function yearEndPage(year) {
         + (r.clients.length ? '<h3>Încasări pe client</h3>' + table([['Client'],['Încasat',1]], r.clients.map(item => '<tr><td>' + esc(item.name) + '</td>' + cell(item.ron) + '</tr>').join('')) : '')
         + '<p class="form-help">Estimare pentru declarația unică (D212). Verifică cifrele cu contabilul înainte de depunere.</p>' + sign;
 
-    const invoiceList = table([['Nr.'],['Număr'],['Data'],['Client'],['Total',1],['Lei',1],['e-Factura']], y.invoices.map((row,position) => '<tr><td>' + (position + 1) + '</td><td>' + esc(row.title) + '</td><td>' + esc(row.date) + '</td><td>' + esc(clientName(row)) + '</td><td class="num">' + money(row.total) + ' ' + esc(row.currency) + '</td>' + cell(ronOf(row)) + '<td>' + esc(row.efactura?.index || row.efactura?.status || '—') + '</td></tr>').join(''));
-    const purchaseList = table([['Nr.'],['Data'],['Furnizor'],['Document'],['Sumă',1],['Lei',1],['Atașat']], y.purchases.map((row,position) => '<tr><td>' + (position + 1) + '</td><td>' + esc(row.date) + '</td><td>' + esc(data.rows.find(item => item.id === row.supplier)?.title || '') + '</td><td>' + esc(row.reference || row.title || '') + '</td><td class="num">' + money(row.amount) + ' ' + esc(row.currency || 'RON') + '</td>' + cell(Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1)) + '<td>' + ((row.attachments || []).length ? 'da' : '<strong>nu</strong>') + '</td></tr>').join(''));
+    const invoiceList = table([['Nr.'],['Număr'],['Data'],['Client'],['Total',1],['Lei',1],['e-Factura']], y.invoices.map((row,position) => '<tr><td>' + (position + 1) + '</td><td>' + esc(row.title) + '</td><td class="date">' + esc(row.date) + '</td><td>' + esc(clientName(row)) + '</td><td class="num">' + money(row.total) + ' ' + esc(row.currency) + '</td>' + cell(ronOf(row)) + '<td>' + esc(row.efactura?.index || row.efactura?.status || '—') + '</td></tr>').join(''));
+    const purchaseList = table([['Nr.'],['Data'],['Furnizor'],['Document'],['Sumă',1],['Lei',1],['Atașat']], y.purchases.map((row,position) => '<tr><td>' + (position + 1) + '</td><td class="date">' + esc(row.date) + '</td><td>' + esc(data.rows.find(item => item.id === row.supplier)?.title || '') + '</td><td>' + esc(row.reference || row.title || '') + '</td><td class="num">' + money(row.amount) + ' ' + esc(row.currency || 'RON') + '</td>' + cell(Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1)) + '<td>' + ((row.attachments || []).length ? 'da' : '<strong>nu</strong>') + '</td></tr>').join(''));
 
     const included = yearEndSections.filter(([key,,,on]) => on && !empty[key]);
     const cover = '<div class="cover"><p class="eyebrow">Dosarul anului</p><h1>' + current + '</h1><p><strong>' + esc(data.profile.name || '') + '</strong></p>'
@@ -2522,7 +3315,9 @@ function fillClientFromCompany(form, company) {
     set('type','Firmă');
     form.elements.type?.dispatchEvent(new Event('change',{bubbles:true}));
     set('title',company.title);
-    set('taxid',company.source === 'ANAF' ? (company.vat ? 'RO' : '') + company.taxid : company.taxid);
+    if (company.source === 'ANAF') set('taxid',(company.vat ? 'RO' : '') + company.taxid);
+    else if (form.elements.vat_code) set('vat_code',company.vat_code);    // clients: the EU VAT code has its own field
+    else set('taxid',company.vat_code);
     set('address',company.address);
     set('city',company.city);
     if (company.county && form.elements.county) form.elements.county.value = company.county;
@@ -2543,7 +3338,8 @@ function companyStatus(company) {
 
 async function lookupCompany(form, trigger) {
     const status = q('.company-status',form);
-    const code = form.elements.taxid.value.trim();
+    const typedCountry = String(form.elements.country?.value || 'RO').trim().toUpperCase();
+    const code = (form.elements.vat_code && viesEu(typedCountry) && form.elements.vat_code.value.trim()) || form.elements.taxid.value.trim();
     if (!code) { status.className = 'company-status warn'; status.textContent = 'Scrie mai întâi CUI-ul (de ex. 12345678 sau RO12345678) sau codul de TVA UE (de ex. DE123456789).'; form.elements.taxid.focus(); return; }
     trigger.disabled = true;
     status.className = 'company-status';
@@ -2937,8 +3733,8 @@ function shiftMonth(month, offset) {
 }
 const monthEnd = month => new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5,7)), 0)).toISOString().slice(0,10);
 const daysBetween = (from, to) => Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / dayMs);
-const monthLabel = month => new Intl.DateTimeFormat('ro-RO',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month + '-01T00:00:00Z'));
-const shortDate = date => date ? new Intl.DateTimeFormat('ro-RO',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z')) : '';
+const monthLabel = month => new Intl.DateTimeFormat(uiLocale,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month + '-01T00:00:00Z'));
+const shortDate = date => date ? new Intl.DateTimeFormat(uiLocale,{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z')) : '';
 
 function relativeDue(date) {
     if (!date) return '';
@@ -3192,6 +3988,10 @@ function todos() {
         href:href('settings') + '#backup-card', cta:'Pornește backupul automat',
     });
 
+    // Paying less tax, legally: every opportunity of the Taxes page, so it does not have to be looked for there.
+    // Per year (a dismissed one comes back next year); the ones already used do not appear.
+    taxOpportunities().forEach(add);
+
     // Calendar / filings deadlines in the next 21 days
     data.calendar.filter(item => !['Finalizat','Acceptată','Depusă'].includes(item.status) && item.date && daysBetween(today,item.date) <= 21 && item.target_kind !== 'invoices' && item.source !== 'declaration' && item.source !== 'reminder')
         .forEach(item => add({
@@ -3206,6 +4006,62 @@ function todos() {
     const done = data.todoDone || {};
     return shown.map(item => ({...item, done:Boolean(item.manual && done[item.key])}))
         .sort((a,b) => String(a.due || '9999').localeCompare(String(b.due || '9999')) || (a.low === b.low ? 0 : a.low ? 1 : -1));
+}
+
+// The opportunities to pay less tax, as tasks for the home page (same content as the Taxes page).
+function taxOpportunities() {
+    const year = data.today.slice(0,4), end = year + '-12-31', items = [];
+    const slug = text => selectNormalize(text).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,40);
+    const base = {group:'Optimizare taxe', href:href('taxes') + '#tax-methods', cta:'Vezi pe pagina Taxe anuale', dismiss:'Nu se aplică'};
+    const payments = data.rows.filter(row => row.kind === 'transactions' && row.type === 'Plată' && String(row.date || '').startsWith(year));
+    const spent = name => payments.filter(row => paymentCategory(row) === name).reduce((sum,row) => sum + (Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1)),0);
+
+    // What the assistant proposed this year, each with its saving and deadline.
+    const prefill = data.taxPrefill;
+    if (prefill?.at?.startsWith(year)) (prefill.optimizations || []).forEach(item => items.push({...base,
+        key:'tax-ai:' + year + ':' + slug(item.title), title:item.title,
+        detail:[Number(item.saving) > 0 ? 'Economie estimată ≈ ' + format(item.saving) + ' lei.' : '', item.action || item.text].filter(Boolean).join(' '),
+        due:item.deadline || '', cta:'Vezi metoda'}));
+    else if (data.scout?.hasKey && !featureOff('scout') && data.today >= year + '-09-01') items.push({...base,
+        key:'tax-prefill:' + year, title:'Cere asistentului metodele de optimizare pentru ' + year,
+        detail:'Completează estimarea taxelor din evidență și propune metode calculate pe cifrele tale, cu economia și sursa. Mai e timp până pe 31 decembrie.',
+        due:end, href:href('taxes'), cta:'Deschide Taxe anuale', dismiss:'Nu acum'});
+
+    // Close to a CAS threshold: a little less net income saves thousands of lei.
+    const minimum = Number(data.taxMinimum || 0), net = Number(data.summary?.net || 0);
+    for (const months of [24,12]) {
+        const limit = months * minimum, over = net - limit;
+        if (minimum && over >= 0 && over <= limit * .1) {
+            items.push({...base, key:'tax-cas:' + year + ':' + months, title:'Ești cu ' + format(over) + ' lei peste pragul CAS de ' + ofCount(months,'salarii minime'),
+                detail:'Sub prag, CAS ar fi cu aproximativ ' + format((months - (months === 24 ? 12 : 0)) * minimum * .25) + ' lei mai mic. Cheltuielile deductibile plătite până pe 31 decembrie te pot aduce sub el; verifică cu contabilul.',
+                due:end, href:href('taxes'), cta:'Calculează în Taxe anuale', manual:true});
+            break;
+        }
+    }
+
+    // The usual deductible costs with nothing recorded this year.
+    const usual = ['Software și abonamente','Telefon și internet','Utilități','Contabilitate și consultanță','Formare profesională','Echipamente sub 2.500 lei','Comisioane bancare','Transport și deplasări','Marketing și reclamă','Combustibil'];
+    const missing = usual.filter(name => !(spent(name) > 0));
+    if (missing.length && data.today >= year + '-06-01') items.push({...base, key:'tax-costs:' + year, low:true,
+        title:'Cheltuieli deductibile neînregistrate în ' + year + ': ' + missing.length,
+        detail:missing.join(', ') + '. Dacă ai avut astfel de costuri pentru activitate, cere factura pe PFA și înregistrează-le: scad CASS-ul și impozitul.',
+        due:end, href:href('purchases','new'), cta:'Adaugă o cheltuială'});
+
+    // Benefits with a yearly cap: how much is left this year, or a warning when the payments went over it.
+    taxCapped.forEach(({key,title,text}) => {
+        const name = title.replace(/^\S+\s/,''), usage = taxCapUsage(key);
+        if (usage) {
+            if (usage.over > 0) items.push({...base, key:'tax-cap-over:' + year + ':' + key, title:name + ': plafon depășit cu ' + format(usage.over) + ' lei',
+                detail:taxCapLine(key), href:href('transactions'), cta:'Vezi plățile', dismiss:'Am corectat'});
+            else if (usage.remaining === null || usage.remaining > 0) items.push({...base, key:'tax-cap:' + year + ':' + slug(title), low:true, due:end,
+                title:usage.remaining === null ? name + ': verifică dacă poți deduce' : name + ': mai poți deduce ≈ ' + format(usage.remaining) + ' lei în ' + year,
+                detail:(usage.used > 0 ? '' : text(taxCapText(key)) + ' ') + taxCapLine(key)});
+            return;
+        }
+        if (key === 'home' && spent('Utilități') > 0 || key === 'car' && (spent('Combustibil') > 0 || featureOff('vehicles'))) return;
+        items.push({...base, key:'tax-cap:' + year + ':' + slug(title), low:true, title:name + ': verifică dacă poți deduce', detail:text(taxCapText(key))});
+    });
+    return items;
 }
 
 function todoCard() {
@@ -3360,9 +4216,9 @@ const chartPalette = ['#285138','#c6a779','#5f8fa3','#a4584a','#8aa37a','#7a6a9a
 const chartOther = '#cfd6cc';
 // An SVG, because the security policy blocks inline styles.
 const swatch = color => '<svg class="swatch" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2.5" fill="' + color + '"/></svg>';
-const regionName = code => { try { return new Intl.DisplayNames(['ro'],{type:'region'}).of(code === 'EL' ? 'GR' : code) || code; } catch { return code; } };
+const regionName = code => { try { return new Intl.DisplayNames([uiLang],{type:'region'}).of(code === 'EL' ? 'GR' : code) || code; } catch { return code; } };
 const pct = (part, whole) => whole ? part / whole * 100 : 0;
-const shortMonth = month => new Intl.DateTimeFormat('ro-RO',{month:'short',timeZone:'UTC'}).format(new Date(month + '-01T00:00:00Z')).replace('.','');
+const shortMonth = month => new Intl.DateTimeFormat(uiLocale,{month:'short',timeZone:'UTC'}).format(new Date(month + '-01T00:00:00Z')).replace('.','');
 
 function pricingModel(unit) {
     const value = String(unit || '').trim().toLowerCase();
@@ -3752,9 +4608,12 @@ function newsSection(s) {
 function assistantPreview() {
     if (featureOff('scout')) return '';
     const s = data.scout || {};
-    const items = [...scoutFresh(s.news).filter(item => item.importance !== 'mică').slice(0,2).map(item => [item,'Noutate']), ...[scoutFresh(s.advice).find(item => item.kind !== 'growth'), scoutFresh(s.advice).find(item => item.kind === 'growth')].filter(Boolean).map(item => [item,item.area])].slice(0,4);
+    // A suggestion closed with ✕ leaves only the home page (the next one takes its place); on the assistant page it stays new.
+    const advice = scoutFresh(s.advice).filter(item => !data.todoDone?.['home:' + item.id]);
+    const items = [...scoutFresh(s.news).filter(item => item.importance !== 'mică').slice(0,2).map(item => [item,'Noutate']), ...[advice.find(item => item.kind !== 'growth'), advice.find(item => item.kind === 'growth')].filter(Boolean).map(item => [item,item.area])].slice(0,4);
     return items.length ? '<section class="card"><header class="card-head"><h2>De la asistentul tău</h2><a data-nav href="' + href('scout') + '">Toate →</a></header><ul class="insight-list">'
-        + items.map(([item,label]) => '<li class="insight idea"><span class="badge">' + esc(label) + '</span> <a data-nav href="' + href('scout') + '#' + esc(item.id) + '"><strong>' + esc(item.title) + '</strong></a><p>' + esc(item.impact || item.text || item.summary) + '</p>'
+        + items.map(([item,label]) => '<li class="insight idea">' + (label === 'Noutate' ? '<button type="button" class="insight-close" data-news-read="' + esc(item.id) + '" title="Am citit" aria-label="Am citit: ' + esc(item.title) + '">✕</button>'
+            : '<button type="button" class="insight-close" data-home-hide="' + esc(item.id) + '" title="Ascunde de aici" aria-label="Ascunde de aici: ' + esc(item.title) + '">✕</button>') + '<span class="badge">' + esc(label) + '</span> <a data-nav href="' + href('scout') + '#' + esc(item.id) + '"><strong>' + esc(item.title) + '</strong></a><p>' + esc(item.impact || item.text || item.summary) + '</p>'
             + chatAsk(label === 'Noutate' ? 'news' : 'advice',item.id) + '</li>').join('') + '</ul></section>' : '';
 }
 
@@ -4280,6 +5139,24 @@ async function chatClick(event) {
     }
 }
 
+// The ✕ on a news item on the home page: marks it read, so it leaves the preview (it stays under "Citite" on the assistant page).
+// The ✕ on a suggestion: hidden from the home page only; it stays among the new ones on the assistant page.
+app.addEventListener('click',async event => {
+    const close = event.target.closest('[data-home-hide]');
+    if (!close) return;
+    close.disabled = true;
+    try { data.todoDone = (await api('todo',{key:'home:' + close.dataset.homeHide, done:true})).todoDone; render(); }
+    catch (failure) { close.disabled = false; error(failure.message); }
+});
+
+app.addEventListener('click',async event => {
+    const close = event.target.closest('[data-news-read]');
+    if (!close) return;
+    close.disabled = true;
+    try { data.scout = (await api('scout-advice',{id:close.dataset.newsRead, status:'Citit'})).scout; render(); }
+    catch (failure) { close.disabled = false; error(failure.message); }
+});
+
 app.addEventListener('click',event => {
     const trigger = event.target.closest('[data-chat-topic]');
     if (trigger) chatOpenTopic(trigger.dataset.chatTopic,trigger.dataset.id);
@@ -4399,7 +5276,7 @@ function timeMetrics(entries) {
 function timeEntryList(entries, withProject) {
     const days = {};
     for (const entry of entries) (days[entry.date] ||= []).push(entry);
-    const dayLabel = date => new Intl.DateTimeFormat('ro-RO',{weekday:'long', day:'numeric', month:'long', year:'numeric', timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z'));
+    const dayLabel = date => new Intl.DateTimeFormat(uiLocale,{weekday:'long', day:'numeric', month:'long', year:'numeric', timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z'));
     return Object.entries(days).map(([date,rows]) => '<section class="time-day"><header><h3>' + dayLabel(date) + '</h3><strong>' + duration(timeTotal(rows)) + '</strong></header><ul>'
         + rows.map(entry => '<li><div class="time-text">' + (entry.title ? esc(entry.title) : '<span class="muted">Fără descriere</span>')
             + (withProject ? '<a class="small" data-nav href="' + href('time',entry.project) + '">' + esc(projectOf(entry).title) + '</a>' : '') + (entry.billable === '1' ? '' : ' <span class="badge optional">Nefacturabil</span>') + '</div>'
@@ -5476,7 +6353,7 @@ function enhanceSelect(select) {
     wrapper.append(select);
     select.tabIndex = -1;
     select.setAttribute('aria-hidden','true');
-    const label = select.closest('label')?.querySelector('span')?.textContent.replace(/Obligatoriu$/,'').trim() || select.name;
+    const label = select.closest('label')?.querySelector('span')?.textContent.replace(/(Obligatoriu|Required|Obligatorio)$/,'').trim() || select.name;
     wrapper.insertAdjacentHTML('beforeend','<button type="button" class="sselect-trigger" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="' + id + '-list" aria-label="' + esc(label) + '">'
         + '<span class="sselect-value"></span><span class="sselect-arrow" aria-hidden="true">⌄</span></button>'
         + '<div class="sselect-popup" hidden><input class="sselect-search" type="search" autocomplete="off" placeholder="Caută…" aria-label="Caută în ' + esc(label) + '" aria-controls="' + id + '-list">'
@@ -5506,15 +6383,17 @@ function enhanceSelect(select) {
     const draw = () => {
         const needle = selectNormalize(search.value.trim());
         const options = Array.from(select.options).filter(option => !option.hidden);
-        shown = options.filter(option => !needle || selectNormalize(option.textContent + ' ' + option.value).includes(needle));
+        shown = options.filter(option => !needle || selectNormalize(option.textContent + ' ' + option.value + ' ' + (option.dataset.search || '')).includes(needle));
         let html = '', group = null;
-        shown.forEach((option,index) => {
+        const limit = 300;    // long lists (COR has ~4.500 occupations): the first matches, the rest after typing
+        shown.slice(0,limit).forEach((option,index) => {
             const parent = option.parentElement.tagName === 'OPTGROUP' ? option.parentElement.label : null;
             if (parent !== group && parent && !needle) html += '<li class="sselect-group" role="presentation">' + esc(parent) + '</li>';
             group = parent;
             html += '<li role="option" id="' + id + '-' + index + '" data-index="' + index + '" aria-selected="' + (option.selected) + '"' + (option.disabled ? ' aria-disabled="true"' : '')
                 + (index === active ? ' class="active"' : '') + '>' + esc(option.textContent) + '</li>';
         });
+        if (shown.length > limit) html += '<li class="sselect-more" role="presentation">Încă ' + (shown.length - limit).toLocaleString('ro-RO') + ' rezultate: scrie ca să restrângi.</li>';
         list.innerHTML = html;
         empty.hidden = shown.length > 0;
         if (!popup.hidden) place();
@@ -5595,7 +6474,16 @@ function enhanceSelect(select) {
             if (index >= 0) { active = index; draw(); }
         }
     };
-    trigger.addEventListener('click',() => popup.hidden ? open() : close(true));
+    // The hidden native select is the first control of its <label>: a click on the label (or bubbling up to it from the
+    // button) would focus it, and some browsers (Safari on iPhone, Chrome) then open the native list too. The label only
+    // moves the focus to our button.
+    trigger.addEventListener('click',event => { event.preventDefault(); popup.hidden ? open() : close(true); });
+    wrapper.closest('label')?.addEventListener('click',event => {
+        if (event.target === search) return;
+        event.preventDefault();    // also for a click on an item of our list, which would otherwise reach the label
+        if (!wrapper.contains(event.target)) trigger.focus({preventScroll:true});
+    });
+    select.addEventListener('mousedown',event => { event.preventDefault(); trigger.focus(); open(); });
     trigger.addEventListener('keydown',keys);
     search.addEventListener('keydown',keys);
     search.addEventListener('input',() => { active = 0; draw(); });
@@ -5835,9 +6723,34 @@ function commandPalette() {
 }
 
 
+// A link that names only the e-Factura message (e.g. from the to-do list): the server reads the invoice XML
+// (supplier, number, date, total) and the form opens prefilled, as from the e-Factura page.
+let efPrefilling = '';
+async function efPrefillPurchase(message) {
+    efPrefilling = message;
+    try {
+        const result = await api('efactura-purchase',{message});
+        data = await api('data');
+        const {page:target, id:targetId, ...fields} = result.query;
+        history.replaceState(null,'',href(target,targetId) + '?' + new URLSearchParams(fields));
+        efPrefilling = '';
+    } catch (failure) {
+        // Keep the guard: the plain form opens and the PDF is still attached on save.
+        toast(failure.message,'error');
+    }
+    render();
+}
+
 function render() {
     flushInvoice = undefined;
+    if (location.pathname + location.search !== holderPage) { holderPage = location.pathname + location.search; holderAsked.clear(); }
     const {page, id, params} = route();
+    const efMessage = page === 'purchases' && id === 'new' && !params.has('title') ? params.get('efactura_message') || '' : '';
+    if (/^\d{1,30}$/.test(efMessage) && efPrefilling !== efMessage) {
+        efPrefillPurchase(efMessage);
+        app.innerHTML = '<main id="content" class="loading"><p class="muted">Se citește factura din e-Factura…</p></main>';
+        return;
+    }
     let row = data.rows.find(item => item.id === id && item.kind === page)
         || (page === 'filings' && id === 'new-d700' ? {title:'Cod special de TVA',type:'D700',status:'Depusă'}
             : page === 'filings' && id === 'new-f150' ? {title:'Înregistrare PFA în SPV',type:'F150',status:'Depusă',date:data.today} : {});
@@ -5860,7 +6773,7 @@ function render() {
     const nav = Object.entries(groups).map(([group,links]) => [group,links.filter(([key]) => !pageOff(key))]).filter(([,links]) => links.length).map(([group,links]) => '<section><p>' + group + '</p>' + links.map(([key,label,icon]) =>
         '<a data-nav href="' + href(key) + '"' + (page === key ? ' aria-current="page"' : '') + '><span>' + icon + '</span>' + label
         + (counts[key] ? '<em class="nav-count ' + counts[key][1] + '">' + counts[key][0] + '</em>' : '') + '</a>').join('') + '</section>').join('');
-    const content = pageOff(page) ? featureOffPage(page) : page === 'home' ? dashboard() : page === 'card' ? businessCard() : page === 'partners' ? partnersPage() : page === 'trips' && !id ? tripsPage() : page === 'growth' ? growthPage() : page === 'scout' ? scoutPage() : page === 'time' ? timePage(id) : page === 'documents' ? (id ? documentForm(row) : documentsPage()) : page === 'guides' ? guides(id) : page === 'tutorials' ? tutorialsPage(id) : page === 'vat' ? vatPage(id) : page === 'reports' ? reportsPage(id) : page === 'yearend' ? yearEndPage(id) : page === 'search' ? searchPage(params.get('q') || '') : page === 'taxes' ? taxScreen() : page === 'settings' ? settings() : page === 'efactura' ? efacturaPage()
+    const content = pageOff(page) ? featureOffPage(page) : page === 'home' ? dashboard() : page === 'card' ? businessCard() : page === 'partners' ? partnersPage() : page === 'trips' && !id ? tripsPage() : page === 'growth' ? growthPage() : page === 'scout' ? scoutPage() : page === 'time' ? timePage(id) : page === 'documents' ? (id ? documentForm(row) : documentsPage()) : page === 'guides' ? guides(id) : page === 'tutorials' ? tutorialsPage(id) : page === 'vat' ? vatPage(id) : page === 'reports' ? reportsPage(id) : page === 'yearend' ? yearEndPage(id) : page === 'search' ? searchPage(params.get('q') || '') : page === 'taxes' ? (id === 'd212' ? d212Page() : taxScreen()) : page === 'settings' ? settings() : page === 'efactura' ? efacturaPage()
         : data.modules[page] ? (id === 'import' && page === 'transactions' ? importForm() : id === 'estimate' && page === 'payroll' ? payrollEstimate() : id ? (page === 'invoices' ? invoiceForm(row) : standardForm(page,row)) : list(page))
         : '<h1>Pagina nu există</h1>';
     app.innerHTML = '<div class="layout"><aside id="main-navigation"><button type="button" data-action="menu" class="menu-close" aria-label="Închide meniul" aria-controls="main-navigation" aria-expanded="false">✕</button><a class="brand" data-nav href="' + href('home') + '"><span class="logo">C</span> Contur</a><nav>' + nav
@@ -5869,7 +6782,7 @@ function render() {
         + '<div class="topbar-actions">' + timerChip() + '<a class="primary small-button" data-nav href="' + href('invoices','new') + '">＋ Factură</a><span class="topbar-name">' + esc(data.profile.name) + '</span>'
         + button('Ieși','logout','class="text-button"') + '</div></header><main id="content" tabindex="-1" data-page="' + esc(page) + '">' + content + '</main>' + appFooter() + '</div></div>';
     if (q('#filter')) q('#filter').oninput = () => filterList(page);
-    if (q('#year-filter')) q('#year-filter').onchange = () => { invoiceYear = q('#year-filter').value; filterList(page); };
+    if (page === 'invoices') bindInvoiceSummary();
     if (page === 'yearend') syncYearEndSheets();
     if (pageOff(page)) return;
     if (page === 'scout') bindScoutPage();
@@ -5968,7 +6881,7 @@ function render() {
                 const upload = new FormData();
                 upload.set('id',result.record.id);
                 upload.set('revision',result.record.revision);
-                upload.set('file',file);
+                upload.set('file',await uploadable(file));
                 try { await api('attach',upload); }
                 catch (failure) { result.attachError = 'Salvat, dar documentul nu a putut fi atașat: ' + failure.message; }
             }
@@ -5984,6 +6897,7 @@ function render() {
         payload.set('id',row.id);
         payload.set('revision',row.revision);
         await submitForm(form,async () => {
+            if (payload.get('file') instanceof File) payload.set('file',await uploadable(payload.get('file')));
             const result = await api('attach',payload);
             Object.assign(row,result.record);
             form.reset();
@@ -6014,6 +6928,16 @@ function render() {
             toast('Profil salvat');
         });
     };
+    if (q('#mentions-form')) {
+        const form = q('#mentions-form');
+        form.onsubmit = async event => {
+            event.preventDefault();
+            await submitForm(form,async () => {
+                data.mentions = (await api('mentions',values(form))).mentions;
+                toast('Mențiunile au fost salvate. Se aplică facturilor emise de acum înainte.');
+            });
+        };
+    }
     if (q('#mailersend')) {
         const form = q('#mailersend');
         form.onsubmit = async event => {
@@ -6046,18 +6970,64 @@ function render() {
             toast('Setările e-Factura au fost salvate');
         });
     };
+    if (q('select[data-kind=cor]') && !corList) loadCor().then(fillCorSelects).catch(() => {});
+    if (page === 'payroll' && q('#record-form [data-action=payroll-fill]')) {
+        const form = q('#record-form');
+        // Picking an employee brings the gross salary from the contract, if the field is still empty.
+        form.elements.employee?.addEventListener('change',() => {
+            const employee = data.rows.find(item => item.id === form.elements.employee.value);
+            if (employee?.amount && !form.elements.gross.value) form.elements.gross.value = employee.amount;
+        });
+        q('[data-action=payroll-fill]',form).onclick = () => {
+            const gross = Number(String(form.elements.gross.value).replace(',','.'));
+            if (!(gross > 0)) { error('Scrie întâi salariul brut.',form); form.elements.gross.focus(); return; }
+            const m = payrollMath(gross);
+            for (const key of ['cas','cass','tax','cam']) form.elements[key].value = m[key].toFixed(2);
+            toast('Sumele au fost calculate: net ' + format(m.net) + ' lei, cost total ' + format(m.total) + ' lei.');
+        };
+    }
     if (q('#pay-estimate')) q('#pay-estimate').onsubmit = async event => {
         event.preventDefault();
         const form = event.currentTarget;
         await submitForm(form,async () => {
             q('#pay-result').innerHTML = '';
             const result = await api('payroll-estimate',values(form));
-            q('#pay-result').innerHTML = Object.entries({net:'Net pentru salariat',cas:'CAS reținut',cass:'CASS reținut',
+            const notes = {net:'Banii pe care îi primește salariatul.', cas:'25% din brut, pentru pensia lui; îl reții și îl plătești tu la ANAF.', cass:'10% din brut, pentru sănătatea lui; tot prin tine.',
+                tax:'10% din brut minus CAS, CASS și deducere.', cam:'2,25% din brut, plătită de tine peste salariu.', extra:'Diferențele pe care le-ai trecut ca suportate de PFA.',
+                budget:'Tot ce declari în D112 și plătești la ANAF până pe 25 a lunii următoare.', total:'Net + ce merge la stat: cât scoți tu din buzunar.'};
+            q('#pay-result').innerHTML = '<dl class="pay-explained">' + Object.entries({net:'Net pentru salariat',cas:'CAS reținut',cass:'CASS reținut',
                 tax:'Impozit reținut',cam:'CAM suportată de PFA',extra:'Alte diferențe suportate de PFA',budget:'Total către buget',total:'Cost total PFA'})
-                .map(([key,label]) => '<p>' + label + ' <strong>' + format(result[key]) + ' lei</strong></p>').join('');
+                .filter(([key]) => key !== 'extra' || Number(result.extra))
+                .map(([key,label]) => '<div><dt>' + label + ' <strong>' + format(result[key]) + ' lei</strong></dt><dd>' + notes[key] + '</dd></div>').join('') + '</dl>' + payrollBar(result)
+                + '<p><a class="secondary" data-nav href="' + href('payroll','new') + '?' + new URLSearchParams({period:form.elements.period.value, gross:String(result.gross), cas:String(result.cas), cass:String(result.cass),
+                    tax:String(result.tax), cam:String(result.cam), extra:String(result.extra || 0), title:'Salariu ' + monthLabel(form.elements.period.value)}) + '">＋ Creează statul de plată din acest calcul</a></p>';
             q('[data-form-status]',form).textContent = 'Calcul finalizat.';
         });
     };
+    if (q('[data-action=tax-prefill]')) {
+        const trigger = q('[data-action=tax-prefill]'), status = q('[data-tax-ai-status]');
+        // The server answers at once and the assistant works in the background: ask for the state until it is done.
+        const wait = async state => {
+            trigger.disabled = true;
+            status.textContent = 'Asistentul citește evidența și caută regulile actuale… durează de obicei 1-3 minute. Poți lăsa pagina deschisă.';
+            const started = Date.now();
+            while (state.job?.status === 'running' && Date.now() - started < 35 * 60000) {
+                await new Promise(resolve => setTimeout(resolve,4000));
+                if (!document.body.contains(trigger)) return;    // the page was left; the result waits on the server
+                state = await api('tax-prefill-state').catch(() => state);
+            }
+            data.taxPrefillJob = state.job;
+            if (state.job?.status === 'failed' || state.job?.status === 'running') throw new Error(state.job.error || 'Asistentul nu a terminat. Încearcă din nou.');
+            data.taxPrefill = state.prefill;
+            render();
+            q('#tax-form')?.requestSubmit();
+            toast('Formular completat de asistent. Verifică valorile.');
+        };
+        const failed = failure => { trigger.disabled = false; status.textContent = ''; error(failure.message,q('#tax-form') || app); };
+        trigger.onclick = () => api('tax-prefill',values(q('#tax-form'))).then(wait).catch(failed);
+        if (data.taxPrefillJob?.status === 'running') wait({job:data.taxPrefillJob}).catch(failed);
+    }
+    bindD212();
     if (q('#tax-form')) q('#tax-form').onsubmit = async event => {
         event.preventDefault();
         const form = event.currentTarget;
@@ -6070,7 +7040,7 @@ function render() {
                     ['Venit impozabil după deduceri',item.taxable],['Impozit',item.tax],
                     ['Total estimat',item.total],['Rămas după plăți',item.remaining]].map(([name,value]) =>
                     '<p>' + name + ' <strong>' + format(value) + ' lei</strong></p>').join('') + '</section>';
-            q('#tax-result').innerHTML = (result.assumptions ? '<p><strong>De verificat</strong> · Pentru răspunsurile „Nu știu”, estimarea presupune că nu se aplică scutiri sau excepții.</p>' : '')
+            q('#tax-result').innerHTML = taxThresholdNote(result.forecast) + (result.assumptions ? '<p><strong>De verificat</strong> · Pentru răspunsurile „Nu știu”, estimarea presupune că nu se aplică scutiri sau excepții.</p>' : '')
                 + (Number(data.summary?.depreciation) > 0 ? '<p class="form-help">Venitul net include amortizarea mijloacelor fixe: <strong>' + format(data.summary.depreciation) + ' lei</strong> deductibili în ' + data.today.slice(0,4) + ' (<a data-nav href="' + href('assets') + '">Mijloace fixe</a>).</p>' : '')
                 + '<div class="fields">' + details('Pe baza evidenței',result.actual) + details('Prognoză la final de an',result.forecast) + '</div>';
             q('[data-form-status]',form).textContent = 'Calcul finalizat.';
@@ -6080,17 +7050,218 @@ function render() {
     if (q('#invoice-form')) bindInvoice(row);
 }
 
-// Invoice list: year filter (kept while navigating) and totals per currency.
-let invoiceYear = '';
-const inYearFilter = row => !invoiceYear || String(row.date || '').startsWith(invoiceYear) || (row.status !== 'Emisă' && !row.date);
+// Invoice list: the period shown (a month, a year or everything; kept while navigating) and how it is going.
+let invoicePeriod = null;    // 'YYYY-MM', 'YYYY' or '' for everything; null until chosen: the current year
+const shownInvoicePeriod = () => invoicePeriod ?? data.today.slice(0,4);
+const inInvoicePeriod = row => { const period = shownInvoicePeriod(); return !period || String(row.date || '').startsWith(period) || (row.status !== 'Emisă' && !row.date); };
+const monthShort = Array.from({length:12},(_, index) => new Intl.DateTimeFormat(uiLocale,{month:'short',timeZone:'UTC'}).format(new Date(Date.UTC(2026,index,1))).replace('.','').toLowerCase());
+const compactLei = value => new Intl.NumberFormat('ro-RO',{notation:'compact', maximumFractionDigits:1}).format(value);
 
-function yearFilter(rows) {
-    const years = [...new Set(rows.map(row => String(row.date || '').slice(0,4)).filter(year => /^\d{4}$/.test(year)))].sort().reverse();
-    if (years.length < 2 && !invoiceYear) return '';
-    return '<select id="year-filter" aria-label="Anul facturilor"><option value="">Toți anii</option>'
-        + years.map(year => '<option' + (year === invoiceYear ? ' selected' : '') + '>' + year + '</option>').join('') + '</select>';
+// Days of a month or months of a year, as date prefixes.
+function periodBuckets(period) {
+    if (period.length === 4) return monthShort.map((_, index) => period + '-' + String(index + 1).padStart(2,'0'));
+    const days = new Date(Date.UTC(Number(period.slice(0,4)), Number(period.slice(5,7)), 0)).getUTCDate();
+    return Array.from({length:days}, (_, index) => period + '-' + String(index + 1).padStart(2,'0'));
 }
 
+function invoicePeriodStep(period, step) {
+    return period.length === 4 ? String(Number(period) + step) : shiftMonth(period, step);
+}
+
+function invoiceSummary() {
+    const period = shownInvoicePeriod(), kind = !period ? 'all' : period.length === 4 ? 'year' : 'month', today = data.today;
+    const invoices = issuedInvoices().filter(row => row.date);
+    const income = data.rows.filter(row => row.kind === 'transactions' && row.type === 'Încasare' && row.date);
+    const received = row => Number(row.ron || 0) || Number(row.amount) * Number(row.rate || 1);
+    const invoicedIn = prefix => invoices.filter(row => row.date.startsWith(prefix)).reduce((sum,row) => sum + ronOf(row),0);
+    const collectedIn = prefix => income.filter(row => row.date.startsWith(prefix)).reduce((sum,row) => sum + received(row),0);
+    const inPeriod = invoices.filter(row => row.date.startsWith(period));
+    const openRows = inPeriod.filter(row => Number(row.total) > 0 && outstandingOf(row) > .005);
+    const open = openRows.reduce((sum,row) => sum + outstandingOf(row) * Number(row.rate || 1),0);
+    const overdue = openRows.filter(row => invoiceState(row) === 'Restantă').reduce((sum,row) => sum + outstandingOf(row) * Number(row.rate || 1),0);
+    const overdueElsewhere = period ? invoices.filter(row => !row.date.startsWith(period) && invoiceState(row) === 'Restantă').length : 0;
+    const totals = {invoiced:invoicedIn(period), collected:collectedIn(period)};
+    const label = kind === 'all' ? 'Toate facturile' : kind === 'year' ? 'Anul ' + period : monthLabel(period);
+    const current = period && today.startsWith(period);
+    const controls = '<div class="overview-controls"><div class="chips" role="group" aria-label="Perioada">' + [['month','Lună'],['year','An'],['all','Tot']]
+        .map(([value,text]) => '<button type="button" class="chip" data-invoice-period="' + value + '" aria-pressed="' + (kind === value) + '">' + text + '</button>').join('') + '</div>'
+        + (period ? '<div class="period-step"><button type="button" class="chip" data-invoice-step="-1" aria-label="Perioada anterioară">←</button><strong>' + esc(label) + '</strong>'
+            + '<button type="button" class="chip" data-invoice-step="1" aria-label="Perioada următoare"' + (current || period > today ? ' disabled' : '') + '>→</button></div>' : '') + '</div>';
+
+    // Compared with the previous month or year, up to the same day (or month) while the period is still running.
+    const W = overviewWidth, H = 150, left = 64, right = 8, top0 = 8, bottom = 22, plot = H - top0 - bottom;
+    let compare = () => '', chart;
+    if (kind === 'all') {
+        const years = [...new Set([...invoices, ...income].map(row => row.date.slice(0,4)))].sort();
+        const values = years.map(year => [year, invoicedIn(year), collectedIn(year)]);
+        const top = niceCeiling(Math.max(1, ...values.flatMap(([, a, b]) => [a, b])));
+        const slot = (W - left - right) / Math.max(values.length, 1), bar = Math.min(18, slot / 3);
+        const y = value => top0 + plot * (1 - Math.max(0, value) / top);
+        chart = values.length ? '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Facturat și încasat pe ani">' + chartGrid(top, 0, y, left, W)
+            + values.map(([year, invoiced, collected], index) => { const x = left + slot * index + slot / 2;
+                return '<g class="bar-group' + (year === today.slice(0,4) ? ' current' : '') + '" data-hover="' + index + '">'
+                    + '<rect class="bar-invoiced" x="' + (x - bar - 1).toFixed(1) + '" y="' + y(invoiced).toFixed(1) + '" width="' + bar.toFixed(1) + '" height="' + (y(0) - y(invoiced)).toFixed(1) + '" rx="3"/>'
+                    + '<rect class="bar-collected" x="' + (x + 1).toFixed(1) + '" y="' + y(collected).toFixed(1) + '" width="' + bar.toFixed(1) + '" height="' + (y(0) - y(collected)).toFixed(1) + '" rx="3"/>'
+                    + '<text x="' + x.toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle">' + year + '</text></g>'; }).join('') + '</svg>' : '';
+        overviewHover = {width:W, points:values.map(([year, invoiced, collected], index) => ({x:left + slot * index + slot / 2, y:Math.min(y(invoiced), y(collected)), gap:bar + 10, title:'Anul ' + year,
+            rows:[['invoiced','Facturat',invoiced], ['collected','Încasat',collected]], note:invoiced ? Math.round(collected / invoiced * 100) + '% din facturat a fost încasat' : ''}))};
+    } else {
+        const buckets = periodBuckets(period), previous = invoicePeriodStep(period,-1), before = periodBuckets(previous);
+        const running = (keys, of) => { let sum = 0; return keys.map(key => sum += of(key)); };
+        const lines = {invoiced:running(buckets, invoicedIn), collected:running(buckets, collectedIn), previous:running(before, invoicedIn), previousCollected:running(before, collectedIn)};
+        const cut = current ? buckets.findIndex(key => today.startsWith(key) || key === today) : period > today ? -1 : buckets.length - 1;
+        const at = (line, index) => line[Math.min(Math.max(index,0), line.length - 1)] || 0;
+        const previousLabel = kind === 'year' ? previous : monthLabel(previous);
+        // Short on the card; the whole sentence, with the earlier amount, on hover.
+        compare = (now, line) => {
+            const then = at(line, current ? cut : line.length - 1);
+            if (!then && !now) return '';
+            const change = then ? Math.round((now - then) / Math.abs(then) * 100) : null;
+            const full = 'Față de ' + (current ? (kind === 'year' ? 'aceeași lună din ' : 'aceeași zi din ') : '') + previousLabel + ': ' + format(then) + ' lei';
+            return '<span class="trend ' + (now >= then ? 'up' : 'down') + '" title="' + esc(full) + '">' + (change === null ? '▲' : (change >= 0 ? '▲ ' : '▼ ') + Math.abs(change) + '%') + '</span> față de ' + esc(previousLabel);
+        };
+        compare.invoiced = lines.previous; compare.collected = lines.previousCollected;
+        const shown = cut + 1, all = [...lines.invoiced.slice(0,shown), ...lines.collected.slice(0,shown), ...lines.previous];
+        const top = niceCeiling(Math.max(1, ...all)), low = Math.min(0, ...all), n = buckets.length;
+        const x = index => left + (W - left - right) * (n === 1 ? 0 : index / (n - 1));
+        const y = value => top0 + plot * (top - value) / (top - low);
+        const path = (line, count) => smoothPath(line.slice(0,count).map((value,index) => [x(index), y(value)]));
+        const ticks = kind === 'year' ? buckets.map((_, index) => index) : [0,9,19,n - 1];
+        const base = y(Math.max(low,0)).toFixed(1);
+        const pointTitle = index => kind === 'year' ? monthLabel(buckets[index]) : new Intl.DateTimeFormat(uiLocale,{weekday:'short', day:'numeric', month:'long', timeZone:'UTC'}).format(new Date(buckets[index] + 'T00:00:00Z'));
+        const added = (line, index) => line[index] - (index ? line[index - 1] : 0);
+        overviewHover = {width:W, points:buckets.map((_, index) => ({x:x(index), title:pointTitle(index), future:index >= shown,
+            dots:{invoiced:index < shown ? y(lines.invoiced[index]) : null, collected:index < shown ? y(lines.collected[index]) : null, previous:index < lines.previous.length ? y(lines.previous[index]) : null},
+            rows:[...(index < shown ? [['invoiced','Facturat',lines.invoiced[index],added(lines.invoiced,index)], ['collected','Încasat',lines.collected[index],added(lines.collected,index)]] : []),
+                ...(index < lines.previous.length ? [['previous',previousLabel,lines.previous[index]]] : [])],
+            note:index < shown ? '' : 'Încă nu a venit'}))};
+        chart = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(label) + ': facturat ' + format(totals.invoiced) + ' lei, încasat ' + format(totals.collected) + ' lei">'
+            + chartGrid(top, low, y, left, W)
+            + ticks.map(index => '<text x="' + x(index).toFixed(1) + '" y="' + (H - 5) + '" text-anchor="' + (index === 0 ? 'start' : index === n - 1 ? 'end' : 'middle') + '">' + (kind === 'year' ? monthShort[index] : index + 1) + '</text>').join('')
+            + '<path class="line-previous" d="' + path(lines.previous, n) + '"/>'
+            + (shown > 0 ? '<path class="area-invoiced" d="' + path(lines.invoiced, shown) + 'L' + x(shown - 1).toFixed(1) + ' ' + base + 'L' + x(0).toFixed(1) + ' ' + base + 'Z"/>'
+                + '<path class="line-invoiced" d="' + path(lines.invoiced, shown) + '"/><path class="line-collected" d="' + path(lines.collected, shown) + '"/>'
+                + (current ? '<line class="today-line" x1="' + x(cut).toFixed(1) + '" x2="' + x(cut).toFixed(1) + '" y1="' + top0 + '" y2="' + y(low).toFixed(1) + '"/>' : '')
+                + '<circle class="dot-invoiced" cx="' + x(cut).toFixed(1) + '" cy="' + y(lines.invoiced[cut]).toFixed(1) + '" r="3.5"/><circle class="dot-collected" cx="' + x(cut).toFixed(1) + '" cy="' + y(lines.collected[cut]).toFixed(1) + '" r="3.5"/>' : '')
+            + '<g class="hover-mark" visibility="hidden"><line class="hover-line" y1="' + top0 + '" y2="' + (top0 + plot) + '"/><circle class="hover-dot dot-invoiced" r="5"/><circle class="hover-dot dot-collected" r="5"/><circle class="hover-dot dot-previous" r="4"/></g>'
+            + '<rect class="hover-area" x="' + left + '" y="' + top0 + '" width="' + (W - left - right) + '" height="' + plot + '"/></svg>';
+    }
+    const count = inPeriod.length;
+    const stat = (title, value, note, tone = '') => '<div class="summary-stat' + tone + '"><p>' + title + '</p><strong>' + format(value) + ' <small>lei</small></strong>' + (note ? '<span class="muted small">' + note + '</span>' : '') + '</div>';
+    const openNote = openRows.length ? (openRows.length === 1 ? 'o factură' : openRows.length + ' facturi') + (overdue > .005 ? ' · <span class="overdue-text">' + format(overdue) + ' lei restante</span>' : '') : count ? 'totul încasat' : '';
+    return '<header class="card-head"><h2>Facturat și încasat</h2>' + controls + '</header>'
+        + '<div class="overview-body"><div class="summary-stats">'
+        + stat('Facturat', totals.invoiced, count + (count === 1 ? ' factură' : ' facturi') + (compare.invoiced && compare(totals.invoiced, compare.invoiced) ? ' · ' + compare(totals.invoiced, compare.invoiced) : ''), ' key-invoiced')
+        + stat('Încasat', totals.collected, compare.collected ? compare(totals.collected, compare.collected) : '', ' key-collected')
+        + stat('De încasat', open, openNote)
+        + '</div>'
+        + (chart ? '<div class="chart invoice-chart">' + chart + '<div class="chart-tip" role="status" aria-live="polite" hidden></div><div class="legend invoice-legend"><span class="key-invoiced">Facturat</span><span class="key-collected">Încasat</span>'
+            + (kind === 'all' ? '' : '<span class="key-previous">Facturat ' + esc(kind === 'year' ? invoicePeriodStep(period,-1) : monthLabel(invoicePeriodStep(period,-1))) + '</span><span class="muted">cumulat</span>') + '</div></div>' : '') + '</div>'
+        + (overdueElsewhere ? '<p class="notice warn">' + (overdueElsewhere === 1 ? 'O factură restantă e' : overdueElsewhere + ' facturi restante sunt') + ' din altă perioadă. <button type="button" class="text-button" data-invoice-period="all">Arată tot</button></p>' : '');
+}
+
+// A smooth line through the points that never overshoots them (monotone cubic, Fritsch–Butland tangents): a running total stays flat where nothing happened.
+function smoothPath(points) {
+    if (!points.length) return '';
+    const round = value => value.toFixed(1);
+    if (points.length < 3) return points.map(([px,py],index) => (index ? 'L' : 'M') + round(px) + ' ' + round(py)).join('');
+    const slopes = points.slice(1).map(([px,py],index) => (py - points[index][1]) / (px - points[index][0]));
+    const tangents = points.map((_, index) => {
+        if (index === 0) return slopes[0];
+        if (index === points.length - 1) return slopes[index - 1];
+        const a = slopes[index - 1], b = slopes[index];
+        return a * b <= 0 ? 0 : 2 * a * b / (a + b);    // harmonic mean: flat next to a flat stretch, no overshoot
+    });
+    return 'M' + round(points[0][0]) + ' ' + round(points[0][1]) + points.slice(1).map(([px,py],index) => {
+        const [qx,qy] = points[index], third = (px - qx) / 3;
+        return 'C' + round(qx + third) + ' ' + round(qy + tangents[index] * third) + ' ' + round(px - third) + ' ' + round(py - tangents[index + 1] * third) + ' ' + round(px) + ' ' + round(py);
+    }).join('');
+}
+
+// A round number just above the largest value, for the chart's scale.
+function niceCeiling(value) {
+    const power = 10 ** Math.floor(Math.log10(value));
+    return [1,2,2.5,5,10].map(step => step * power).find(step => step >= value);
+}
+
+function chartGrid(top, low, y, left, width) {
+    return [0,1,2].map(index => low + (top - low) * index / 2).map(value => '<path class="grid-line" d="M' + left + ' ' + y(value).toFixed(1) + 'H' + width + '"/>'
+        + '<text class="axis" x="' + (left - 8) + '" y="' + (y(value) + 4).toFixed(1) + '" text-anchor="end">' + compactLei(value) + '</text>').join('');
+}
+
+function bindInvoiceSummary() {
+    const card = q('#invoice-overview');
+    if (!card) return;
+    card.onclick = event => {
+        const choice = event.target.closest('[data-invoice-period]'), step = event.target.closest('[data-invoice-step]');
+        if (!choice && !step) return;
+        const period = shownInvoicePeriod(), anchor = period || data.today.slice(0,4);
+        const month = anchor.length === 7 ? anchor : anchor === data.today.slice(0,4) ? data.today.slice(0,7) : anchor + '-12';
+        invoicePeriod = step ? invoicePeriodStep(period, Number(step.dataset.invoiceStep))
+            : {month, year:anchor.slice(0,4), all:''}[choice.dataset.invoicePeriod];
+        card.innerHTML = invoiceSummary();
+        fitOverviewChart();
+        filterList('invoices');
+    };
+    card.onpointermove = event => showOverviewTip(card, event);
+    card.onpointerdown = event => showOverviewTip(card, event);
+    card.onpointerleave = () => hideOverviewTip(card);
+    fitOverviewChart();
+}
+
+// What the chart shows under the pointer: set by invoiceSummary(), read on hover.
+let overviewHover = {width:0, points:[]};
+
+function showOverviewTip(card, event) {
+    const box = q('.invoice-chart',card), svg = box && q('svg',box), tip = box && q('.chart-tip',box);
+    if (!svg || !tip || !overviewHover.points.length) return;
+    const frame = svg.getBoundingClientRect(), scale = frame.width / overviewHover.width;
+    const pointer = (event.clientX - frame.left) / scale;
+    if (event.clientY < frame.top || event.clientY > frame.bottom || pointer < 0 || pointer > overviewHover.width) return hideOverviewTip(card);
+    const point = overviewHover.points.reduce((best, item) => Math.abs(item.x - pointer) < Math.abs(best.x - pointer) ? item : best);
+    const mark = q('.hover-mark',svg);
+    if (mark) {
+        mark.setAttribute('visibility','visible');
+        q('.hover-line',mark).setAttribute('x1',point.x);
+        q('.hover-line',mark).setAttribute('x2',point.x);
+        for (const key of ['invoiced','collected','previous']) {
+            const dot = q('.dot-' + key,mark), at = point.dots?.[key];
+            dot.setAttribute('visibility',at === null || at === undefined ? 'hidden' : 'visible');
+            if (at !== null && at !== undefined) { dot.setAttribute('cx',point.x); dot.setAttribute('cy',at); }
+        }
+    }
+    svg.querySelectorAll('.bar-group').forEach(group => group.classList.toggle('is-hover',Number(group.dataset.hover) === overviewHover.points.indexOf(point)));
+    tip.innerHTML = '<p class="chart-tip-title">' + esc(point.title) + '</p><dl>' + point.rows.map(([key,name,value,change]) => '<div class="tip-' + key + '"><dt>' + esc(name) + '</dt><dd>' + format(value) + ' lei'
+        + (change ? '<small>' + (change > 0 ? '+' : '−') + format(Math.abs(change)) + '</small>' : '') + '</dd></div>').join('') + '</dl>'
+        + (point.note ? '<p class="chart-tip-note">' + esc(point.note) + '</p>' : '');
+    tip.hidden = false;
+    const x = frame.left - box.getBoundingClientRect().left + point.x * scale;
+    const flip = x + tip.offsetWidth + (point.gap || 12) * scale + 4 > box.clientWidth;
+    tip.classList.toggle('flip',flip);
+    tip.style.left = Math.round(Math.max(0, Math.min(box.clientWidth - tip.offsetWidth, flip ? x - tip.offsetWidth - (point.gap || 12) * scale : x + (point.gap || 12) * scale))) + 'px';
+    tip.style.top = Math.round(Math.max(0, frame.top - box.getBoundingClientRect().top + ((point.dots ? Math.min(...Object.values(point.dots).filter(value => value !== null)) : point.y) || 0) * scale - tip.offsetHeight / 2)) + 'px';
+}
+
+function hideOverviewTip(card) {
+    const tip = q('.chart-tip',card), mark = q('.hover-mark',card);
+    if (tip) tip.hidden = true;
+    mark?.setAttribute('visibility','hidden');
+    card.querySelectorAll('.bar-group.is-hover').forEach(group => group.classList.remove('is-hover'));
+}
+
+// The chart is drawn at the width it is shown at, so its text stays 12px and its height 150px on any screen.
+let overviewWidth = 720;
+function fitOverviewChart() {
+    const card = q('#invoice-overview'), box = card && q('.invoice-chart',card);
+    const width = Math.round(box?.clientWidth || 0);
+    if (width < 200 || Math.abs(width - overviewWidth) < 6) return;
+    overviewWidth = width;
+    card.innerHTML = invoiceSummary();
+}
+let overviewResize;
+window.addEventListener('resize',() => { clearTimeout(overviewResize); overviewResize = setTimeout(fitOverviewChart,150); });
+
+// Totals per currency under the list.
 function invoiceTotals(rows) {
     const issued = rows.filter(row => row.status === 'Emisă');
     if (!issued.length) return '';
@@ -6110,7 +7281,7 @@ function filterList(page) {
     const needle = lookupNormalize(q('#filter')?.value || '');
     const chip = q('.chip[aria-pressed=true]')?.dataset.filter || 'all';
     const source = page === 'calendar' ? data.calendar : data.rows.filter(item => item.kind === page);
-    const shown = source.filter(item => (chip !== 'uncategorised' || missingCategory(item)) && (page !== 'invoices' || (invoiceChip(item,chip) && inYearFilter(item)))
+    const shown = source.filter(item => (chip !== 'uncategorised' || missingCategory(item)) && (page !== 'invoices' || (invoiceChip(item,chip) && inInvoicePeriod(item)))
         && lookupNormalize([item.title,item.date,item.status,item.type,item.period,item.taxid,item.reference,item.kind === 'invoices' ? clientName(item) : '',item.total,item.amount,item.price,item.title_en,item.registration,item.category,item.city].join(' ')).includes(needle));
     q('#list').innerHTML = table(shown,page);
     if (q('#list-totals')) q('#list-totals').innerHTML = invoiceTotals(shown);
@@ -6393,7 +7564,11 @@ function bindInvoice(row) {
         if (action === 'issue') {
             active.disabled = true;
             try {
-                if (!await confirmAction('Emiți factura?','La emitere se alocă numărul din seria aleasă. Verifică datele și totalul înainte să continui.','Emite factura')) return;
+                const client = data.rows.find(item => item.kind === 'clients' && item.id === form.elements.client?.value);
+                const regime = invoiceRegimeOf({...row, status:'Ciornă', client:client?.id});
+                const stale = viesWarning(client).replace(/<[^>]+>/g,'');
+                if (!await confirmAction(stale ? 'Verificarea VIES lipsește sau e veche' : 'Emiți factura?','La emitere se alocă numărul din seria aleasă. Verifică datele și totalul înainte să continui.'
+                    + (regime?.vat_mention ? ' Mențiunea TVA: „' + regime.vat_mention + '”.' : '') + (stale ? ' Atenție: ' + stale : ''), stale ? 'Emite oricum' : 'Emite factura')) return;
                 if (!await flushInvoice() || !validateInvoice(form)) return;
                 const request = save(true);
                 const controls = Array.from(form.elements);
@@ -6648,6 +7823,17 @@ app.addEventListener('click',async event => {
                 if (trigger.isConnected) { trigger.disabled = false; trigger.textContent = original; }
             }
         }
+        if (action === 'correct-regime') {
+            const mismatch = regimeMismatch(row);
+            if (!await confirmAction('Corectezi mențiunea pe ' + row.title + '?','Se creează două ciorne: un storno al facturii ' + row.title + ' (aceleași linii, cu minus, cu trimitere la ea) și o factură nouă cu aceleași linii, care primește la emitere „'
+                + (mismatch ? regimeNames[mismatch.now] : '') + '”. Le verifici și le emiți pe amândouă; apoi le poți trimite în e-Factura. ' + row.title + ' nu se modifică și nu se șterge.','Creează ciornele')) return;
+            const result = await api('correct-regime',{id});
+            await refresh(page,result.storno.id);
+            return;
+        }
+        if (action === 'storno' && !await confirmAction('Stornezi factura ' + row.title + '?',
+            'Se creează o ciornă storno: aceleași rânduri, cu minus, datată azi' + (row.currency !== 'RON' ? ', la cursul facturii originale' : '') + '. '
+            + 'O verifici și o emiți; abia atunci ' + row.title + ' devine stornată. Dacă trebuie și o factură corectă, o faci apoi cu „Duplică factura”.','Creează ciorna storno')) return;
         if (action === 'storno' || action === 'check') {
             const result = await api(action,{id,revision:row.revision,step:trigger.dataset.step,status:trigger.dataset.status,
                 date:q('[name=reges-date]')?.value});
@@ -6692,7 +7878,7 @@ window.addEventListener('popstate',async () => {
     render();
 });
 async function load() {
-    data = await api('data');
+    [data] = await Promise.all([api('data'), i18n.ready]);
     render();
     chatMount();
     // A click on "Ți-a fost utilă ediția?" in the assistant's e-mail.
@@ -6715,4 +7901,4 @@ let installPrompt = null;
 window.addEventListener('beforeinstallprompt',event => { event.preventDefault(); installPrompt = event; if (route().page === 'card') render(); });
 if (document.body.dataset.state === 'app') {
     load().catch(failure => { app.innerHTML = '<main class="welcome"><p role="alert">' + esc(failure.message) + '</p></main>'; });
-} else auth(document.body.dataset.state);
+} else i18n.ready.then(() => auth(document.body.dataset.state));

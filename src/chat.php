@@ -206,7 +206,7 @@ function chatStart(PDO $db, string $id, string $message, string $topicKind, stri
         }
         $topic = $topicKind !== '' ? chatTopic($db, in_array($topicKind, CHAT_TOPICS, true) ? $topicKind : '', $topicId) : null;
         $chat = ['id' => 'c' . bin2hex(random_bytes(6)), 'title' => mb_substr($topic['title'] ?? preg_replace('/\s+/', ' ', $message), 0, 80), 'topic' => $topic,
-            'created' => $stamp, 'updated' => $stamp, 'pending' => '', 'error' => '', 'messages' => [], 'system' => chatSystem(chatContext($db, $settings, $now), $topic, $now)];
+            'created' => $stamp, 'updated' => $stamp, 'pending' => '', 'error' => '', 'messages' => [], 'system' => chatSystem(chatContext($db, $settings, $now), $topic, $now) . aiLanguageNote($db)];
     } else {
         $chat = chatLoad($db, $id);
         if (chatPending($chat, $now)) {

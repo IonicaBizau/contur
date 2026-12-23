@@ -66,4 +66,11 @@ assert.doesNotMatch(run("documentPaper({title:'T', body:'<img src=x> | <b>y</b>'
 // Old free-text documents still open, with their title.
 assert.match(run("documentPaper({title:'Contract vechi', body:'Părți: A și B'})"), /<h1>Contract vechi<\/h1><p>Părți: A și B/);
 assert.match(run("documentTable(savedDocuments())"), /Semnat/);
+// Your own data from Settings: a car with no owner written is yours, and your CNP, address and ID card fill the loan.
+run("data.rows.push({id:'v2', kind:'vehicles', title:'Skoda', registration:'CJ 99 XYZ', type:'Comodat'}); data.holder = {name:'Popescu Ion', cnp:'1800101221144', address:'Str. Lalelelor 5', city:'Cluj-Napoca', county:'CJ', id_doc:'CI CJ 123456'}");
+const mine = run("make('Comodat auto',{vehicle:'v2'})");
+for (const text of ['Popescu Ion','1800101221144','Str. Lalelelor 5','CI CJ 123456']) assert.ok(mine.includes(text), 'your data: ' + text);
+assert.ok(run("make('Comodat auto',{vehicle:'v1'})").includes('2900101123456'), 'another owner keeps their own data');
+for (const [name, same] of [['Ion Popescu',true], ['POPESCU ION (eu)',true], ['Popescu Ion Vasile',true], ['Popescu Maria',false], ['Ion',false]]) assert.equal(run('docIsHolder(' + JSON.stringify(name) + ')'), same, name);
+run("data.rows = data.rows.filter(row => row.id !== 'v2'); delete data.holder");
 console.log('Document tests passed (' + types.length + ' templates).');

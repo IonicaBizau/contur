@@ -12,17 +12,24 @@ const docAmount = (value, english) => new Intl.NumberFormat(english ? 'en-GB' : 
 const docDecimal = value => Number(String(value ?? '').trim().replace(/\s/g,'').replace(',','.'));
 
 // The person behind the PFA: the registered name without its legal form.
-const docHolder = () => String(data.profile.name || '').replace(/\b(persoan[aă] fizic[aă] autorizat[aă]|[iî]ntreprindere individual[aă]|P\.?F\.?A\.?|I\.?I\.?)(?=\s|$|,)/gi,'').replace(/[\s,·-]+$/,'').replace(/^[\s,·-]+/,'').replace(/\s+/g,' ').trim();
+const docHolder = () => data.holder?.name || String(data.profile.name || '').replace(/\b(persoan[aă] fizic[aă] autorizat[aă]|[iî]ntreprindere individual[aă]|P\.?F\.?A\.?|I\.?I\.?)(?=\s|$|,)/gi,'').replace(/[\s,·-]+$/,'').replace(/^[\s,·-]+/,'').replace(/\s+/g,' ').trim();
+// The same person in other words: „Popescu Ion”, „Ion Popescu (eu)” and „Popescu Ion Vasile” all name the holder
+// „Ion Popescu”: every word of the shorter name is in the longer one (two words at least, or the whole name).
 const docIsHolder = name => {
     const words = text => lookupNormalize(text).split(/[^a-z]+/).filter(word => word.length > 1);
-    const holder = words(docHolder());
-    return holder.length > 0 && holder.every(word => words(name).includes(word));
+    const holder = words(docHolder()), other = words(name);
+    if (!holder.length || !other.length) return false;
+    const common = holder.filter(word => other.includes(word)).length;
+    return common === holder.length || (common === other.length && common >= 2) || (common >= 2 && common === Math.min(holder.length, other.length));
 };
 const docCountry = new Intl.DisplayNames(['en'],{type:'region'});
 const docAddress = (party, english = false) => {
     const county = counties[party?.county] || party?.county || '';
     return [party?.address, party?.city, county && county !== party?.city ? (county === 'București' ? county : 'jud. ' + county) : '', party?.country && party.country !== 'RO' ? (/^[A-Z]{2}$/.test(party.country) ? (english ? docCountry : regionNames).of(party.country) : party.country) : ''].filter(Boolean).join(', ');
 };
+// Your own data from Settings (Datele tale), for the documents where you appear as a person: they win over the
+// values remembered from older documents.
+const docHolderFacts = () => Object.fromEntries(Object.entries({owner_address:data.holder?.address ? docAddress(data.holder) : '', owner_cnp:data.holder?.cnp || '', owner_id:data.holder?.id_doc || ''}).filter(([,value]) => value));
 const docRow = (kind, id) => data.rows.find(row => row.kind === kind && row.id === id);
 const savedDocuments = () => data.rows.filter(row => row.kind === 'documents').sort((a,b) => String(b.date || '').localeCompare(String(a.date || '')));
 const docSigned = row => (row.attachments || []).filter(file => file.signed);
@@ -39,9 +46,11 @@ function docRemember(match, keys) {
 
 function docVehicleDefaults(form) {
     const vehicle = docRow('vehicles',form.vehicle);
-    const owner = vehicle?.owner || (vehicle?.type === 'Proprietate' ? docHolder() : '');
+    // No owner written on the vehicle: yours (your car, or the one you lend to the PFA under a loan for use).
+    const owner = vehicle?.owner || (vehicle && vehicle.type !== 'Drept de folosință' ? docHolder() : '');
     return {...docRemember(row => vehicle && row.vehicle === vehicle.id,['year','civ']),
         ...docRemember(row => owner && row.details.owner === owner,['owner_address','owner_cnp','owner_id']),
+        ...(owner && docIsHolder(owner) ? docHolderFacts() : {}),
         car:vehicle?.title || '', plate:vehicle?.registration || '', vin:vehicle?.vin || '', owner};
 }
 
@@ -180,7 +189,7 @@ Primitorul confirmă că a verificat mașina și că a primit-o în starea descr
     'Declarație folosire auto': {group:'Mașină', icon:'✍️', text:'Pentru mașina ta personală, folosită și pentru PFA.', heading:'Declarație de folosire a autoturismului personal', uses:['vehicle'],
         title:d => 'Declarație folosire ' + (d.raw('plate') || d.raw('car') || 'auto'),
         fields:[['Titularul PFA',[['owner','Nume și prenume'], ['owner_address','Domiciliu'], ['owner_cnp','CNP'], ['owner_id','Act de identitate']]], DOC_CAR_FIELDS, ['Folosirea',[['start','Începând cu','date'], ['purpose','Pentru ce o folosești','area']]]],
-        defaults:form => ({...docVehicleDefaults(form), ...docRemember(row => docIsHolder(row.details.owner || ''),['owner_address','owner_cnp','owner_id']), owner:docHolder(), start:form.date,
+        defaults:form => ({...docVehicleDefaults(form), ...docRemember(row => docIsHolder(row.details.owner || ''),['owner_address','owner_cnp','owner_id']), ...docHolderFacts(), owner:docHolder(), start:form.date,
             purpose:'deplasări la clienți, furnizori și instituții și pentru transportul materialelor și echipamentelor'}),
         hint:() => 'Declarația arată că mașina ta este folosită și pentru activitate. Nu schimbă regulile de deducere (de regulă 50% când mașina nu este folosită exclusiv pentru activitate). Întreabă contabilul dacă îți este suficientă.',
         body:d => `# Declarație de folosire a autoturismului personal
@@ -528,7 +537,7 @@ function documentPaper(row) {
         } else html += '<p' + (/^\*\*[^*]+\*\*( \(.*)?$/.test(line) ? ' class="doc-lead"' : '') + '>' + inline(line) + '</p>';
     }
     const profile = data.profile;
-    return '<article class="doc-paper" lang="' + (english ? 'en' : 'ro') + '"><header class="doc-head">' + logoMark(profile.name) + '<div><strong>' + esc(profile.name) + '</strong><span>'
+    return '<article class="doc-paper" translate="no" lang="' + (english ? 'en' : 'ro') + '"><header class="doc-head">' + logoMark(profile.name) + '<div><strong>' + esc(profile.name) + '</strong><span>'
         + esc([profile.taxid ? (english ? 'Tax ID ' : 'CUI ') + profile.taxid : '', profile.registration, docAddress(profile)].filter(Boolean).join(' · ')) + '</span></div></header>' + html + '</article>';
 }
 
@@ -689,6 +698,24 @@ function bindDocuments(row) {
     const form = q('#document-form');
     if (!form) return;
     const template = documentTemplates[form.elements.type.value];
+    // Where you appear as a person (your car lent to the PFA, the statement): your CNP, address and ID card come from Settings,
+    // into the fields still empty, also in a document saved before, and whenever the owner becomes you (vehicle, name typed).
+    // What is missing in Settings is asked in the dialog; what you type in the document is never replaced.
+    const holderHere = () => Boolean(form.elements.d_owner_cnp) && docIsHolder(form.elements.d_owner?.value || '');
+    const fillHolder = () => {
+        if (!holderHere()) return;
+        for (const [key,value] of Object.entries(docHolderFacts())) {
+            const control = form.elements['d_' + key];
+            if (control && !control.value.trim()) control.value = value;
+        }
+    };
+    const checkHolder = () => {
+        fillHolder();
+        if (holderHere() && (!data.holder?.cnp || !data.holder?.address || !data.holder?.id_doc)) {
+            askHolderOnce('documents','Documentul are nevoie de CNP-ul, domiciliul și actul tău de identitate. Le completezi o singură dată, apoi apar singure în documente și în D212.',
+                () => { fillHolder(); draw(); }, true);
+        }
+    };
     const read = () => {
         const fields = values(form), details = {};
         for (const [key,value] of Object.entries(fields)) if (key.startsWith('d_')) details[key.slice(2)] = value.trim();
@@ -751,6 +778,7 @@ function bindDocuments(row) {
             }
             propose();
         }
+        if (['vehicle','d_owner'].includes(name)) checkHolder();
         draw();
     });
     form.addEventListener('click',async event => {
@@ -769,5 +797,6 @@ function bindDocuments(row) {
         event.preventDefault();
         await submitForm(form,async () => toast(await save() ? 'Document salvat' : 'Modificările au fost salvate'));
     };
+    checkHolder();
     draw();
 }

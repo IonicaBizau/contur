@@ -257,7 +257,7 @@ function adviceRun(PDO &$db, array $settings, DateTimeImmutable $now, ?callable 
     $profile = json_decode(setting($db, 'profile') ?: '{}', true) ?: [];
     $activity = scoutActivity($rows, $profile, $settings, $now) . "\n" . adviceWork($rows, $profile, $now, json_decode(setting($db, 'client_reports') ?: '{}', true) ?: []);
     [$system, $user] = advicePrompt($settings, $activity, adviceState($db), $now);
-    [$text, $seen, $usage] = scoutAsk(['searches' => $settings['do_news'] === '1' ? $settings['news_searches'] : '0'] + $settings, $system, $user, $http);
+    [$text, $seen, $usage] = scoutAsk(['searches' => $settings['do_news'] === '1' ? $settings['news_searches'] : '0'] + $settings, $system . aiLanguageNote($db), $user, $http);
     $db = dbAlive($db);
     $state = adviceState($db);
     $answer = scoutParse($text);

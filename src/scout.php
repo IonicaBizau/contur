@@ -30,6 +30,7 @@ require_once __DIR__ . '/advice.php';
 require_once __DIR__ . '/chat.php';
 require_once __DIR__ . '/newsletter.php';
 require_once __DIR__ . '/receipt.php';
+require_once __DIR__ . '/taxes.php';
 
 // ---------- Settings ----------
 
@@ -448,7 +449,7 @@ function scoutRun(PDO $db, DateTimeImmutable $now, bool $force = false, ?callabl
         $attempt('Oportunități', static function () use (&$db, &$added, $settings, $state, $profile, $now, $http, $count): void {
             $known = array_map(static fn(array $item): string => (string) $item['url'], $state['opportunities']);
             [$system, $user] = scoutPrompt($settings, scoutActivity(records($db), $profile, $settings, $now), $known, $now);
-            [$text, $seen, $part] = scoutAsk($settings, $system, $user, $http);
+            [$text, $seen, $part] = scoutAsk($settings, $system . aiLanguageNote($db), $user, $http);
             $count($part, 'Oportunități');
             $db = dbAlive($db);
             // Read again: statuses may have changed and messages may have been sent during the search.

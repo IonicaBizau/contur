@@ -482,6 +482,9 @@ tr.is-blank a { font-weight: 500; color: var(--muted); }
 .insight p { margin: .25rem 0 .35rem; color: var(--muted); font-size: .93rem; }
 .insight a { font-weight: 650; font-size: .93rem; }
 .insight-list.compact .insight { padding: .55rem .75rem; }
+.insight:has(> .insight-close) { position: relative; padding-right: 2.6rem; }
+.insight-close { position: absolute; top: .35rem; right: .35rem; min-width: 2rem; min-height: 2rem; padding: 0; border: 0; border-radius: .4rem; background: transparent; color: var(--muted); font-size: 1rem; line-height: 1; cursor: pointer; }
+.insight-close:hover, .insight-close:focus-visible { background: var(--edge-strong); color: var(--ink); }
 .bars { list-style: none; padding: 0; margin: 0; display: grid; gap: .7rem; }
 .bars li { margin: 0; }
 .bar-label { display: flex; justify-content: space-between; gap: 1rem; font-size: .92rem; margin-bottom: .25rem; }
@@ -909,6 +912,8 @@ label.check input { width: auto; min-height: 0; }
 .sheet-head { display: flex; justify-content: space-between; gap: 1rem; font-size: .82rem; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
 .print-table { font-size: .86rem; }
 .print-table th, .print-table td { padding: .32rem .4rem; }
+td.date { white-space: nowrap; }
+.register-unit { margin: .2rem 0 .6rem; font-size: .86rem; color: var(--muted); }
 .print-table tr.subtotal td { font-weight: 700; background: var(--tint-2); }
 .print-table tr.muted-row td { font-weight: 500; color: var(--muted); background: var(--tint-1); }
 .print-table tfoot th { border-top: 2px solid var(--ink); color: var(--ink); }
@@ -1493,3 +1498,178 @@ main[data-page=time] .time-text a.small { font-size: .8rem; }
 .project-row { grid-template-columns: 2.1rem minmax(0,1fr) 8rem 8rem 9rem 2rem; }
 .row-num small { white-space: nowrap; }
 @media (max-width: 760px) { .project-row { grid-template-columns: 2.1rem minmax(0,1fr) auto 2rem; } .client-money { order: 3; flex-basis: 100%; justify-content: flex-start; text-align: left; } }
+
+/* iOS Safari zooms into any focused field whose text is under 16px; on touch screens keep fields at 16px so it never does. Pinch zoom still works. */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea, [contenteditable=true], [contenteditable=""] { font-size: 16px !important; }
+}
+
+/* Reports by month, quarter or year: the period switcher on screen, the PFA's details on paper. */
+.report-switch { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem 1rem; margin: -.6rem 0 1.2rem; }
+.report-switch .chip { text-decoration: none; border: 1px solid var(--edge); background: var(--surface); }
+.report-print-head { display: none; }
+.report-months a { font-weight: 600; text-transform: capitalize; }
+@media print {
+    @page { margin: 14mm 12mm; }
+    main[data-page=reports] .report-switch { display: none !important; }
+    main[data-page=reports] .report-print-head { display: flex; justify-content: space-between; gap: 2rem; padding-bottom: .6rem; margin-bottom: 1rem; border-bottom: 1px solid #999; font-size: 9.5pt; line-height: 1.4; }
+    main[data-page=reports] .report-print-head > div + div { text-align: right; }
+    main[data-page=reports] .page-head { margin-bottom: .6rem; }
+    main[data-page=reports] .metrics { grid-template-columns: repeat(5, 1fr); gap: .4rem; }
+    main[data-page=reports] .card { padding: .6rem 0; border: 0; break-inside: auto; }
+    main[data-page=reports] .metrics .metric { padding: .45rem .55rem; border: 1px solid #ccc; break-inside: avoid; }
+    main[data-page=reports] .metrics .metric strong { font-size: 13pt; }
+    main[data-page=reports] h2 { font-size: 13pt; break-after: avoid; }
+    main[data-page=reports] table { font-size: 9.5pt; }
+    main[data-page=reports] thead { display: table-header-group; }
+    main[data-page=reports] tr { break-inside: avoid; }
+    main[data-page=reports] a { color: inherit; text-decoration: none; }
+    main[data-page=reports] .table-wrap { overflow: visible; }
+}
+
+/* Invoices: what was invoiced and collected in the chosen month or year, and how it is going. Numbers on the left, chart on the right. */
+.invoice-overview { padding-top: .9rem; padding-bottom: .9rem; }
+.invoice-overview .card-head { flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin-bottom: .6rem; }
+.invoice-overview .card-head h2 { margin: 0 auto 0 0; font-size: 1.1rem; }
+.overview-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+.overview-controls .chip { padding: .2rem .65rem; font-size: .85rem; min-height: 0; }
+.period-step { display: inline-flex; align-items: center; gap: .35rem; }
+.period-step strong { min-width: 7.5rem; text-align: center; text-transform: capitalize; font-size: .92rem; }
+.period-step .chip { min-width: 2rem; padding: .2rem .45rem; }
+.period-step .chip:disabled { opacity: .35; cursor: default; }
+.overview-body { display: grid; grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr); gap: .4rem 1.5rem; align-items: center; }
+.summary-stats { display: grid; gap: .55rem; }
+.summary-stat { padding-left: .6rem; border-left: 3px solid var(--edge); }
+.summary-stat.key-invoiced { border-left-color: var(--brand); }
+.summary-stat.key-collected { border-left-color: #c6a779; }
+.summary-stat p { margin: 0; color: var(--muted); font-size: .8rem; }
+.summary-stat strong { display: block; font-size: 1.2rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.summary-stat strong small { font-size: .75rem; font-weight: 600; color: var(--muted); }
+.summary-stat > span { display: block; font-size: .8rem; line-height: 1.35; }
+.trend { font-weight: 700; white-space: nowrap; cursor: help; }
+.trend.up { color: var(--positive); }
+.trend.down { color: var(--danger); }
+.invoice-chart { min-width: 0; }
+.invoice-chart svg:not(.swatch) { display: block; width: 100%; height: auto; min-height: 0; margin: 0; }
+.invoice-chart svg text { font: 12px system-ui, sans-serif; fill: var(--muted); }
+.invoice-chart path, .invoice-chart line, .invoice-chart circle { vector-effect: non-scaling-stroke; }
+.invoice-chart .line-invoiced, .invoice-chart .line-collected, .invoice-chart .line-previous { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
+.invoice-chart .line-invoiced { stroke: var(--brand); }
+.invoice-chart .line-collected { stroke: #c6a779; }
+.invoice-chart .line-previous { stroke: var(--muted); stroke-width: 1.25; stroke-dasharray: 3 4; opacity: .5; }
+.invoice-chart .area-invoiced { fill: var(--brand); opacity: .07; }
+.invoice-chart .dot-invoiced { fill: var(--brand); stroke: var(--surface); stroke-width: 2; }
+.invoice-chart .dot-collected { fill: #c6a779; stroke: var(--surface); stroke-width: 2; }
+.invoice-chart .today-line { stroke: var(--edge-strong); stroke-dasharray: 2 3; }
+.invoice-chart { position: relative; }
+.invoice-chart .hover-area { fill: transparent; cursor: crosshair; }
+.invoice-chart .hover-line { stroke: var(--ink); stroke-width: 1; opacity: .25; }
+.invoice-chart .hover-dot { stroke: var(--surface); stroke-width: 2.5; filter: drop-shadow(0 1px 2px #0003); pointer-events: none; }
+.invoice-chart .hover-dot.dot-previous { fill: var(--muted); }
+.invoice-chart .hover-mark { pointer-events: none; }
+.invoice-chart .bar-group { cursor: default; }
+.invoice-chart .bar-group rect { transition: opacity .12s; }
+.invoice-chart svg:has(.bar-group.is-hover) .bar-group:not(.is-hover) rect { opacity: .35; }
+.chart-tip { position: absolute; z-index: 3; min-width: 11.5rem; padding: .55rem .7rem .5rem; border-radius: .6rem; background: var(--surface); color: var(--ink);
+    border: 1px solid var(--edge); box-shadow: 0 1px 2px #1d2e2414, 0 8px 24px #1d2e241f; pointer-events: none; font-size: .8rem; line-height: 1.35;
+    animation: tip-in .12s ease-out; transition: left .08s ease-out, top .08s ease-out; }
+.chart-tip[hidden] { display: none; }
+@keyframes tip-in { from { opacity: 0; transform: translateY(3px); } }
+.chart-tip-title { margin: 0 0 .35rem; font-weight: 700; font-size: .78rem; color: var(--muted); }
+.chart-tip-title::first-letter { text-transform: uppercase; }
+.chart-tip dl { display: grid; gap: .2rem; margin: 0; }
+.chart-tip dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.chart-tip dt { display: flex; align-items: center; gap: .4rem; color: var(--muted); }
+.chart-tip dt::before { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: var(--brand); flex: none; }
+.chart-tip .tip-collected dt::before { background: #c6a779; }
+.chart-tip .tip-previous dt::before { background: none; width: .7rem; height: 0; border-radius: 0; border-top: 2px dashed var(--muted); }
+.chart-tip .tip-previous { margin-top: .15rem; padding-top: .3rem; border-top: 1px solid var(--edge); }
+.chart-tip dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart-tip dd small { margin-left: .35rem; font-weight: 600; color: var(--positive); }
+.chart-tip-note { margin: .35rem 0 0; color: var(--muted); font-size: .75rem; }
+.invoice-chart .bar-invoiced { fill: var(--brand-mid); }
+.invoice-chart .bar-collected { fill: #c6a779; }
+.invoice-chart g.current text { fill: var(--brand-dark); font-weight: 700; }
+.invoice-legend { flex-wrap: wrap; gap: .25rem .8rem; margin-top: .2rem; font-size: .78rem; }
+.invoice-legend .key-invoiced::before { background: var(--brand); }
+.invoice-legend .key-collected::before { background: #c6a779; }
+.invoice-legend .key-previous::before { height: 0; border-top: 2px dashed var(--muted); border-radius: 0; background: none; vertical-align: middle; }
+.invoice-legend .muted::before { display: none; }
+.invoice-overview .notice { margin: .6rem 0 0; }
+@media (max-width: 860px) {
+    .overview-body { grid-template-columns: 1fr; }
+    .summary-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+    .summary-stat strong { font-size: 1.02rem; }
+}
+@media (max-width: 520px) {
+    .summary-stat strong small { display: none; }
+}
+
+/* Declarații ANAF: two columns, one on phones. */
+.guide-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 700px) { .guide-grid { grid-template-columns: 1fr; } }
+
+/* Client: VIES status and the proof of the last check. */
+.vies-status { margin-top: .4rem; padding: .6rem .75rem; border-radius: .55rem; background: var(--soft); }
+.vies-status p { margin: 0 0 .3rem; }
+.vies-status button { margin-top: .2rem; }
+
+/* Annual taxes: what the assistant filled in, and the ways to pay less. */
+.tax-ai { margin: .4rem 0 1rem; padding: .75rem .9rem; border-radius: .6rem; background: var(--soft); }
+.tax-ai p { margin: 0 0 .4rem; }
+.tax-why { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .5rem 1.2rem; margin: .4rem 0 0; }
+.tax-why dt { font-size: .88rem; }
+.tax-why dd { margin: .1rem 0 0; color: var(--muted); font-size: .84rem; }
+.tax-methods { padding-left: 1.2rem; }
+.tax-methods li { margin-bottom: .7rem; }
+.tax-methods.personal p { margin: .15rem 0; }
+.tax-cap { margin: .25rem 0 0; font-size: .9em; color: var(--muted); }
+.tax-cap.over { color: var(--danger, #b42318); font-weight: 600; }
+
+/* Employees and payroll: the guide, the bar of where the money goes, the explained amounts. */
+.payroll-guide > summary { cursor: pointer; list-style: none; }
+.payroll-guide > summary::-webkit-details-marker { display: none; }
+.payroll-guide > summary h2 { display: inline; }
+.payroll-guide > summary::after { content: ' ▾'; color: var(--muted); }
+.payroll-guide:not([open]) > summary::after { content: ' ▸'; }
+.payroll-steps { padding-left: 1.2rem; }
+.payroll-steps li { margin-bottom: .55rem; }
+.payroll-example { padding: .7rem .85rem; border-radius: .6rem; background: var(--soft); }
+.payroll-example p { margin: 0 0 .4rem; }
+.payroll-bar { display: block; width: 100%; height: 1.1rem; border-radius: .35rem; overflow: hidden; margin: .4rem 0 .3rem; }
+.pay-net { fill: var(--brand); } .pay-cas { fill: #c6a779; } .pay-cass { fill: #8fb39b; } .pay-tax { fill: #a47437; } .pay-cam { fill: #b9a3c9; }
+.payroll-legend { flex-wrap: wrap; font-size: .8rem; }
+.payroll-legend .pay-net::before { background: var(--brand); } .payroll-legend .pay-cas::before { background: #c6a779; } .payroll-legend .pay-cass::before { background: #8fb39b; }
+.payroll-legend .pay-tax::before { background: #a47437; } .payroll-legend .pay-cam::before { background: #b9a3c9; }
+.payroll-breakdown tr.subtotal td { border-top: 2px solid var(--edge-strong); }
+.payroll-pay li { margin-bottom: .4rem; }
+.pay-explained { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .6rem 1.2rem; }
+.pay-explained dd { margin: .1rem 0 0; color: var(--muted); font-size: .85rem; }
+.payroll-fill { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+
+.sselect-list .sselect-more { cursor: default; color: var(--muted); font-size: .85rem; padding: .5rem .65rem; }
+.tax-costs { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .35rem 1.2rem; }
+.tax-costs.missing li { font-size: .92rem; }
+
+/* D212 fill-in sheet: the rows of the official form */
+.d212-section h2 { margin-bottom: .2rem; }
+.d212-subtitle { font-weight: 700; margin: 0 0 .6rem; }
+.d212-table { width: 100%; table-layout: fixed; }
+.d212-table th:first-child { width: 3rem; }
+.d212-table th:last-child { width: 15rem; }
+.d212-table .sselect { width: 100%; }
+.d212-table td { vertical-align: top; }
+.d212-nr { width: 3rem; font-weight: 700; color: var(--muted); }
+.d212-label { display: block; font-weight: 600; }
+.d212-table small { display: block; }
+.d212-value { text-align: right; }
+.d212-value output { white-space: nowrap; }
+.d212-value output[data-d212="band-text"] { white-space: normal; }
+.d212-value input, .d212-value select { width: 100%; text-align: right; }
+.d212-part td { background: var(--soft, #f4f6f5); padding-top: .5rem; }
+.d212-sum { font-size: 1.15em; }
+@media (max-width: 640px) { .d212-table th:last-child { width: 9rem; } .d212-value { white-space: normal; } }
+@media print { .d212-value input, .d212-value select { border: 0; padding: 0; appearance: none; background: none; } .d212-section { break-inside: auto; } .d212-table tr { break-inside: avoid; } }
+.holder-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem 1.2rem; margin: .6rem 0 0; }
+.holder-list dt { font-size: .78rem; color: var(--muted); }
+.holder-list dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }

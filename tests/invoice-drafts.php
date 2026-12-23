@@ -74,13 +74,14 @@ $xml = efUbl($db, ['issuer' => ['name' => 'Test PFA', 'taxid' => '123', 'address
 if (!str_contains($xml, '<cbc:Name>Mentenanță site</cbc:Name>') || !str_contains($xml, '<cbc:Description>Backup zilnic | EN: Website maintenance | Daily backups</cbc:Description>')) {
     throw new RuntimeException('XML-ul e-Factura nu conține descrierea bilingvă.');
 }
-// Reverse charge for an EU business client, unless turned off on the invoice.
+// Invoices issued before the regime was saved: reverse charge for an EU business client, unless turned off on the invoice.
 $hidden = saveInvoice($db, ['no_reverse' => 'Da'] + $input, null, false);
 if (($hidden['no_reverse'] ?? '') !== 'Da') {
     throw new RuntimeException('Ciorna nu păstrează opțiunea fără taxare inversă.');
 }
 $euInvoice = ['issuer' => ['name' => 'Test PFA', 'taxid' => '123', 'vat' => 'RO123', 'address' => 'Str. A 1', 'city' => 'Cluj-Napoca', 'county' => 'CJ'],
-    'client_snapshot' => ['title' => 'Kunde GmbH', 'taxid' => 'DE123456789', 'address' => 'Musterstr. 1', 'city' => 'Berlin', 'country' => 'DE']] + $bilingual;
+    'client_snapshot' => ['title' => 'Kunde GmbH', 'taxid' => 'DE123456789', 'address' => 'Musterstr. 1', 'city' => 'Berlin', 'country' => 'DE']]
+    + array_diff_key($bilingual, array_flip(['vat_regime', 'vat_mention', 'vat_mention_en', 'vies_at_issue']));
 if (!str_contains(efUbl($db, $euInvoice), 'VATEX-EU-AE') || str_contains(efUbl($db, ['no_reverse' => 'Da'] + $euInvoice), 'VATEX-EU-AE')) {
     throw new RuntimeException('XML-ul e-Factura nu respectă opțiunea de taxare inversă.');
 }

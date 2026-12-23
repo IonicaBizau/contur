@@ -6,6 +6,8 @@ declare(strict_types=1);
 const EF_AUTHORIZE = 'https://logincert.anaf.ro/anaf-oauth2/v1/authorize';
 const EF_TOKEN = 'https://logincert.anaf.ro/anaf-oauth2/v1/token';
 const EF_TRANSFORM = 'https://webservicesp.anaf.ro/prod/FCTEL/rest/transformare/FACT1/DA';
+// Bumped when efSummary reads the XML differently: older saved summaries are read again from the invoice.
+const EF_SUMMARY_VERSION = 2;
 const EF_EU = ['AT','BE','BG','CY','CZ','DE','DK','EE','EL','GR','ES','FI','FR','HR','HU','IE','IT','LT','LU','LV','MT','NL','PL','PT','RO','SE','SI','SK'];
 const EF_COUNTIES = ['AB','AG','AR','B','BC','BH','BN','BR','BT','BV','BZ','CJ','CL','CS','CT','CV','DB','DJ','GJ','GL','GR','HD','HR','IF','IL','IS','MH','MM','MS','NT','OT','PH','SB','SJ','SM','SV','TL','TM','TR','VL','VN','VS'];
 
@@ -57,6 +59,7 @@ function efPublic(PDO $db): array
 function efMessages(PDO $db): array
 {
     efSchema($db);
+    efRefreshSummaries($db);
     $rows = query($db, 'SELECT * FROM efactura_messages ORDER BY created DESC, id DESC LIMIT 300')->fetchAll();
     return array_map(static fn(array $row): array => ['id' => $row['id'], 'cif' => $row['cif'], 'type' => $row['type'],
         'created' => $row['created'], 'request' => $row['request_id'], 'details' => $row['details'],
@@ -265,7 +268,11 @@ function efUbl(PDO $db, array $invoice): string
         }
     } else {
         $buyerLegal = $buyerTax;
-        if ($buyerTax !== '' && in_array($buyerCountry, EF_EU, true)) {
+        if (isset($invoice['vat_regime'])) {
+            // Saved at issue: the EU VAT code is a separate field; the local tax code stays the legal identifier.
+            $buyerVat = $invoice['vat_regime'] === 'reverse' ? (string) ($invoice['vies_at_issue']['vat_code'] ?? $client['vat_code'] ?? '') : '';
+            $buyerLegal = $buyerTax !== '' ? $buyerTax : $buyerVat;
+        } elseif ($buyerTax !== '' && in_array($buyerCountry, EF_EU, true)) {
             $buyerVat = preg_match('/^[A-Z]{2}/', $buyerTax) ? $buyerTax : ($buyerCountry === 'GR' ? 'EL' : $buyerCountry) . $buyerTax;
         }
     }
@@ -274,7 +281,16 @@ function efUbl(PDO $db, array $invoice): string
     $sellerVat = $payer ? 'RO' . $cif : ($special !== '' ? (str_starts_with($special, 'RO') ? $special : 'RO' . efDigits($special)) : '');
     $euForeign = $buyerCountry !== 'RO' && in_array($buyerCountry, EF_EU, true);
     $noReverse = ($invoice['no_reverse'] ?? '') === 'Da';    // the user turned the reverse-charge mention off for this invoice
-    $zero = static function () use ($euForeign, $sellerVat, $buyerVat, $payer, $buyerCountry, $noReverse): array {
+    $regime = (string) ($invoice['vat_regime'] ?? '');
+    $mention = trim((string) ($invoice['vat_mention'] ?? ''));
+    $zero = static function () use ($euForeign, $sellerVat, $buyerVat, $payer, $buyerCountry, $noReverse, $regime, $mention): array {
+        // Invoices issued with a saved regime: its category and its mention, as printed on the invoice.
+        if ($regime === 'reverse') {
+            return ['AE', 'VATEX-EU-AE', $mention !== '' ? $mention : 'Taxare inversă / Reverse charge'];
+        }
+        if (in_array($regime, ['exempt_310', 'outside_eu'], true)) {
+            return ['O', 'VATEX-EU-O', $mention !== '' ? $mention : ($payer ? 'Operațiune neimpozabilă în România' : 'Neplătitor de TVA')];
+        }
         if ($euForeign && $sellerVat !== '' && $buyerVat !== '' && !$noReverse) {
             return ['AE', 'VATEX-EU-AE', 'Taxare inversă / Reverse charge'];
         }
@@ -545,8 +561,11 @@ function efSummary(string $xml): array
             $first('//*[local-name()="AccountingSupplierParty"]//*[local-name()="PostalAddress"]/*[local-name()="CityName"]'),
         ])),
         'customer' => $first('//*[local-name()="AccountingCustomerParty"]//*[local-name()="RegistrationName"]'),
-        'total' => $first('//*[local-name()="LegalMonetaryTotal"]/*[local-name()="PayableAmount"]')
-            ?: $first('//*[local-name()="LegalMonetaryTotal"]/*[local-name()="TaxInclusiveAmount"]'),
+        // The invoice total with VAT. PayableAmount is what is still owed: 0.00 for an invoice paid on the spot (PrepaidAmount).
+        'total' => $first('//*[local-name()="LegalMonetaryTotal"]/*[local-name()="TaxInclusiveAmount"]')
+            ?: $first('//*[local-name()="LegalMonetaryTotal"]/*[local-name()="PayableAmount"]'),
+        'paid' => $first('//*[local-name()="LegalMonetaryTotal"]/*[local-name()="PrepaidAmount"]'),
+        'v' => (string) EF_SUMMARY_VERSION,
     ], static fn(string $value): bool => $value !== '');
 }
 
@@ -615,11 +634,34 @@ function efSync(PDO $db): array
             query($db, 'UPDATE efactura_messages SET summary = ? WHERE id = ?', [json($summary), $row['id']]);
         }
     }
+    efRefreshSummaries($db);
     $config = efConfig($db);
     $config['last_sync'] = date(DATE_ATOM);
     $config['last_error'] = '';
     efStore($db, $config);
     return ['added' => $added, 'checked' => $checked];
+}
+
+// Summaries saved by an older reader (e.g. total 0.00 for an invoice paid on the spot) are read again
+// from the ZIP kept on the server; nothing is downloaded, so ANAF's 60-day limit does not matter.
+function efRefreshSummaries(PDO $db): void
+{
+    $stale = query($db, "SELECT id, summary FROM efactura_messages WHERE type = 'FACTURA PRIMITA' AND summary NOT IN ('[]', '{}', '') AND summary NOT LIKE ?",
+        ['%"v":"' . EF_SUMMARY_VERSION . '"%'])->fetchAll();
+    foreach ($stale as $row) {
+        $path = efDir() . '/' . $row['id'] . '.zip';
+        if (!preg_match('/^\d{1,30}$/D', (string) $row['id']) || !is_file($path)) {
+            continue;
+        }
+        try {
+            $summary = efSummary(efZipXml($path));
+        } catch (DomainException) {
+            continue;
+        }
+        if ($summary) {
+            query($db, 'UPDATE efactura_messages SET summary = ? WHERE id = ?', [json($summary + (json_decode((string) $row['summary'], true) ?: [])), $row['id']]);
+        }
+    }
 }
 
 // Prefill for a new purchase from a received invoice. Reads the XML now if the sync could not, picks the supplier
@@ -633,7 +675,7 @@ function efPurchasePrefill(PDO $db, string $id): array
         throw new DomainException('Mesajul nu este o factură primită.');
     }
     $summary = json_decode($message['summary'] ?: '{}', true) ?: [];
-    if (empty($summary['number']) || empty($summary['total']) || !isset($summary['supplier_country'])) {
+    if (empty($summary['number']) || empty($summary['total']) || (int) ($summary['v'] ?? 0) < EF_SUMMARY_VERSION) {
         try {
             $summary = efSummary(efZipXml(efDownload($db, $id))) + $summary;
             query($db, 'UPDATE efactura_messages SET summary = ? WHERE id = ?', [json($summary), $id]);

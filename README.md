@@ -48,7 +48,7 @@ Capturile folosesc date fictive.
 - **Asistent AI:** cu o cheie Claude sau OpenAI, caută pe internet proiecte, licitații, joburi și clienți potriviți activității și locației tale, îți trimite e-mail imediat, zilnic sau săptămânal și te ajută să le contactezi (manual sau automat, cu limite). Poți **vorbi cu el** de pe orice pagină, inclusiv despre sugestiile lui, iar la cerere îți **propune modificări în date** (catalog, clienți, furnizori și altele), pe care le aplici tu.
 - **Automatizări:** facturi recurente lunare (ca ciorne), trimiterea facturilor și a reminderelor pe e-mail, alerte pe e-mail (și prin MailerSend) pentru facturile primite în e-Factura și ce ai de făcut, rezumat lunar, calendar cu termene fiscale.
 - **Altele:** documente și modele (contracte, procese-verbale), vehicule și foi de parcurs, stoc, angajați și salarizare, ghiduri ANAF (formularul 150, D700, D112), căutare globală (⌘K / Ctrl K).
-- **Aspect:** șapte teme de culori pastel, din Setări → Aspect; versiunea instalată apare în subsolul fiecărei pagini.
+- **Aspect și limbă:** șapte teme de culori pastel și interfața în română, engleză sau spaniolă, din Setări → Aspect; versiunea instalată apare în subsolul fiecărei pagini.
 - **Securitate:** autentificare cu parolă și opțional în doi pași (TOTP), protecție CSRF, limitarea încercărilor de autentificare, cod privat în afara rădăcinii web, backup criptat.
 
 ## Cerințe
@@ -259,6 +259,10 @@ Bifa „Salvează explicația, categoria și procentul la furnizor” le reține
 
 ### Mijloace fixe și amortizare
 
+**Salariul minim pentru CAS și CASS**: pragurile din D212 (12 și 24 de salarii minime pentru CAS, 6 și 72 pentru CASS) se calculează cu salariul minim brut în vigoare la **1 ianuarie** al anului veniturilor (art. 135^1 din Codul fiscal). Valorile pe ani, cu hotărârea de Guvern care le-a stabilit, sunt în `MINIMUM_WAGES` din `src/service.php`; nu le caută asistentul AI. Un an nou se adaugă când apare hotărârea în Monitorul Oficial; până atunci se folosește ultimul salariu cunoscut, marcat ca neconfirmat. Pe pagina Taxe anuale, baza CAS e precompletată cu minimul legal pentru venitul estimat la final de an, iar fișa D212 arată pragurile anului în lei.
+
+**Datele tale (titularul PFA)**: CNP-ul, domiciliul, actul de identitate și contactul personal se completează o singură dată, în Setări → Datele tale, sau în fereastra care apare când o pagină are nevoie de ele (fișa D212, documentele în care apari ca persoană fizică). Se păstrează separat de profilul PFA, în setarea `holder`, și nu se trimit asistentului AI. CNP-ul e verificat (dată de naștere și cifra de control).
+
 **Mijloace fixe**: echipamentele peste 2.500 lei (laptop, telefon, mobilier, mașină) se amortizează liniar, din luna următoare punerii în funcțiune, pe durata în luni aleasă. Planul pe ani apare pe pagina mijlocului fix, iar amortizarea anului intră automat la cheltuieli deductibile (rezumat, Taxe anuale, Raport anual). Plata facturii se înregistrează cu 0% deductibil.
 
 ### TVA UE: D390 și D301 calculate automat
@@ -306,6 +310,16 @@ Contur se poate instala pe ecranul principal (Chrome: „Instalează aplicația�
 ### Funcțiile pe care nu le folosești
 
 În **Setări → Funcții** debifezi ce nu-ți trebuie: timp lucrat, creștere, asistent AI, e-Factura, TVA UE, angajați și salarizare, vehicule și foaie de parcurs, stoc, mijloace fixe, documente, dosarul anului, calendar, tutoriale. O funcție oprită dispare din meniu, din căutare, de pe prima pagină și din „De făcut”; pentru e-Factura și asistentul AI se opresc și rulările din sarcina programată. Datele rămân și reapar când o activezi din nou. Facturile, clienții, încasările și plățile, achizițiile și setările rămân mereu.
+
+### Limba interfeței: română, engleză, spaniolă
+
+În **Setări → Aspect** alegi limba: română, English sau Español, pentru PFA-urile conduse de străini. Toată interfața se traduce, inclusiv mesajele serverului, datele, lunile și numele țărilor. Asistentul AI scrie sugestiile, noutățile, răspunsurile și precompletarea taxelor în limba aleasă. Rămân neschimbate:
+- denumirile oficiale (ANAF, SPV, e-Factura, D212, CAS, CASS);
+- facturile, documentele și raportul pentru client, care își păstrează limba lor;
+- e-mailurile de notificare;
+- datele salvate (categorii, stări), care se afișează doar traduse.
+
+Înainte de instalare, pagina de setup folosește limba browserului (dacă e engleză sau spaniolă) și o păstrează.
 
 ### Parteneri
 
@@ -411,11 +425,13 @@ Pentru restaurare (copii făcute de mână sau automat, cu parola lor), instalea
 
 ```
 public_html/        rădăcina web: index.php, .htaccess, assets/app.js, assets/app.css, assets/documents.js (modele de documente),
+                    assets/i18n.js și assets/i18n/en.json, es.json (interfața în engleză și spaniolă),
                     assets/report.js, assets/report.css (raportul pentru client), favicon.ico, assets/icon.svg, assets/icon-180.png
 src/                codul privat: web.php (rute și API), service.php (logica), efactura.php,
                     notify.php (e-mailuri), scout.php, advice.php și chat.php (asistentul AI și conversațiile), time.php (timp lucrat, raportul clientului), catalog.php (module și ghiduri),
                     backup.php, cron.php, bootstrap.php
 tests/              teste PHP și Node (fără dependențe externe)
+tools/              unelte care nu se încarcă pe server: harta lumii, textele de tradus (tools/i18n)
 docs/screenshots/   capturile din acest README
 var/                datele locale (creat automat, nu se publică)
 ```
@@ -488,6 +504,19 @@ Fiecare pagină are o adresă proprie: `/invoices`, `/invoices/new`, `/clients/<
 Versiunea din subsol este `APP_VERSION` din `src/catalog.php`; mărește-o la fiecare lansare. Data de lângă ea este a celui mai nou fișier din `src/` și `assets/`.
 
 O temă nouă înseamnă un rând în `THEMES` (`src/catalog.php`) și un bloc `[data-theme=…]` în `app.css`.
+
+### Traduceri
+
+Paginile se scriu în română. `assets/i18n.js` traduce în browser ce apare pe pagină, din `assets/i18n/<limbă>.json`. Acolo, fiecare text românesc are traducerea lui, iar `{0}`, `{1}` țin locul valorilor (`"Ai {0} facturi": "You have {0} invoices"`).
+
+Ce nu trebuie tradus stă într-un element cu `translate="no"` (factura, documentul).
+
+După ce adaugi texte noi:
+1. Rulează extragerea din `tools/i18n` (instrucțiunile sunt în `extract.cjs`).
+2. Rulează `node tools/i18n/missing.cjs`, care arată ce lipsește din fiecare limbă.
+3. Rulează `UI_LANG=en node tests/pages-browser.cjs` (sau `UI_LANG=es`). Testul deschide toate paginile în limba aleasă și numără textele rămase în română. Cu `UI_MISSES=fișier.json` le scrie și în fișier.
+
+O limbă nouă înseamnă un rând în `LANGUAGES` (`src/catalog.php`), un dicționar în `assets/i18n/` și codul ei în `i18n.js`.
 
 ## Contribuții
 
